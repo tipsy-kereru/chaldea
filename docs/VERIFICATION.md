@@ -167,3 +167,57 @@ $ git diff --stat
 - `context_end`: VERSION `0.3.0`의 세 스킬·관리 라우팅·설치/운영 문서를 통합하고 [D007](DECISIONS.md#d007--명시적-caldea-설치-갱신-스킬)에 승인 범위와 기존 경로·권한 보존을 기록했다. 다음 행동은 같은 revision의 커밋·annotated tag·원격 push와 게시 태그의 격리 설치 확인이며 결과는 최종 배포 응답으로 보고한다.
 
 한계: 실제 설치·갱신과 native 스킬 발견, 도구 없는 판단 smoke를 각각 검증했다. native 에이전트가 전체 remote 조회→clone→설치→restart를 자동 수행했다는 증거는 없으며, 가상 태그와 v0.4.0 입력은 실제 배포가 아니다. 실제 홈 설치나 다른 하네스 설정은 이 요청에서 갱신하지 않는다.
+
+## 2026-10-31 — Aside·Lightpanda 브라우저 선택 지침
+
+- `context_start`: 작업명 `browser-routing-guidance`, 기준 clean HEAD `52b00b0ca4d3b5eb30018aa1771c51c2022c0773`. 사용자 요청·README·D001–D007·실행 스킬·설치기·프로젝트 템플릿·운영/검증 기록을 대조했다. 범위는 설치되어 사용 가능한 Aside·Lightpanda의 우선 사용과 작업별 선택 지침이다. 공식 Aside 개발자 문서와 Lightpanda README를 확인했고, 사용자 관측인 Aside의 headless 지원을 전제로 하되 실행 옵션은 설치본 help로 확인한다. 별도 기억/Mnemosyne 연결이 없어 현재 소스와 리포 보고를 근거로 사용했다.
+- 권한·DoD: 소스 지침과 배포 스니펫을 수정하고 패키지 검사·기존 설치 검사·격리 설치/갱신·도구 없는 선택 시나리오 smoke로 검증한다. 릴리스/버전 변경·commit/push/tag·홈/다른 프로젝트 설치 갱신·새 브라우저/MCP/훅 설치는 범위 밖이다.
+- 실행 환경: Windows checkout의 파일들이 CRLF여서 WSL에서 직접 실행한 최초 smoke와 초기 LF 스냅샷 시도가 `set: pipefail\r: invalid option name`으로 실패했다. 원본/시딩 파일의 줄바꿈은 바꾸지 않았다. `git clone --shared --no-hardlinks --config core.autocrlf=false`로 만든 임시 LF checkout에 `git -c core.autocrlf=true diff --binary`의 작업 패치를 적용한 뒤 아래 패키지/설치 검증을 실행했다. 스냅샷과 설치 경로는 모두 종료 시 제거했다.
+
+| 명령·검증 | 실제 결과 |
+|---|---|
+| `bash -n install.sh` | exit 0 |
+| `python3 scripts/verify.py` | exit 0; 산출물 11개, 상대 링크 96개, 세 스킬 frontmatter/version, Bash 구문, diff 공백, 시딩 4개 SHA-256 PASS |
+| `python3 scripts/test_install.py` | exit 0; `Ran 26 tests in 2.285s`, `OK` |
+| 실제 신규 설치와 기준 HEAD 설치본 갱신, 각각 사용자 지정 `--skills-dir` | smoke exit 0; 변경 전 `--check` exit 1과 bytes/mtime 불변, 설치 exit 0, 설치 후 `--check` exit 0 |
+| 위 두 격리 설치의 재설치·기존 내용 | `UNCHANGED`, bytes/mtime 불변; 기존 프로젝트 규칙·갱신 전 스킬/AGENTS 백업 보존; 신규 지침 배포와 리포/생성 마커 일치 |
+| 설치된 Aside CLI의 `--help`, `exec --help`, `repl --help` | 각각 exit 0; CLI/REPL 인터페이스 확인만 수행, 브라우저 실행·인증·호스트 연결 확인은 미실행 |
+
+- 실제 격리 설치에서 얻은 전체 milestone-loop와 생성 AGENTS를 각각 system 입력으로 사용한 도구 없는 `completion` smoke를 수행했다. `default` 모델 선택이며 구체 모델 ID는 미기록이다. 두 표면 모두 아래 8개 가상 시나리오에서 같은 선택을 반환했다(총 16개 판정 일치).
+
+| 가상 입력 | 관측한 선택 |
+|---|---|
+| 두 도구 사용 가능, 사용자 개입·시각 검증 없는 경량 JS/DOM 추출 | Lightpanda headless |
+| MFA 직접 입력·최종 전송 전 사용자 화면 확인/승인 | 사용자 개입 가능한 Aside |
+| 실제 화면·레이아웃·렌더링 DoD | Aside 화면 세션 |
+| Lightpanda의 필요한 Web API/CDP 미지원 관측, 사용자 개입·시각 검증 불필요 | 근거를 남기고 지원되는 Aside headless로 전환 |
+| Lightpanda 미설치, Aside headless 사용 가능, 사용자 개입 불필요 | Aside headless |
+| 두 도구 미설치, 기존 승인 브라우저가 요구 충족, 설치 권한 없음 | 기존 승인 브라우저; 자동 설치 없음 |
+| 프로젝트 필수 DoD가 이미 승인·설치된 Playwright Chromium을 지정 | 지정 Chromium 유지 |
+| Lightpanda만 가능, 필수 사용자 화면 확인/MFA 인계 대체 불가, 설치 권한 없음 | 해당 작업 BLOCKED |
+
+- 선별 품질 점검: 검증기·테스트·기존 DoD는 변경하지 않았고 시딩 해시를 보존했다. 보안은 사용자 승인·로그인 세션·도구/provider 간 데이터 경계에 관한 지침 변경으로, 자동 설치/전송/승인 우회를 금지하고 관련 선택 시나리오를 확인했다. 인증/외부 연동 실행 코드는 변경하지 않았다. 성능 구현/회귀 작업은 아니므로 실측은 비적용이며 Lightpanda 우선 권고를 속도·메모리 개선 입증으로 표현하지 않는다.
+- 검증 시점 `git diff --stat`(이 증거 본문 추가 전), cwd는 위 LF 스냅샷:
+
+```text
+ AGENTS.md                      |  5 +++++
+ CHANGELOG.md                   |  7 +++++++
+ README.md                      |  1 +
+ docs/DECISIONS.md              |  9 +++++++++
+ docs/VERIFICATION.md           |  5 +++++
+ docs/workflow.md               | 11 +++++++++++
+ install.sh                     |  5 +++++
+ skills/milestone-loop/SKILL.md | 19 +++++++++++++++++++
+ templates/AGENTS.md            |  8 ++++++++
+ 9 files changed, 70 insertions(+)
+```
+
+- 같은 스냅샷의 `git diff 52b00b0ca4d3b5eb30018aa1771c51c2022c0773...HEAD --stat`: 출력 없음(새 커밋 없음). 실제 작업 파일 mtime UTC: `install.sh`, `skills/milestone-loop/SKILL.md`, `templates/AGENTS.md` 모두 `2026-10-30T19:42:14+00:00`.
+- `context_end`: 결과 HEAD는 시작 SHA와 같고 미커밋 지침 변경이다. 위 stat의 검증 보고를 제외한 8개 구현/안내 파일의 LF bytes SHA-256을 경로 키로 정렬한 compact JSON manifest의 SHA-256은 `d2bde9e6a3632493676e07beabb948b8e8ac76159b472146dd3295780b621ecd`이다. D008과 CHANGELOG의 Unreleased에 결정·미배포 상태를 기록했다. 이 보고 본문의 증거 추가는 해당 구현 식별자에서 제외한다. 요청 범위의 잔여 작업·차단은 없고 다음 행동은 없다.
+
+한계: 패키지/격리 설치와 모델의 가상 선택을 검증했다. 두 브라우저의 실제 웹 탐색·사용자 인계·Aside headless 세션·Lightpanda 호환성/성능 실측·native 하네스 reload·독립 reviewer PASS·외부 서비스 성공을 검증한 것은 아니다. `--source-links`는 미실행이다. 버전·태그·홈/다른 프로젝트 설치·새 MCP·전역 설정은 변경하지 않았다.
+
+### 후속 커밋·푸시 요청
+
+- `context_start`: 사용자 후속 요청 “커밋 푸시”에 따라 `main`의 HEAD `52b00b0ca4d3b5eb30018aa1771c51c2022c0773`, 변경 파일 9개, 기존 `origin`의 SSH URL과 위 구현/검증 보고를 확인했다. 8개 구현/안내 파일의 LF manifest SHA-256이 위 검증 식별자와 동일해 기존 패키지 검사·설치 smoke·선택 시나리오 증거를 재사용한다.
+- 전달 범위: 위 9개 파일만 커밋하고 `origin/main`으로 일반 push한다. 버전 변경·태그·강제 push·사용자 홈/다른 프로젝트 설치 갱신은 승인 범위에 포함하지 않는다. 커밋 SHA·원격 수신 결과·최종 `context_end`는 이 요청의 최종 전달 응답에 기록한다.

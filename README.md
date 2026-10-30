@@ -98,6 +98,7 @@ bash install.sh --project /absolute/path/to/project --target claude --check
 - **자동 병합은 기본 권한이 아닙니다.** [로드맵](docs/ROADMAP.md)의 별도 승격 조건과 명시적으로 승인된 권한을 따릅니다.
 - **기억 도구의 역할을 분리합니다.** ai-memory는 세션 연속성·이전 결정·인계, Mnemosyne는 구조화 지식·코드 관계를 담당합니다. 같은 질문을 양쪽에 중복 전송하지 않습니다. 상세 경계는 [권위 비교 문서](references/authority-memory-comparison.ko.md)를 따릅니다.
 - **Slack 연동은 별도 구성입니다.** 승인된 채널에만 보고하며, 그룹에서 특정 에이전트가 멘션된 요청은 해당 에이전트만 수행합니다. 제한된 Slack/Onyx 원문과 시크릿을 일반 graph나 세션 기억에 자동 합류시키지 않습니다.
+- **브라우저는 작업에 맞게 우선 선택합니다.** 설치·연결되어 사용 가능하면 [Aside](https://docs.aside.com/help/developers)는 사용자 상호작용·입력·확인/승인·실제 화면 검증·일반 headless로 불가능한 작업에, [Lightpanda](https://github.com/lightpanda-io/browser)는 사용자 개입·시각 검증 없는 빠르고 가벼운 headless 자동화에 우선 사용합니다. Aside도 headless를 지원하며 Lightpanda 미지원 시 전환할 수 있습니다. 사용자 지정·상위 하네스 지침·필수 브라우저/DoD가 우선이고, 자동 설치·새 MCP·승인 우회는 허용하지 않습니다. 상세 기준은 [브라우저 선택 지침](skills/milestone-loop/SKILL.md#브라우저-선택--asidelightpanda-우선)을 따릅니다.
 - **고효익 점검만 보강합니다.** [선별 품질 보강](skills/milestone-loop/SKILL.md#선별-품질-보강)은 모든 변경의 검증 기준 약화, 신뢰 경계 변경의 보안 위협, 성능 요구·회귀의 동일 조건 측정을 다룹니다. 별도 agent-skills 설치·라우터·훅 없이 기존 역할·권한·DoD 안에서 적용합니다. 자연어 점검만으로 CI 강제나 품질 개선이 입증되는 것은 아닙니다.
 
 ## 문서 안내

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Improvements
+
+- Prefer installed, connected Aside and Lightpanda for browser work, subject to explicit user/harness/project browser requirements. Route user interaction, confirmation, visual checks and tasks that ordinary headless browsers cannot complete to Aside; prefer Lightpanda for lightweight non-visual headless automation, with evidence-based fallback to Aside, including its headless mode when appropriate.
+- Distribute the guidance through the standalone milestone skill, managed AGENTS snippet, repository entry point, project template and workflow documentation. Preserve required verification and approval boundaries; do not automatically install browsers/MCP servers or transfer private sessions between tools.
+
 ## 0.3.0 - 2026-10-13
 
 ### Features

@@ -58,3 +58,12 @@
 - 버전 선택: 지정 태그가 우선한다. 없으면 승인된 remote의 `git ls-remote --tags --refs` 결과 중 `vMAJOR.MINOR.PATCH` 안정 태그만 세 숫자 semver 비교로 최고 버전을 고른다. 설치된 메타데이터·GitHub Releases 부재·사전순·날짜로 최신을 추측하지 않는다. 선택 태그를 새 경로에 clone하고 새 checkout의 `docs/install.md`·`CHANGELOG.md`를 읽으며 태그/VERSION 일치를 확인한다. 기존 SSH 또는 승인된 HTTPS 인증을 재사용하고 토큰·키 열람, 공개 전환, 보안 설정 변경은 금지한다.
 - 안전·완료: 실제 대상·하네스·로드된 스킬 루트를 확인하고 동일 인자의 설치기 `--check`를 쓰기 전후 수행한다. exit 1은 드리프트 확인일 뿐 수리가 아니며 exit 2 충돌/입력 오류는 override하지 않는다. 동일 상태는 강제 쓰지 않는다. 프로젝트 AGENTS 마커 밖 규칙·DoD와 외부 설정을 보존하고 symlink/비관리 동명 스킬을 덮어쓰지 않는다. 새 세션의 하네스 restart/reload 후 세 스킬의 실제 로드 경로·metadata와 프로젝트 마커를 확인한다. 파일 일치는 native load 증거가 아니며 교체된 갱신 스킬 지침을 다시 읽는다.
 - 배포 범위: 요청한 `0.3.0` 소스 릴리스만 main 커밋·push 및 같은 revision의 annotated `v0.3.0` 태그·push로 배포한다. 다른 프로젝트나 홈의 설치, 새 플러그인·MCP·전역 훅 설정은 포함하지 않는다.
+
+## D008 — Aside·Lightpanda 브라우저 우선 선택
+
+- 상태: **승인**, 2026-10-31, 사용자 요청 “브라우저 사용이 필요할 경우 Aside browser와 Lightpanda를 지능적으로 권고하고 설치되어 있다면 우선 사용”.
+- 결정: 사용자 지정·상위 하네스 지침·프로젝트 필수 브라우저/DoD를 유지하면서, 설치·연결·필요 기능을 확인한 두 도구를 우선 사용한다. 사용자 상호작용·입력·인계·확인/승인·실제 화면 검증이나 일반 headless로 불가능한 작업은 Aside, 사용자 개입·시각 검증 없는 빠르고 가벼운 headless 작업은 Lightpanda가 기본이다.
+- 전환: Lightpanda의 Web API/CDP 호환성 등 한계가 드러나면 관측 근거를 남기고 Aside로 전환한다. Aside도 headless를 지원한다는 사용자 관측을 반영하며, 사용자 개입·시각 검증이 없고 Lightpanda를 사용할 수 없으면 Aside headless를 사용할 수 있다. 실행 문법은 설치본 스킬/help/MCP 기능을 확인하고 고정 옵션을 추측하지 않는다. DOM/텍스트 결과로 시각 검증 DoD를 대체하지 않는다.
+- 통합: 자기완결적인 milestone-loop, 설치기 AGENTS 스니펫, 이 저장소의 라우팅 소스, 프로젝트 템플릿과 운영/README에 반영한다. 미설치·연결 불가이면 요구를 충족하는 기존 승인 브라우저를 사용하고 이유를 보고한다. 필요한 사용자 인계·필수 검증이 불가능한 작업만 BLOCKED로 남긴다.
+- 권한 경계: 도구 우선 권고는 브라우저·MCP·호스트·전역 설정 설치/변경, provider 전송, 승인 우회 권한이 아니다. 로그인 세션의 쿠키·자격증명·비공개 내용을 도구 간 무단 복사하지 않는다. 이번 요청은 미배포 소스 지침 변경이며 버전·릴리스 태그·사용자 홈/다른 프로젝트 설치는 변경하지 않는다.
+- 근거와 검증 경계: [Aside 공식 개발자 문서](https://docs.aside.com/help/developers), [Aside 개발자 활용](https://aside.com/blog/developers), [Lightpanda upstream](https://github.com/lightpanda-io/browser). 설치/선택 시나리오 검증과 실제 브라우저 실행·사용자 인계·성능 실측은 별개이며 도구 선택만으로 개선 수치를 주장하지 않는다.
