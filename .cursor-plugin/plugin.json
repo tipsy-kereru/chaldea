@@ -1,0 +1,10 @@
+{
+  "name": "caldea",
+  "displayName": "Caldea Workflow",
+  "version": "0.4.0",
+  "description": "Caldea task routing, milestone orchestration and evidence-based review skills.",
+  "author": {"name": "Caldea Workflow contributors"},
+  "repository": "https://github.com/tipsy-kereru/caldea-workflow",
+  "keywords": ["workflow", "routing", "review", "verification"],
+  "skills": "./skills/"
+}

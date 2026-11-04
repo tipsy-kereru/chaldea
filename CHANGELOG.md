@@ -1,8 +1,28 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 - 2026-11-04
 
-### Improvements
+Release tag: `v0.4.0`. Publishing this package does not upgrade home/other-project installations or change external settings.
+
+### Features
+
+- Split the workflow into 19 callable `caldea:<skill>` procedures. `caldea:run` retains the single coordinator, existing milestone loop, same-revision PASS and three-round review limit. `caldea:route <query>` executes the selected skill for users or agents without creating a nested run, resetting rounds or elevating permissions.
+- Add `caldea:init` for project setup and upgrades: compare the AGENTS Caldea version with the selected package, treat missing version declarations as legacy, and perform needed installation/upgrades through `update` in the same task. Stamp the selected VERSION (currently 0.4.0), preserve project rules, skip matching reinstallations, and do not downgrade newer declarations/metadata. Check required tools and install missing tools within the approved scope.
+- Add read-only review, conditional security review, evidence-based finding triage, CI gate, content-based human approval/risk, recovery and review evaluation skills. Carry Testing / Risk / How to revert through existing reports.
+- Add Claude Code and Cursor plugin manifests named `caldea` for native namespacing; adapt the same sources to portable `caldea-*` skills without claiming universal slash-command support.
+
+### Installation and verification
+
+- Install and check the catalog-defined inventory with version/ownership/path preflight. Back up and retire only known managed legacy files, preserve unmanaged skills and user siblings, and update the overlapping `caldea-update` path in place.
+- Add repository-only GitHub Actions source using the existing package/install checks, hosted runners, read-only permissions and full history. Required checks, branch protection, provider services and actual merge blocking remain separately approved/verified.
+- Preserve the response skill's upstream MIT license and seeded reference bytes. Record pstack's pinned routing/verification ideas without importing its model settings, autonomy grants, plugins or hooks.
+- Serialize installers across projects sharing a skill root, rebuild snapshots under locks, and continue independent rollback entries after concurrent-path failures while retaining the original error. Keep native-only completion independent of portable installer checks.
+
+### Documentation
+
+- Refresh both READMEs, installation/workflow guides, the project template and Claude entry point with init-first setup/upgrade examples, comparison-only requests, version branches and the canonical AGENTS declaration. Keep native-only and portable requirements distinct; preserve historical release/research records.
+
+### Browser guidance carried forward
 
 - Prefer installed, connected Aside and Lightpanda for browser work, subject to explicit user/harness/project browser requirements. Route user interaction, confirmation, visual checks and tasks that ordinary headless browsers cannot complete to Aside; prefer Lightpanda for lightweight non-visual headless automation, with evidence-based fallback to Aside, including its headless mode when appropriate.
 - Distribute the guidance through the standalone milestone skill, managed AGENTS snippet, repository entry point, project template and workflow documentation. Preserve required verification and approval boundaries; do not automatically install browsers/MCP servers or transfer private sessions between tools.

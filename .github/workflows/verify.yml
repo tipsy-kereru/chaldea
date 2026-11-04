@@ -1,0 +1,29 @@
+name: Package verification
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+  merge_group:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      # Disable checkout conversion before materializing seeded bytes; never normalize seeds.
+      - name: Preserve repository line endings
+        run: git config --global core.autocrlf false
+      - name: Check out complete history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check Bash syntax
+        run: bash -n install.sh
+      - name: Verify package contracts and seeded hashes
+        run: python3 scripts/verify.py
+      - name: Exercise isolated installation contracts
+        run: python3 scripts/test_install.py

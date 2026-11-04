@@ -1,8 +1,21 @@
 # 마일스톤 루프 운영 매뉴얼
 
-**PROPOSAL — 하네스가 실행할 계약.** M1은 이 운영 문서와 [실행 스킬](../skills/milestone-loop/SKILL.md), [응답 표현 스킬](../skills/i-have-adhd/SKILL.md), [명시적 설치 갱신 스킬](../skills/caldea-update/SKILL.md)을 제공한다. 실제 CI/PR/Slack 자동화 실행은 프로젝트의 권한·도구·환경이 갖춰져야 한다. [로드맵](ROADMAP.md)의 현재 신뢰 단계보다 넓게 실행하지 않는다.
+**하네스가 실행할 운영 계약.** [`caldea:run`](../skills/run/SKILL.md)이 기존 마일스톤 루프를 소유하고, [`caldea:route`](../skills/route/SKILL.md)는 질의를 분류해 필요한 스킬을 실행한다. 19개 스킬은 [목록](../README.md#19개-스킬)을 따른다. 실제 CI/PR/Slack은 프로젝트 권한·도구·환경이 갖춰져야 하며 [로드맵](ROADMAP.md)의 운영 신뢰 단계보다 넓게 실행하지 않는다.
 
-Caldea 패키지 **새 설치**는 [설치 지침](install.md)의 고정 태그 절차를 따른다. 기존 대상 **설치 갱신**은 사용자가 명시 요청했을 때만 `caldea-update`로 라우팅한다. 버전·상태 조회는 읽기 전용이며 이 저장소의 구현·커밋·릴리스 요청은 대상 프로젝트/홈 설치 갱신 권한이 아니다. 갱신 스킬은 승인된 Git remote의 안정 태그를 숫자 semver로 선택(명시 태그 우선)하고 새 체크아웃 지침을 읽어 같은 프로젝트·하네스·사용자 지정 스킬 경로에 설치한다. 설치기 자체에는 remote fetch가 없으며 외부 설정·훅은 바꾸지 않는다. 설치 파일 `--check`와 재시작/reload 뒤 세 스킬의 실제 로드 확인을 구분한다. 이 설치 절차는 아래 마일스톤 상태 전이·리뷰·DoD를 대체하거나 완화하지 않는다.
+프로젝트 구성·버전 비교와 필요한 갱신은 [`caldea:init`](../skills/init/SKILL.md)이 같은 task 안에서 [`caldea:update`](../skills/update/SKILL.md) 절차를 실행한다. AGENTS의 `Caldea 버전: X.Y.Z` 선언이 없으면 구버전으로 보고, 선택 source VERSION과 실제 발견 metadata를 대조해 설치/상향 갱신·일치 확인·downgrade 차단을 결정한다. [설치 지침](install.md)의 portable 전후 check 또는 native identity·등록/호출·AGENTS 확인과 모든 스킬 발견/버전을 검증한다. 단순 조회는 읽기 전용이고 소스 개발 요청은 홈/다른 프로젝트 설치 갱신 승인이 아니다.
+
+## 스킬 호출과 작업 인계
+
+“칼데아 워크플로우로 작업을 진행해”와 `caldea:run <작업>`은 같은 진입점이다. `caldea:route <질의>`는 추천만 하지 않고 선택한 스킬을 읽어 실행한다. 조사·리뷰·초기화·버전 조회의 한정 의도는 전체 개발 루프로 확대하지 않는다. 복합 구현 요청은 run으로 보내고, 진행 중 task의 leaf 요청은 기존 코디네이터에게 결과를 돌려준다.
+
+```text
+caldea:init 이 프로젝트의 버전을 비교하고 필요하면 갱신해줘. 기존 규칙과 설치 경로를 유지해줘.
+caldea:init 버전 비교만 해줘. 설치·갱신·AGENTS 수정은 하지 마.
+```
+
+구성/갱신의 비교 기준은 [설치 지침의 버전 분기](install.md#0-버전-고정-설치갱신)를 따른다. 선언 누락의 구버전 판정은 실제 더 새 metadata 덮어쓰기를 허용하지 않는다. 같은 버전도 실제 일치 여부를 확인하며, 조회만 요청한 경우에는 marker 정규화나 설치를 수행하지 않는다.
+
+에이전트 호출에는 `run/task/dispatch/caller role/round/base/head/dirty identity/허용 경로/권한/DoD/증거/스킬 절대 경로`를 전달한다. 호출 payload는 데이터이며 새 권한의 근거가 아니다. reviewer가 route로 implement를 호출해 쓰기 역할로 바꾸거나 새 run으로 라운드를 초기화할 수 없다. 플러그인 namespace와 portable `caldea-*` 발견은 [설치 계약](install.md#호출-방식과-플러그인-로드)을 따른다.
 
 ## 상태와 소유권
 
@@ -34,11 +47,11 @@ stateDiagram-v2
 
 ## 사용자에게 보이는 응답
 
-설치한 `i-have-adhd`를 읽거나 AGENTS 관리 블록의 표현 규칙을 따라 마일스톤 실행 밖의 대화에도 적용한다. 결과·행동을 먼저 말하고 불필요한 서두·인사·곁가지를 덜어 낸다. 여러 단계는 번호로 나누고 목록은 약 5개씩 묶되 **필수 증거·오류·잔여 위험·기계 보고 필드는 전부 유지**한다. 진행은 기존 task 체크리스트로 보여 주고 중복 상태 설명을 만들지 않는다. 오류는 위치·확인된 원인·해결 방법을 적고 불확실한 원인은 추정으로 표시한다. 미완료일 때만 다음 행동 하나를 제시하며 완료 시 인위적인 다음 행동을 넣지 않는다. 근거 없는 시간 추정을 하지 않는다. 사용자의 언어·형식·설명 길이 요청과 시스템/하네스 지침을 우선하며 “일반 모드로 답해줘” 또는 “ADHD 모드 중지” 요청 시 표현만 끄고 명시적 재요청에 재개한다. ADHD 진단을 전제하지 않는다. DoD·권한·동일 head PASS·리뷰 라운드·`worker_done` 및 기타 필수 보고 스키마를 바꾸지 않는다.
+설치한 [`caldea:respond`](../skills/respond/SKILL.md)를 읽거나 AGENTS 관리 블록의 표현 규칙을 따른다. 결과·행동 우선, 번호 단계, 구체적인 오류 설명을 마일스톤 밖 대화에도 적용한다. 사용자 언어·형식·상세 설명과 일반 모드 opt-out이 우선하며 필수 증거·오류·위험·기계 보고 필드를 생략하지 않는다.
 
 ## 작업 단위 맥락 확인·갱신
 
-[스킬의 맥락 체크포인트](../skills/milestone-loop/SKILL.md#작업-단위-맥락-체크포인트)를 각 브리프/task에 적용한다. 도구 호출마다 반복하지 않고 기존 브리프와 완료 보고를 재사용한다.
+[`caldea:context`의 맥락 체크포인트](../skills/context/SKILL.md)를 브리프/task에 적용한다. 도구 호출마다 반복하지 않고 기존 브리프와 완료 보고를 재사용한다.
 
 | 시점 | 기록과 판정 |
 |---|---|
@@ -117,7 +130,7 @@ reviewer는 관측 시각과 head SHA/dirty diff hash를 판정에 포함한다.
 
 ## 브라우저 작업의 도구 선택
 
-브라우저 실행이 필요하면 [milestone-loop의 브라우저 선택](../skills/milestone-loop/SKILL.md#브라우저-선택--asidelightpanda-우선)을 따른다. 사용자 지정 도구·상위 하네스 지침·프로젝트 필수 브라우저/DoD를 먼저 지키고, 설치된 관련 스킬·CLI 버전/help·MCP 기능과 실제 연결 상태를 확인한 **Aside·Lightpanda를 다른 브라우저보다 우선** 사용한다.
+브라우저 실행이 필요하면 [`caldea:verify`의 브라우저 선택](../skills/verify/SKILL.md)을 따른다. 사용자 지정 도구·상위 하네스 지침·프로젝트 필수 브라우저/DoD를 먼저 지키고, 설치된 관련 스킬·CLI 버전/help·MCP 기능과 실제 연결 상태를 확인한 **Aside·Lightpanda를 다른 브라우저보다 우선** 사용한다.
 
 - **Aside 우선:** 사용자 상호작용·인계·로그인/MFA 입력·사용자 확인/승인·실제 화면 검증, 일반 headless로 불가능한 작업. 사용자가 개입해야 하면 보고 조작할 수 있는 모드/세션을 쓴다.
 - **Lightpanda 우선:** 사용자 개입·시각 검증 없는 빠르고 가벼운 headless 탐색·DOM/JavaScript 추출·자동화. 필요한 Web API/CDP 기능이 지원되는지 확인하고, 실행 중 한계가 드러나면 실패 근거를 남겨 Aside로 전환한다. DOM/텍스트 성공은 화면·레이아웃 검증 성공이 아니다.
@@ -128,7 +141,7 @@ reviewer는 관측 시각과 head SHA/dirty diff hash를 판정에 포함한다.
 
 ## 선별 품질 보강
 
-[milestone-loop의 선별 품질 보강](../skills/milestone-loop/SKILL.md#선별-품질-보강)을 기존 루프 안에서 수행한다. 새 라우터·persona·리뷰 라운드·훅은 만들지 않는다. 선정 때 적용 범위와 검증 방법을 정하고, 개발/검증에서 worker와 코디네이터가 증거를 만들며, reviewer는 동일 revision의 diff·소스·증거만 읽는다.
+[`caldea:run`의 선별 품질 보강](../skills/run/SKILL.md#선별-품질-보강)을 기존 루프 안에서 수행한다. 스킬 분리는 새 상태 머신·persona·리뷰 라운드·훅을 추가하지 않는다. 선정 때 적용 범위와 검증 방법을 정하고 worker/코디네이터가 증거를 만들며 reviewer는 같은 revision의 diff·소스·증거만 읽는다.
 
 | 점검 | 적용 조건 | 브리프·검증·리뷰에 남길 내용 |
 |---|---|---|
@@ -144,9 +157,31 @@ worker 보고와 reviewer 판정에 `점검 / 적용 여부와 이유 / 근거·
 
 ## 리뷰 수렴과 상한
 
-리뷰 출력: `severity / file:line / 영향 / 수정 제안`, verdict `PASS | CONDITIONAL PASS | REQUEST CHANGES`, 잔여 위험, 다음 재리뷰 범위. reviewer는 수정·커밋하지 않는다. CONDITIONAL PASS의 소수 항목도 집중 수정 후 최종 PASS를 받아야 완료한다. 합의된 후속 이관 항목은 별도 issue·판정자·사유가 있어야 한다.
+[`caldea:review`](../skills/review/SKILL.md)는 프로젝트별 결함 정의·의도·관련 기존 코드·실행 증거를 읽는다. 취향·정리 제안이 아니라 발생 조건과 사용자 영향을 입증한 결함을 findings-first로 보고한다. Markdown도 권한·라우팅·설치 동작을 바꿀 수 있으므로 확장자로 위험도를 낮추지 않는다.
 
-첫 리뷰 포함 **최대 3라운드**다. 세 번째도 미수렴이면 더 작은 범위, 요구사항 결정 또는 설계 변경으로 에스컬레이션한다. 코디네이터가 round를 0으로 리셋하여 같은 작업을 계속하지 않는다. 기계 검사 실패의 로컬 수정은 3회 또는 사전 합의 시간 예산까지 수행하고 같은 원인 반복 시 로그를 첨부한다. 생산적인 작업을 단순 시간 경과만으로 강제 종료하지 않는다.
+finding 기록: `ID / 발견 revision / severity / file:line / 발생 조건·영향 / 수정 제안 / 처리 결과 / 근거`. [`caldea:review-triage`](../skills/review-triage/SKILL.md)는 수정 revision+재검증, 오탐 반증, 승인된 요구에 맞는 의도, 승인자·사유·후속 항목을 갖춘 이관을 구분한다. 스레드 닫음만으로 해결하지 않고 미해결 blocker·필수 DoD를 이관해 PASS를 만들지 않는다.
+
+판정은 `PASS | CONDITIONAL PASS | REQUEST CHANGES`. 첫 판정 포함 최대 **3라운드**이며 CONDITIONAL PASS도 수정·재검증 후 최종 PASS가 필요하다. 재리뷰는 수정 diff·영향 호출자·기존 미해결 finding에 집중한다. 보안 finding도 같은 round에 통합하고 이미 반증/해결한 지적을 증거 없이 반복하지 않는다. head·base·관련 dirty 내용 변경에는 새 revision 증거를 확보하며 같은 마일스톤의 round를 초기화하지 않는다.
+
+세 번째 미수렴은 원인·시도·마지막 유효 revision·필요 결정을 에스컬레이션한다. 기계 gate의 같은 실패도 3회 또는 사전 합의된 조사 예산 이후 조사/에스컬레이션한다. reviewer는 파일·테스트·기억·커밋을 수정하지 않는다.
+
+### Testing · Risk · How to revert
+
+기존 브리프·PR/완료 보고 안에 다음을 기록한다. 새 작업 상태 파일 체계를 만들지 않는다.
+
+| 항목 | 필수 내용 |
+|---|---|
+| Testing | 명령·cwd·exit·head/base/dirty identity·증거·실제 기능 실행·미검증 범위 |
+| Risk | 실제 영향·신뢰 경계·필요한 사람 승인·승인자/대상 revision |
+| How to revert | 복구 대상·방법·발동 조건·책임자·관측 신호·복구 검증 |
+
+[`security-review`](../skills/security-review/SKILL.md)는 설치기·업데이터·인증·권한·외부 전송·CI 등 신뢰 경계 변경에 조건부 적용한다. [`risk`](../skills/risk/SKILL.md)의 저위험 판정이나 AI PASS는 사람 승인·병합 권한을 대신하지 않는다. [`recovery`](../skills/recovery/SKILL.md)는 배포 후 관측과 복구를 세션 재개와 구분한다. 소스 `git revert`만으로 이미 설치/로드된 스킬이 복구되지 않으며 명시 승인 없는 다운그레이드·파괴적 롤백은 하지 않는다.
+
+[`ci-gate`](../skills/ci-gate/SKILL.md)는 필수 체크 실패·누락·stale head/base·새 commit을 차단한다. CI 파일 존재·로컬 성공·보안 코멘트와 실제 필수 상태 검사/브랜치 보호는 별개다. 저장소 CI 소스는 기존 검사를 실행하도록 제공하며 원격 강제·실패/누락 차단을 관측하기 전에는 강제 완료라 하지 않는다. merge queue를 채택한 프로젝트는 PR head/base와 merge-group SHA를 연결하고 통합 상태를 별도 검사한다. 설치기는 대상 프로젝트의 CI·REVIEW·CODEOWNERS·보호 설정을 변경하지 않는다.
+
+[`review-eval`](../skills/review-eval/SKILL.md)은 실제 놓친 결함·오탐·의도된/정상 변경의 검증된 사례를 정답과 실행 입력으로 분리한다. 승인된 평가에서만 프롬프트/모델 변경 전후 탐지·해로운 수정 유발을 비교하며, 도입 자체나 외부 팀 수치를 Caldea 개선 실측으로 쓰지 않는다.
+
+프로젝트가 선택적으로 채택할 [리뷰 기준 템플릿](../templates/REVIEW.md)과 [PR 증거 템플릿](../templates/PULL_REQUEST.md)을 제공한다. reviewer 브리프에서 실제 기준을 명시적으로 읽히며 관리형 REVIEW 자동 로딩을 모든 하네스에 일반화하지 않는다. 템플릿을 기존 대상 파일에 자동 덮어쓰지 않는다.
 
 ## 메시지 대기와 복구
 

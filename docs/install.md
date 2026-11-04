@@ -1,105 +1,110 @@
 # 하네스에게 내리는 설치 지침
 
-이 문서를 받은 에이전트는 아래 순서대로 대상 프로젝트를 설정하라. 기존 명령은 지정 로컬 문서·CLI help를 확인한 예시이며, **v0.3.0 설치·로드의 실행 증거는 대상 컴퓨터에서 별도로 확인**한다. 실행 전에는 설치 완료로 표시하지 않는다. 명령의 경로·scope 값은 실행 환경에서 확정한다. API 키·토큰 값은 저장소·보고서·명령 기록에 쓰지 않는다.
+프로젝트 구성·버전 비교·필요한 갱신은 [`caldea:init`](../skills/init/SKILL.md), 갱신 단계의 실행과 단독 버전 조회는 [`caldea:update`](../skills/update/SKILL.md)를 사용한다. **현재 소스 버전은 0.4.0이며 원격 `v0.4.0` 게시나 대상 설치·로드 완료를 뜻하지 않는다.** 기존 프로젝트의 권한·DoD·사용자 파일과 외부 연동을 보존한다.
 
 ## 0. 버전 고정 설치·갱신
 
-이 체크아웃의 배포 버전은 **0.3.0**, 태그는 **v0.3.0**이다. [VERSION](../VERSION)이 패키지 버전 정본이며 [변경 이력](../CHANGELOG.md)을 함께 읽는다. 저장소 루트의 AGENTS.md/CLAUDE.md는 이 문서로 라우팅하고, 설치기는 대상 AGENTS 마커에 버전과 해당 태그의 설치 지침 URL을 기록한다. 설치된 `milestone-loop`, `i-have-adhd`, `caldea-update` 각각의 `metadata.version`으로 실제 로드한 버전을 식별한다.
+[VERSION](../VERSION)이 정본이다. 배포 태그는 `v<VERSION>`이며 [변경 이력](../CHANGELOG.md)을 함께 읽는다. 설치기의 버전 출력, 모든 스킬 metadata, 플러그인 metadata와 대상 AGENTS 마커를 대조한다. 아래 고정 checkout의 버전별 지침이 우선하며 `main`을 안정 릴리스로 대신 쓰지 않는다.
+
+AGENTS의 **Caldea 관리 블록 내부**에 `Caldea 버전: X.Y.Z`를 독립된 한 줄로 기록한다. 이 source의 설치 결과는 `Caldea 버전: 0.4.0`이며 앞으로는 실제 선택한 source VERSION이 기준이다. 구 `패키지 버전:`/`패키지 소스 버전:` 선언도 이행 입력으로 읽고 다른 앱 버전·URL/예시 숫자는 사용하지 않는다. 선언이 없으면 **구버전(버전 미기록)**으로 간주한다. 깨진 marker·잘못된/중복 버전은 누락과 구분한다.
+
+`caldea:init`은 명시 태그·승인된 로컬 source를 우선하고, 지정이 없으면 원격 안정 태그를 숫자 SemVer로 선택해 대상 VERSION을 확정한다. 필요한 갱신은 같은 task의 update 절차로 실행하며 사용자에게 별도 재호출을 요구하지 않는다.
+
+| AGENTS 선언과 대상 VERSION | 처리 |
+|---|---|
+| 선언 누락 | 구버전(버전 미기록). 실제 설치 상태 확인 후 필요한 설치/갱신 |
+| 선언 < 대상 | 같은 프로젝트·하네스·실제 스킬 루트로 상향 갱신 |
+| 선언 = 대상 | 방식별 일치 확인 후 재설치 생략, marker/드리프트만 필요한 만큼 보완 |
+| 선언 > 대상 | 자동 downgrade 차단, 실제 설치 상태와 대상 선택 근거 확인 |
+
+선언 누락만으로 더 새 실제 metadata를 덮어쓰지 않는다. **비교만·설치 금지 요청은 marker 정규화까지 포함해 쓰기 금지**다. source 구현·문서 수정 요청도 대상 설치 갱신 승인이 아니다.
 
 ### 새 설치 또는 명시적으로 요청된 기존 패키지 갱신
 
-저장소는 **비공개**이므로 읽기 권한과 승인된 GitHub 인증이 선행 조건이다. 아래는 기존 SSH 인증을 재사용하는 경로다. SSH host key 확인이 필요하면 사용자가 검증한 키만 승인하며 검사를 우회하지 않는다. 인증된 HTTPS 환경이면 clone URL만 `https://github.com/tipsy-kereru/caldea-workflow.git`으로 바꿀 수 있다. 일반 웹 reader가 태그 지침을 읽지 못하면 인증된 checkout의 `docs/install.md`를 읽는다. 인증 오류를 해결하려고 토큰·개인 키를 열람/출력하거나 저장소를 공개로 바꾸거나 전역 Git 인증 설정을 임의 변경하지 않는다. 인증 경로가 없으면 필요한 사용자 인증을 요청하고 설치 완료로 표시하지 않는다.
+1. 실제 프로젝트·하네스·스킬 루트·기존 사용자 지정 `--skills-dir`·공유 홈 영향을 확인한다. 버전·상태 조회는 읽기 전용이다. 패키지 소스 개발·버전업·배포 요청은 대상/홈 설치 갱신 승인이 아니다.
+2. 정확한 태그를 지정했으면 그것을 사용한다. 없으면 승인된 Git remote의 `git ls-remote --tags --refs`에서 `vMAJOR.MINOR.PATCH` 안정 태그만 골라 세 정수를 비교한다. prerelease·날짜·사전순·설치 metadata로 최신을 추측하지 않는다.
+3. 기존 수정 checkout을 덮어쓰지 않고 선택 태그를 새 경로에 clone한다. 기존 SSH 또는 승인된 인증 HTTPS만 사용하며 키·토큰을 열람하지 않는다. 비공개 저장소의 웹 reader가 실패하면 인증된 checkout 문서를 읽는다. host key 검사·인증·저장소 공개 범위를 우회/변경하지 않는다.
+4. 새 checkout의 VERSION·선택 태그가 가리키는 commit·HEAD·`docs/install.md`·CHANGELOG를 확인한다. **Portable만** 설치기 출력과 동일 인자의 쓰기 전후 `--check`를 요구한다. **Native-only는** [init의 native 절차](../skills/init/SKILL.md)에 따라 고정 plugin identity·승인된 등록·native 경로의 AGENTS 병합과 실제 발견/호출을 확인하고 portable 설치기를 실행하지 않는다. 두 방식 모두 자동 다운그레이드·파괴적 복구는 하지 않는다.
 
-새 설치는 릴리스 태그의 새 체크아웃을 사용한다. 기존 체크아웃에 미커밋 변경이 있으면 checkout/reset/pull로 덮어쓰지 않는다. 아래 clone 목적지는 아직 없는 디렉터리로 정한다. **버전 조회/상태 확인은 읽기 전용**이며 패키지 소스 구현·릴리스 요청만으로 다른 프로젝트나 홈의 Caldea 설치를 갱신할 권한은 없다. 기존 설치 갱신은 사용자가 해당 대상의 갱신을 명시 요청한 경우에만 [caldea-update](../skills/caldea-update/SKILL.md)를 읽고 수행한다.
+다음 명령 묶음은 **portable 설치/갱신 전용**이다. native-only는 이 묶음으로 두 번째 portable 설치나 portable marker를 만들지 않는다.
 
 ```bash
-git clone --branch v0.3.0 --single-branch git@github.com:tipsy-kereru/caldea-workflow.git /absolute/tools/caldea-workflow-v0.3.0
-# 새 체크아웃을 cwd로 사용
-cd /absolute/tools/caldea-workflow-v0.3.0
-git describe --tags --exact-match
+# selected-tag와 unused-checkout은 실제 조회/선택한 값으로 치환한다.
+git clone --branch <selected-tag> --single-branch git@github.com:tipsy-kereru/caldea-workflow.git <unused-checkout>
+# 이후 cwd: <unused-checkout>
 bash install.sh --version
-# 대상 프로젝트·target·기존 비표준 skills-dir을 확인한 뒤:
-bash install.sh --project /absolute/project --target agents
-bash install.sh --project /absolute/project --target agents --check
+bash install.sh --project /absolute/project --target agents --skills-dir /absolute/approved/skills --check
+# 명시적으로 승인된 설치/갱신만:
+bash install.sh --project /absolute/project --target agents --skills-dir /absolute/approved/skills
+bash install.sh --project /absolute/project --target agents --skills-dir /absolute/approved/skills --check
 ```
 
-tag는 `v0.3.0`, installer 출력은 `Caldea Workflow 0.3.0`이어야 한다. Claude Code 전용 경로는 두 설치 명령 모두 `--target claude`로 바꾼다. 기존에 `--skills-dir`을 사용했다면 설치와 검사에 같은 절대 경로를 전달한다. VERSION과 세 스킬의 frontmatter 버전이 다르면 설치기는 쓰기 전에 exit 2로 거부한다.
+선택 태그와 VERSION이 맞지 않으면 쓰지 않는다. `--check` exit 0은 내용 일치로 강제 재설치가 필요 없다. exit 1은 누락·드리프트·남은 관리 구 파일이며 조회만으로 수리되지 않는다. exit 2는 입력·경로·소유권 충돌로 override하지 않는다. 원격 태그가 아직 없는 개발 소스는 승인된 로컬 checkout에서 격리 검증할 수 있지만 배포 태그 설치로 보고하지 않는다.
 
-**명시적 갱신 요청 예:** `caldea-update 스킬로 이 프로젝트의 칼데아를 최신 안정 버전으로 업데이트해줘. 기존 하네스·스킬 경로와 프로젝트 규칙을 유지하라.` 정확한 버전을 지정하려면 `caldea-update 스킬로 이 프로젝트의 칼데아를 정확히 v0.3.0으로 업데이트해줘. 기존 하네스·스킬 경로와 프로젝트 규칙을 유지하라.`라고 요청한다. 선택한 태그가 명시되면 그 태그가 우선한다. 없으면 기존 승인된 SSH remote `git@github.com:tipsy-kereru/caldea-workflow.git`(또는 기존 승인된 인증 HTTPS)에 `git ls-remote --tags --refs`로 질의하여 `vMAJOR.MINOR.PATCH` 형태의 안정 태그만 남기고 **세 정수를 숫자 순서로 비교**해 최고 버전을 선택한다. prerelease는 제외한다. 설치된 메타데이터나 GitHub Releases 부재를 “최신”의 근거로 삼지 않는다.
+설치기는 [스킬 목록](../skills/catalog.json)의 19개 원본을 `caldea-<name>/SKILL.md`로 설치한다. portable frontmatter의 `name`과 스킬 간 상대 링크를 해당 경로에 맞추며 `caldea-respond/LICENSE`를 동봉한다. AGENTS는 Caldea 마커 안만 바꾸고 밖의 기존 bytes·다른 관리 마커·권한·DoD를 보존한다. 변경되는 기존 파일은 `.bak-<UTC시각>-<고유값>`으로 백업하며 동일 재설치는 bytes/mtime을 유지한다.
 
-`v0.2.0` 이하의 설치에는 `caldea-update`가 없다. 아직 없는 스킬을 로드했다고 하지 말고, 최초 갱신은 이 문서의 원격 태그 선택·고정 checkout 절차로 진행해 해당 checkout의 `skills/caldea-update/SKILL.md`를 읽는다. 같은 기존 대상·스킬 루트에 명시 승인된 갱신을 수행하면 새 스킬도 함께 설치된다. 이후 새 세션의 실제 발견을 확인한 뒤 스킬 이름으로 호출한다.
+구 설치 이행: 관리된 `milestone-loop/SKILL.md`와 `i-have-adhd/SKILL.md`·`LICENSE`만 백업 후 제거하고 `caldea-run`·`caldea-respond`로 옮긴다. `caldea-update`는 새 portable 이름과 같으므로 백업·갱신하고 삭제하지 않는다. 비관리 구 스킬, 사용자 추가 파일과 백업은 보존한다. 디렉터리를 재귀 삭제하지 않으며 symlink·비관리 새 목적지 충돌은 쓰기 전에 거부한다. 실제 발견 우선순위를 확인하고 남아 있는 비관리 upstream 스킬을 자동 삭제하지 않는다.
 
-대상 프로젝트 절대 경로, 실제 로드된 스킬 루트·하네스·기존 사용자 지정 `--skills-dir`, 기본 홈 스킬을 공유하는 다른 프로젝트의 영향을 실제 근거로 확인한다. 선택한 태그를 사용하지 않은 디렉터리에 clone하고 **새 체크아웃의** `docs/install.md`·`CHANGELOG.md`를 설치 전 읽어 태그·VERSION 일치도 확인한다. 같은 대상·`--target`·`--skills-dir`로 새 설치기의 `--check`를 **쓰기 전에** 실행한다. exit 0이고 내용이 같으면 강제 설치하지 않는다. exit 1은 읽기 전용 드리프트이며 명시 승인된 설치만 이어서 수행한다. exit 2(잘못된 입력·충돌)는 override하지 않고 원인을 보고한다. 설치 후 같은 인자의 `--check`를 재실행한다.
+동시 변경은 프로젝트와 실제 공유 스킬 루트의 `.caldea-install.lock`을 모두 획득해 직렬화하며, 잠금 안에서 설치 스냅샷을 다시 읽는다. 다른 프로젝트의 같은 루트 설치도 진행 중이면 거부한다. 실패 복구에서 동시 변경/안전하지 않은 파일은 보존·보고하고 다른 파일 복구는 계속한다. 원래 실패와 개별 복구 실패를 함께 보고하며 남은 lock은 실제 실행 상태를 확인한 뒤 승인된 범위에서 처리한다.
 
-설치기는 세 Caldea 관리 스킬(`milestone-loop/SKILL.md`, `i-have-adhd/SKILL.md`와 `LICENSE`, `caldea-update/SKILL.md`) 및 AGENTS 관리 마커만 백업 후 교체하며 **마커 밖의 기존 프로젝트 규칙·권한·DoD를 그대로 보존**한다. 기존 AGENTS 전체를 템플릿으로 교체하지 않는다. 하네스는 관리 블록의 응답 표현 규칙을 적용하거나 블록이 가리키는 설치된 `i-have-adhd` 본문을 읽는다. **사용자 홈의 스킬은 여러 프로젝트가 공유할 수 있다.** 기본 홈 경로 갱신의 영향을 확인한다. 기존 비관리 동명 스킬이나 symlink 충돌은 덮어쓰지 않는다. 승인된, 해당 하네스가 실제 읽는 격리 스킬 루트를 `--skills-dir /absolute/approved/skills`로 지정해 설치·검사하고, 스킬 발견 우선순위를 확인하여 동명 upstream 스킬이 먼저 로드되거나 중복 활성화되지 않게 한다. 별도의 upstream 플러그인·훅은 자동 설치하지 않는다. **설치기 자체는 remote 조회·clone을 수행하지 않으며**, 명시적으로 호출된 갱신 스킬 절차만 기존 인증을 사용한다. 패키지 갱신만으로 기존 MCP·훅·서버·Orca를 재설치하지 않는다. 자동 갱신·자동 다운그레이드·파괴적 롤백은 하지 않는다. 백업은 명시 승인된 범위의 수동 복원에만 쓴다.
+설치기 자체는 remote fetch·도구 설치·MCP·훅·플러그인 등록·Orca 등록·REVIEW/CI/CODEOWNERS/브랜치 설정 변경을 수행하지 않는다. `init`은 별도 승인된 설치 범위에서 필요한 도구 설치를 실행하는 에이전트 절차이며, 이 설치기와 같은 기능으로 혼동하지 않는다.
+
+### 호출 방식과 플러그인 로드
+
+| 방식 | 디스크와 호출 |
+|---|---|
+| Portable | `--target agents`의 기본은 `~/.agents/skills/`, `--target claude`는 `~/.claude/skills/`. 실제 사용 경로는 `--skills-dir`가 우선. `caldea-run` 등 19개를 발견하고 `caldea:run` 발화를 AGENTS가 연결 |
+| Claude Code 플러그인 | `.claude-plugin/plugin.json`의 이름 `caldea`와 `skills/run/SKILL.md`가 `/caldea:run`을 제공. 나머지도 `/caldea:<name>` |
+| Cursor 플러그인 | `.cursor-plugin/plugin.json`이 같은 `skills/` 원본을 노출. 해당 버전 CLI/UI의 로컬 플러그인 연결·명령/모드 지원을 확인 |
+
+Claude Code에서 승인된 로컬 checkout을 세션 한정으로 로드하는 예:
+
+```bash
+claude plugin validate /absolute/caldea-checkout
+claude --plugin-dir /absolute/caldea-checkout
+# 열린 세션에서:
+# /caldea:route 이 프로젝트의 상태를 조사만 해줘
+# /caldea:run 승인된 마일스톤을 진행해
+```
+
+실제 설치본의 `--help`와 discovery 결과를 확인한다. marketplace 등록이나 전역 plugin 설치를 암묵적으로 실행하지 않는다. Cursor에도 존재를 확인하지 않은 명령을 추측해서 적용하지 않는다. 같은 하네스의 plugin/portable 중 하나만 선택하고 중복 호출·이중 자동 적용을 피한다. **portable 설치는 모든 하네스의 콜론 slash 명령 등록을 보장하지 않는다.** 에이전트는 선택한 스킬 절대 경로를 읽고 같은 task 계약 안에서 실행할 수 있다.
 
 ### 하네스 인식과 완료 증거
 
-선택한 하네스를 재시작하거나 실제 지원하는 reload 절차를 수행한다. **설치한 같은 프로젝트 루트**의 새 세션에서 AGENTS.md의 Caldea 버전, 실제 발견된 `milestone-loop`·`i-have-adhd`·`caldea-update` 각각의 경로·`metadata.version`이 선택한 VERSION과 같은지 확인한다. `i-have-adhd/LICENSE`의 설치 여부도 `--check`로 확인한다. 프로젝트와 스킬 루트가 달라 보이거나 동명 스킬의 우선순위가 불분명하면 설치 완료라고 하지 말고 유효 경로를 확인해 재검사한다. 기존 세션이 기억하는 구버전 설명을 새 버전 로드 증거로 쓰지 않는다. 특히 교체된 `caldea-update`의 새 지침을 다시 읽고 현재 세션이 자동으로 새 스킬을 로드했다고 가정하지 않는다. 파일만 일치하면 “설치 파일 일치, native load 미확인”으로 구분한다.
-
-보고에는 `요청 tag / 선택 근거 / package --version / project(root) / harness / skills-dir / 세 실제 skill path와 loaded metadata.version / AGENTS marker / --check exit / i-have-adhd LICENSE / backup / 남은 외부 설정`을 남긴다. 예를 들어 실제 값이 확인된 **경우에만** 다음 형태로 보고한다(경로·출력은 예시이며 실행 결과가 아니다):
+선택한 하네스를 지원하는 방식으로 restart/reload하고 같은 프로젝트의 새 세션에서 **19개 모두**의 실제 발견 경로·읽은 `metadata.version`을 확인한다. 스킬 이름을 원본 파일에서 직접 읽는 것과 native 발견/명령 invocation은 별개다. portable은 프로젝트 AGENTS 버전·같은 target/skills-dir의 `--check` exit·LICENSE·백업을 기록한다. native-only는 고정 source/manifest identity·실제 plugin 경로·명령 등록/호출·동봉 LICENSE와 native 경로를 가리키는 AGENTS 관리 블록을 확인하며 portable `--check`나 이중 설치를 요구하지 않는다.
 
 ```text
-project(root): /absolute/project; harness: agents; skills-dir: /absolute/approved/skills
-tag: v0.3.0 (explicit); package --version: Caldea Workflow 0.3.0
-loaded: /absolute/approved/skills/milestone-loop/SKILL.md metadata.version=0.3.0
-loaded: /absolute/approved/skills/i-have-adhd/SKILL.md metadata.version=0.3.0; LICENSE: present
-loaded: /absolute/approved/skills/caldea-update/SKILL.md metadata.version=0.3.0
-AGENTS marker: 0.3.0; --check: exit 0; backups: <actual paths or none>; external setup: <actual status>
+project / harness / plugin-or-portable / actual skills-root
+requested tag / selected tag+reason / checkout SHA / package --version
+each discovered skill: logical caldea:<name> / actual path / loaded metadata.version
+AGENTS marker / --check cwd+exit / LICENSE / backups
+Testing / Risk / How to revert / missing integrations / native invocation result
 ```
 
-사용자에게 보이는 설명의 예시(실측 결과가 아닌 문장 형식):
+모든 실제 값이 확인된 경우만 완료를 주장한다. portable 파일 검사만 가능하면 “설치 파일 일치, 실제 하네스 로드 미확인”으로 구분한다. native도 등록/호출을 확인하지 못하면 그 한계를 명시한다. `update` 자신도 교체되므로 새 본문을 다시 읽으며 이전 세션의 기억을 새 로드 증거로 쓰지 않는다. 홈 스킬은 다른 프로젝트와 공유될 수 있고 다른 프로젝트의 AGENTS는 자동 갱신되지 않는다.
+
+## 1. 프로젝트 초기화와 사전 확인
 
 ```text
-설치 대상 프로젝트의 AGENTS 관리 블록은 유지하고, 세 스킬의 로드 버전을 확인하세요.
-1. 설치한 프로젝트 루트에서 새 하네스 세션을 엽니다.
-2. 세 스킬의 실제 로드 경로와 metadata.version을 확인합니다.
-3. --check 결과와 LICENSE 존재 여부를 기록합니다.
-막힌 경우: 충돌 경로 / 비관리 동명 스킬이 먼저 발견됨(확인된 경우) / 승인된 격리 --skills-dir에서 재설치·우선순위 확인.
+caldea:init 이 프로젝트의 칼데아 버전을 비교하고 필요하면 갱신해줘. AGENTS의 기존 규칙을 유지하고 필요한 도구도 확인·설치해줘.
+caldea:init 버전 비교만 해줘. 설치·갱신·AGENTS 수정은 하지 마.
+caldea:update 현재 설치 버전과 새 안정 버전이 있는지만 확인해줘. 갱신하지 마.
+caldea:route 이 프로젝트에서 칼데아를 처음 사용할 준비를 해줘.
 ```
 
-패키지 설치와 실제 하네스 로드, 기존 외부 서비스 동작은 별도 판정한다. 다른 프로젝트에 지침을 전달할 때 루트 AGENTS.md를 통째로 복사하지 않고 이 문서를 읽힌 뒤 설치기의 관리 마커와 템플릿을 사용한다. 출력 스타일은 마일스톤 밖에도 적용하되 사용자 언어·명시 형식·설명 길이 요청과 상위 지침이 우선한다. “일반 모드로 답해줘” 또는 “ADHD 모드 중지” 요청 시 표현 규칙만 끄고 명시적으로 다시 요청하면 재개한다. 강제 검증·권한·기계 보고 계약은 그대로다.
+`init`은 기존 규칙·실제 하네스·DoD를 먼저 읽고, AGENTS 선언(없으면 구버전)·발견 metadata·선택 source VERSION을 비교해 같은 task의 초기화/갱신 여부를 정한 뒤 다음을 수행한다. 대상은 미래에도 0.4.0으로 고정하지 않으며 더 새 설치본을 자동으로 낮추지 않는다.
 
-## 1. 사전 확인과 패키지 설치
+사용자는 구성·비교·필요한 갱신을 `init` 한 번으로 요청할 수 있다. `update`는 그 내부 갱신 단계나 단독 버전 조회/명시적 갱신에 직접 쓸 수 있다. 선언의 구버전 판정과 실제 설치 파일의 노후·드리프트는 별개이며 결과 보고에는 둘을 구분한다.
 
-프로젝트 절대 경로, 기존 AGENTS/CLAUDE 규칙, 사용할 하네스, 정확한 ai-memory workspace/project 이름을 확인한다. 대상이 git 저장소가 아니어도 패키지 설치·메모리 와이어링은 가능하다(degaza-v2가 git-less인 실례). 단, 커밋→PR 리뷰 루프는 git이 필요하므로 `git init` 여부를 사용자 결정 사항으로 기록하고 임의로 초기화하지 않는다.
+1. **환경 확인:** OS·패키지 관리자·Bash 3.2+/Python 3.9+·관련 Git·하네스 실행 파일/버전/기능을 관측한다. Orca·ai-memory·Mnemosyne·브라우저는 프로젝트에서 필수인지 구분한다. 없는 선택 도구를 모두 필수로 만들지 않는다.
+2. **설치 범위 확정:** 기존 설정을 재사용하고 누락된 필수 도구만 공식 지침·고정 버전·플랫폼에 맞게 설치한다. 관측 가능한 정보는 다시 묻지 않는다. 사용자/시스템 경로, 새 MCP·훅·provider 전송·계정·전역 설정처럼 실질적인 권한/비용 선택은 한 번에 확인한다. 미응답을 승인으로 간주하지 않는다.
+3. **AGENTS 병합:** portable은 확인한 checkout의 설치기로 관리 블록을 병합한다. **Native-only는** [init의 native marker 병합](../skills/init/SKILL.md)에 따라 실제 plugin-root/skills/<name>/SKILL.md와 지원되는 `/caldea:<name>`에 연결하며 portable 설치기/marker를 사용하지 않는다. 두 방식 모두 설치/병합이 성공한 실제 source VERSION을 `Caldea 버전: X.Y.Z` 한 줄로 기록한다. marker 밖 프로젝트별 정책이 부족하면 구체적인 차이를 제시하고 승인된 내용만 수정하며 기존 권한·DoD를 템플릿으로 대체하지 않는다.
+4. **동작 확인:** portable은 설치/`--check`, native-only는 고정 plugin identity·등록/호출·native AGENTS 라우팅을 확인한다. 두 방식 모두 실제 하네스의 모든 스킬 발견/버전을 확인한다. 승인해 선택한 통합만 CLI 상태·연결·왕복으로 검증한다. 바이너리 존재·설정 파일·MCP 목록·실제 캡처/회수·provider 성공을 각각 구분한다.
+5. **보고:** 도구별 `필수 여부 / 기존 또는 설치 / 버전 / 연결 결과 / 명령 exit / 근거 / 차단`과 AGENTS 변경 범위·백업·남은 결정을 남긴다. 필수 도구 실패는 해당 의존 작업만 BLOCKED, 선택 도구 미설치는 제한으로 보고한다.
 
-**MCP·훅 부착 대상은 사용자에게 확인하고 기록한다(필수 입력).** "설치한다"는 것이 곧 "모든 하네스에 붙인다"가 아니다. 부착 대상 후보는 codex CLI·codex desktop GUI·OMP·agy·Claude Code·코디네이터 에이전트(예: Hermes) 등이고, 각각은 MCP 등록과 lifecycle 훅이 별개 항목이다(§3 표). 누락된 대상은 사용자 지정 질문 도구로 묻고(Spokenly 환경이면 `ask_user_dictation`), 승인된 목록만 §3에 적용한다. 이미 동일 서버에 붙어 있는 하네스는 재등록하지 않고 재사용함을 보고에 기록한다. 코디네이터 에이전트는 구현 세션이 아니므로 훅이 기본 아니며, 부착은 명시 요청 시에만 한다.
+git-less 프로젝트도 스킬·마커를 설치할 수 있다. commit/PR 루프는 Git이 필요하므로 임의 `git init`하지 않고 프로젝트 요구와 권한을 확인한다. Claude Code의 기존 CLAUDE.md 첫 줄 `@AGENTS.md` import도 보존·확인한다. 아래 외부 도구 예제는 **승인된 해당 통합을 선택한 경우에만** 적용하며 자동 기본 설치 목록이 아니다.
 
-### 설치 질문 스크립트 — 다지선다 (사용자 환경 확인)
-
-아래 질문을 사용자 지정 질문 도구로 한 번에 제시한다. 각 질문은 **권장 기본값**이 있고, 미응답이면 기본값으로 진행하되 보고에 "기본값 적용"으로 기록한다. 사용자의 실제 환경에서 성립하지 않는 기본값(예: 기존 서버 부재)이면 실패 이유를 남기고 에스컬레이션한다.
-
-| # | 질문 | 선택지 | 권장 기본값 |
-|---|---|---|---|
-| 1 | ai-memory MCP+훅을 붙일 하네스 (복수 선택) | ① codex CLI ② codex desktop GUI ③ OMP ④ agy ⑤ Claude Code ⑥ 코디네이터(Hermes) ⑦ 없음(서버만) | ① + ③ (구현 하네스만, 코디네이터는 요청 시) |
-| 2 | ai-memory 서버 운영 방식 | ① macOS launchd 상주(로그인 시 자동 시작) ② 전용 터미널 수동 `serve` ③ 기존 서버·원격 서버 재사용 | ① (이미 49374 서버가 살아 있으면 ③) |
-| 3 | ai-memory LLM 요약·consolidation | ① zero-LLM으로 시작(캡처·검색·인계 전부 작동) ② `openai-oauth`(ChatGPT 플랜) ③ `anthropic-oauth`(Claude 플랜) ④ API 키 사용 | ① (나중에 추가 가능) |
-| 4 | ai-memory workspace/project 이름 | ① 폴더 basename 기본값 승인 ② 직접 지정 | ① (mono-repo·worktree면 marker 문서 기준 직접 지정) |
-| 5 | 캡처 마커 범위 | ① 옵트인 + 시크릿 경로 ignore 기본(`**/*.env*`, `**/secrets/**`) ② 옵트인 + 사용자 지정 ignore ③ 마커 없음(이 프로젝트 기억 안 씀) | ① |
-| 6 | git 저장소 여부 | ① 이미 git 저장소 ② `git init` 허용 ③ git 없이 진행 | ① (③은 커밋→PR 게이트가 동작하지 않음을 명시하고 승인 필요) |
-| 7 | Mnemosyne 설치 (구조 지식 그래프) | ① 설치 + `coding` 도메인 시딩 + codex 훅 ② 설치만, 시딩 보류 ③ 미설치 | ① (팀 프로젝트의 자체 도구이며 ai-memory와 역할 분리) |
-| 8 | Orca 프로젝트 등록 | ① 등록(github: identity, kind=git) ② 등록 안 함 | ① (git-less 프로젝트는 identity 불일치로 실패할 수 있음 — ⑥과 연동) |
-
-답변 결과는 설치 보고서에 "질문/선택/기본값 여부" 열로 남긴다. 질문은 환경 확인(`command -v`) 결과로 이미 확정된 항목은 생략한다 — 예를 들어 `ai-memory`가 이미 설치돼 있으면 ②번 질문은 ③ 재사용으로 확정한다.
-
-`command -v`와 각 `--version`으로 기존 실행 파일을 식별하고, 이미 설치된 서비스·사용자 설정을 재사용한다. 기존 설정을 백업하고 변경 전후는 credential 값을 제외해 비교한다. 로컬 참고 체크아웃은 읽기만 한다.
-
-```bash
-command -v python3 bash git orca ai-memory mnemosyne
-python3 --version
-# Caldea 패키지 루트에서 실행
-bash install.sh --project /absolute/project --target agents
-bash install.sh --project /absolute/project --target agents --check
-```
-
-설치기는 Bash 3.2+, Python 3.9+를 사용한다. `--target claude`는 `~/.claude/skills/`, 기본 `agents`는 `~/.agents/skills/` 아래에 세 스킬을 복사한다. `i-have-adhd`에는 MIT `LICENSE`도 함께 복사한다. `--skills-dir /absolute/skills`로 승인된 하네스 경로를 지정할 수 있다. 명시한 skills-dir이 target보다 우선한다. AGENTS에는 Caldea 시작/종료 마커 사이만 삽입·갱신하고 기존 바이트를 보존한다. 변경되는 기존 파일은 `.bak-UTC타임스탬프-고유값`으로 백업한다. 동일 내용 재설치는 파일과 mtime을 바꾸지 않는다.
-
-`--check`는 설치할 내용을 기준으로 세 스킬·`i-have-adhd/LICENSE`·AGENTS 마커의 일치를 읽기 전용으로 검사한다. 일치하면 exit 0, 누락/드리프트는 1, 잘못된 인자·중복/불완전 마커·충돌 경로는 2다. 기존 symlink 목적지나 비관리 동명 스킬을 자동 덮어쓰지 않고 오류로 보고한다. 변경 전 백업으로 명시 승인된 범위만 수동 복원할 수 있다. 설치기는 remote fetch·서버·MCP·훅·Orca 등록을 수행하지 않는다.
-
-[AGENTS 템플릿](../templates/AGENTS.md)을 보고 필수 명령·보고 경로를 기존 규칙에 채운다. Claude Code도 쓰면 CLAUDE.md 첫 줄의 `@AGENTS.md` import를 보존·추가한다. 설치기가 CLAUDE.md를 자동 변경하지 않으므로 이 확인을 생략하지 않는다.
-
-선별 품질 보강은 milestone-loop 본문에 내장되어 외부 agent-skills 설치나 공유 references가 필요 없다. 기존 설치는 명시적 갱신 요청이 있을 때에만 위 갱신 절차로 세 스킬과 Caldea 마커를 백업 후 갱신한다. 새 패키지의 `--check`만 실행하면 이전 내용은 드리프트(exit 1)로 표시하며 자동 수정하지 않는다. [선별 품질 점검 템플릿](../templates/AGENTS.md#선별-품질-점검)을 참고해 마커 밖의 기존 프로젝트 계약과 승인된 DoD를 유지한다. 보강은 checker·훅·도구를 자동 설치하지 않는다.
+<!-- external-integration-reference -->
 
 ## 2. ai-memory 서버
 
@@ -249,7 +254,7 @@ Orca가 관리하는 codex-accounts 홈은 계정 브로커의 스테일 키로 
 
 ## 6. 설치 후 합격 판정
 
-- `bash install.sh ... --check`: 세 스킬 bytes, `i-have-adhd/LICENSE`, AGENTS 마커 일치. 재시작/reload 후 세 스킬의 실제 로드 경로·`metadata.version`은 별도 확인.
+- `bash install.sh ... --check`: 19개 portable 스킬 bytes, `caldea-respond/LICENSE`, AGENTS 마커와 관리 구 파일 이행 상태 일치. 재시작/reload 후 모든 스킬의 실제 발견 경로·`metadata.version`과 필요한 native invocation은 별도 확인.
 - `ai-memory doctor`(대상 프로젝트 루트): 최근 하네스 세션이 전부 captured인지 확인. 채택이 중반이면 backfill로 과거 이력 흡수를 선행.
 - `ai-memory status --json`: 선택한 서버·scope가 정상 응답. 재시작한 하네스에서 `memory_status` 실제 호출.
 - 비밀 없는 테스트 턴 전후 sessions/observations를 비교하고 정확한 세션 종료 및 다음 하네스에서 handoff 수신을 확인. static MCP는 workspace/project 명시.

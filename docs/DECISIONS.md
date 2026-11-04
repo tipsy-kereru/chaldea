@@ -67,3 +67,30 @@
 - 통합: 자기완결적인 milestone-loop, 설치기 AGENTS 스니펫, 이 저장소의 라우팅 소스, 프로젝트 템플릿과 운영/README에 반영한다. 미설치·연결 불가이면 요구를 충족하는 기존 승인 브라우저를 사용하고 이유를 보고한다. 필요한 사용자 인계·필수 검증이 불가능한 작업만 BLOCKED로 남긴다.
 - 권한 경계: 도구 우선 권고는 브라우저·MCP·호스트·전역 설정 설치/변경, provider 전송, 승인 우회 권한이 아니다. 로그인 세션의 쿠키·자격증명·비공개 내용을 도구 간 무단 복사하지 않는다. 이번 요청은 미배포 소스 지침 변경이며 버전·릴리스 태그·사용자 홈/다른 프로젝트 설치는 변경하지 않는다.
 - 근거와 검증 경계: [Aside 공식 개발자 문서](https://docs.aside.com/help/developers), [Aside 개발자 활용](https://aside.com/blog/developers), [Lightpanda upstream](https://github.com/lightpanda-io/browser). 설치/선택 시나리오 검증과 실제 브라우저 실행·사용자 인계·성능 실측은 별개이며 도구 선택만으로 개선 수치를 주장하지 않는다.
+
+## D009 — Caldea 호출 namespace·단일 run·작업형 route
+
+- 상태: **승인**, 2026-11-04, 사용자 요청으로 pstack 호출/라우팅 장점과 리뷰 평가 권장사항을 기존 워크플로우에 통합하고 소스 버전을 올린다. 추가 요청은 프로젝트 AGENTS 구성·필수 도구 확인/설치를 수행하는 `caldea:init`이다.
+- 근거: [cursor/plugins pstack](https://github.com/cursor/plugins/tree/bb68f2365eceafa0cb2d253112f675acf5f144cc/pstack), revision `bb68f2365eceafa0cb2d253112f675acf5f144cc`, plugin `0.15.36`; poteto-mode의 작업형 분기·leaf 지연 로드, create-verification-skill의 실제 기능 실행 증명, 플러그인 namespace를 참고한다. 사용자 제공 `temp/pstack알아보기.md`의 설명·성과/배경 주장을 upstream 확인과 구분하며 원문을 수정하지 않는다. 원본 문구·모델 설정·자동화/권한을 복제하지 않고 Caldea 절차로 재작성한다.
+- 인터페이스: [catalog](../skills/catalog.json)의 19개 canonical `skills/<name>/SKILL.md`, plugin 이름 `caldea`로 native `/caldea:<name>`, portable `caldea-<name>` 어댑터를 사용한다. 콜론을 금지하는 파일명/frontmatter에 억지 namespace를 넣거나 모든 하네스에 slash 등록이 된다고 하지 않는다. 같은 원본의 이름·상대 링크만 설치 시 이행한다. `run`·`route`·`init`·review 계열을 포함해 사용자와 에이전트가 직접 읽고 호출할 수 있다.
+- 소유권: `run` 하나가 기존 DAG·상태·round·권한·DoD를 소유한다. 자연어 “칼데아 워크플로우로 작업을 진행해”는 run으로 연결한다. route는 선택한 스킬을 실행하고 기존 task/dispatch/run/role/round/base/head/dirty identity를 계승한다. reviewer의 route 호출·비신뢰 payload·기억으로 권한을 올리거나 새 코디네이터/라운드를 만들지 않는다. 스킬 분리는 새 상태 머신·리뷰 집단·훅이 아니며 D003/D005의 라우터 제외는 이번 명시 요청의 이 얇은 dispatcher에 한해 대체한다.
+- 리뷰: 사용자 제공 `temp/caldea-code-review-layers-assessment.md`의 권고를 review/security-review/review-triage/ci-gate/risk/recovery/review-eval로 나눈다. 프로젝트 결함 정의, finding ID·조건·영향·revision·처리 반증, Testing/Risk/How to revert, 조건부 보안·사람 승인·배포 관측/복구·실제 사고/오탐 평가를 같은 루프 안에서 수행한다. read-only·최대 3라운드·동일 revision 최종 PASS·필수 DoD를 유지한다.
+- 초기화: `init`은 실제 프로젝트 규칙·하네스·필수/선택 도구를 확인하고 승인 범위 안의 누락 도구 설치와 AGENTS 병합을 실행한다. 관측 가능한 정보는 되묻지 않으며 사용자/시스템 설치 범위·MCP/훅·계정/provider 같은 실질 권한 선택은 명시한다. 미응답을 승인으로 처리하지 않는다. 설치기 자체는 파일 복사·소유 파일 이행·관리 마커만 담당하며 외부 도구 설치기/원격 updater로 확장하지 않는다.
+- 이행: `milestone-loop`→`caldea-run`, `i-have-adhd`→`caldea-respond`의 알려진 관리 파일만 백업 후 제거한다. 기존 `caldea-update`와 새 portable `caldea-update`는 겹치므로 갱신하고 제거하지 않는다. 비관리 구 스킬·사용자 추가 파일·백업·기존 AGENTS 밖 규칙을 보존하며 구 이름의 실행 shim은 남기지 않는다. 응답 스킬의 MIT LICENSE와 시딩 4개 원문을 보존한다.
+- CI 범위: 이 저장소의 기존 검사를 GitHub Actions 소스로 연결한다. hosted runner·read-only permissions·이력 확보·LF checkout을 사용한다. 필수 체크/브랜치 보호·사람 승인 설정·실제 병합 차단은 별도 권한/원격 증거가 필요하며 이번 요청에서 설정하지 않는다. 대상 프로젝트 REVIEW·CI·CODEOWNERS·머지 큐·외부 서비스도 자동 변경하지 않는다.
+- 버전·전달: 소스 `0.4.0`과 metadata·고정 설치 링크·문서를 맞춘다. 이번 요청은 commit/push/tag, 사용자 홈/다른 프로젝트 설치 갱신, MCP/훅/전역 설정·새 provider 승인을 포함하지 않는다. 태그 링크는 선택 버전 안내이며 아직 배포됐다는 주장과 구분한다.
+- 검증 경계: 패키지/격리 설치·모델 지침 smoke·native 발견·실제 command invocation을 각각 구분한다. 로컬 실행·CI 소스 존재는 원격 병합 차단이나 실제 다중 하네스 루프·운영 성능/품질 개선의 증거가 아니다. 실제 결과는 [검증 기록](VERIFICATION.md)에 남긴다.
+
+## D010 — init의 선언 버전 비교·상향 갱신
+
+- 상태: **승인**, 2026-11-04, 사용자 후속 요청. 소스 버전은 미배포 0.4.0을 유지한다.
+- 결정: `caldea:init`은 AGENTS Caldea 관리 블록의 `Caldea 버전: X.Y.Z`와 선택 source VERSION을 숫자 SemVer로 비교하고 같은 task에서 update를 실행한다. 구 선언 표기도 이행 입력으로 읽고 버전 누락은 `구버전(버전 미기록)`으로 처리한다. 다른 앱 버전·URL·예시 숫자로 대신하지 않는다.
+- 쓰기: portable installer와 native marker 병합 모두 성공한 실제 대상 VERSION을 독립된 한 줄로 기록한다(현재 0.4.0). 같으면 일치 확인 후 불필요한 재설치를 생략한다. 더 새 선언/실제 metadata는 자동 downgrade하지 않으며 marker 누락은 새 설치본 덮어쓰기 권한이 아니다.
+- 권한: 명시 init은 확인된 동일 대상의 초기화·필요한 상향 갱신을 포함하므로 별도 update 재호출을 요구하지 않는다. 읽기 전용 조회·소스 개발 요청은 설치 갱신 승인이 아니다. 다른 프로젝트/미승인 공유 홈·MCP/훅/provider·방식 전환·전역 설정은 기존 승인 경계를 유지한다.
+
+## D011 — 0.4.0 커밋·태그·원격 게시
+
+- 상태: **승인**, 2026-11-04, 사용자 요청 “커밋 새 태그 -> 푸시”.
+- 범위: 지금까지 완성한 0.4.0 패키지·문서·설치/검증·플러그인·CI 소스를 main에 커밋하고 같은 revision에 annotated `v0.4.0` 태그를 만든 뒤 origin에 게시한다. VERSION·19개 스킬 metadata는 0.4.0을 유지한다.
+- 보존: 사용자 제공 temp 연구 입력은 커밋하지 않는다. 기존 원격 태그를 재지정하거나 force-push하지 않으며 사용자 홈/다른 프로젝트 설치·MCP/훅·전역 설정·브랜치 보호·GitHub Release 게시는 이 승인에 포함되지 않는다.
+- 확인: 시작 main/원격 main은 `d210f9db2e2b4937a8c50d761a11b84ea0670c24`로 일치했고 로컬/원격 v0.4.0 태그는 없었다. LF 격리 검증 후 명시한 패키지 파일만 커밋한다. 게시한 브랜치/태그 commit 일치와 고정 태그의 실제 격리 설치/읽기 전용 check를 별도로 확인한다.

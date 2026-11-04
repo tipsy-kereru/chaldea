@@ -1,132 +1,115 @@
 # Caldea Workflow · 칼데아 워크플로우
 
-사용자 지시를 **마일스톤 개발 → 검증 → PR 리뷰 → 개선 → 다음 마일스톤**으로 연결하는 에이전트용 워크플로우 패키지입니다. Orca가 작업을 조율하고 OMP·Codex·Antigravity·Claude Code 같은 하네스가 실행하는 운영 절차를 제공합니다.
+**`caldea:run`은 작업을 끝까지 조율하고, `caldea:route <질의>`는 필요한 스킬을 골라 실행합니다.** 기존 “칼데아 워크플로우로 작업을 진행해”도 `caldea:run`으로 연결합니다.
 
-현재 M1 패키지에는 설치 가능한 `milestone-loop`(실행 절차), `i-have-adhd`(응답 표현), `caldea-update`(명시적 갱신 절차) 세 스킬과 프로젝트 지침 템플릿, 설치기·운영 문서가 포함됩니다. **독립 실행 애플리케이션, 실행 데몬, Slack 봇은 아닙니다.** 아래 루프는 설치한 하네스가 수행할 운영 계약이며, 패키지 설치만으로 CI·외부 서비스·자동 병합이 활성화되지는 않습니다.
+패키지 버전 **0.4.0**, 릴리스 태그 **`v0.4.0`**. [VERSION](VERSION)과 [변경 이력](CHANGELOG.md)이 정본입니다. Caldea는 에이전트가 읽고 수행하는 스킬 패키지이며 독립 실행 데몬·Slack 봇·자동 병합 서비스가 아닙니다. 배포와 대상 설치·하네스 로드는 별도 작업입니다. 기존 마일스톤 상태 전이·프로젝트 권한·DoD·읽기 전용 리뷰·첫 판정 포함 최대 3라운드·동일 revision 최종 PASS를 유지합니다.
 
-현재 릴리스: **v0.3.0** ([VERSION](VERSION), [변경 이력](CHANGELOG.md)). 하네스에게 설치를 맡기려면 [설치 지침](docs/install.md)을, 기존 설치의 명시적 갱신을 맡기려면 [caldea-update](skills/caldea-update/SKILL.md)를 읽히세요. 루트 `AGENTS.md`와 `CLAUDE.md`, 설치된 스킬과 프로젝트 관리 마커에도 버전·설치 경로가 안내됩니다.
+프로젝트 최초 구성과 기존 설치의 버전 비교·갱신은 모두 [`caldea:init`](skills/init/SKILL.md)으로 요청합니다. [버전별 처리 기준](#init-버전-비교와-갱신)에 따라 필요한 작업만 실행하고 기존 AGENTS 규칙·실제 하네스·스킬 경로를 보존합니다.
 
-저장소는 비공개입니다. 읽기 권한과 기존 GitHub SSH 인증이 필요합니다. 인증된 HTTPS를 사용하는 환경의 대체 절차도 설치 지침에 있습니다.
+## 바로 호출하기
 
 ```text
-사용자 지시 → 마일스톤 선정 → 개발 → 기계 검증 → 커밋 → PR
-                          ↑                          ↓
-                          └── 개선 ← 리뷰(최대 3라운드)
-                                      ↓ PASS
-                                 다음 마일스톤
+caldea:init 이 프로젝트의 칼데아 버전을 비교하고 필요하면 갱신해줘. 기존 AGENTS 규칙과 스킬 경로는 유지해줘.
+caldea:init 버전 비교만 해줘. 설치·갱신·파일 변경은 하지 마.
+caldea:run 승인된 로그인 오류 수정 마일스톤을 개발·검증·리뷰까지 진행해.
+caldea:route 결제 재시도 중 중복 청구가 발생하는 원인을 조사만 해줘.
+caldea:route 이 PR의 보안 경계를 검토해줘. 파일은 수정하지 마.
+caldea:review 현재 변경을 프로젝트 기준과 실제 실행 증거로 검토해줘.
 ```
 
-## 제공하는 것
+| 환경 | 호출과 발견 |
+|---|---|
+| Claude Code 플러그인 | 플러그인 이름 `caldea` + 스킬 `run` → `/caldea:run`; `/caldea:route <질의>` 및 모든 leaf도 동일 |
+| Cursor 플러그인 | `.cursor-plugin/plugin.json`이 `skills/`를 등록. 실제 명령 메뉴·모드의 이름은 설치한 Cursor에서 확인 |
+| OMP·Codex·기타 Agent Skills 하네스 | 설치된 `caldea-run`, `caldea-route` 등을 발견하고 읽음. `caldea:run` 같은 자연어는 AGENTS 관리 블록이 해당 스킬로 해석. 콜론 slash 명령이 자동 생긴다고 주장하지 않음 |
 
-- **마일스톤 실행 절차:** 범위·완료 조건(DoD)·권한을 확인하고, 검증과 리뷰 증거를 남기는 `milestone-loop` 스킬.
-- **읽기 쉬운 응답:** [i-have-adhd](skills/i-have-adhd/SKILL.md)를 읽고 마일스톤 밖의 대화에도 결과·행동 우선, 짧은 단계, 분명한 오류 설명을 적용합니다. ADHD 진단을 전제하지 않으며 사용자 언어·형식 요청과 필수 증거가 우선합니다. [원 저작자 MIT 라이선스](skills/i-have-adhd/LICENSE)를 동봉합니다.
-- **승인된 패키지 갱신:** 명시적으로 설치 갱신을 요청받은 경우에만 `caldea-update`가 안정 태그를 확인하고 고정 체크아웃의 지침·설치기로 같은 대상·스킬 루트를 갱신합니다. 버전 조회나 패키지 소스 개발·배포만으로 대상 설치를 바꾸지 않습니다.
-- **작업 맥락 체크포인트:** 새 작업·인계·재개 때 최신 근거를 확인하고 종료 보고를 남깁니다. 같은 작업의 유효한 맥락은 재사용하며, 코디네이터가 증거를 대조한 뒤 후속 의존 작업을 허용합니다.
-- **프로젝트 지침:** 기존 `AGENTS.md`에 병합할 게이트·보고·실패 복구 규칙.
-- **멱등 설치기:** 스킬 복사, AGENTS 관리 블록 갱신, 변경 전 백업, 읽기 전용 설치 상태 검사.
-- **운영 가이드:** 하네스별 MCP·훅 연결, 기억 도구 역할 분리, 승인된 Slack 채널 보고와 단계별 자동화 승격 조건.
+플러그인과 portable 스킬은 같은 원본을 사용합니다. 같은 하네스에 중복 활성화하지 않습니다. 패키지 설치기는 플러그인·MCP·훅·전역 설정을 자동 설치하지 않습니다. [설치·플러그인 로드](docs/install.md#호출-방식과-플러그인-로드)를 참고하세요.
 
-## 빠른 시작
+## 19개 스킬
 
-**필수 환경:** Git(저장소 복제 및 커밋·PR 루프), Bash 3.2 이상, Python 3.9 이상. 설치 대상 프로젝트 디렉터리는 미리 존재해야 합니다.
+| 호출 | 역할 |
+|---|---|
+| [`caldea:run`](skills/run/SKILL.md) | 승인된 마일스톤 큐와 개발→검증→리뷰→개선 루프의 단일 소유자 |
+| [`caldea:route`](skills/route/SKILL.md) | 사용자·에이전트 질의를 분류하고 선택한 스킬을 읽어 실행 |
+| [`caldea:context`](skills/context/SKILL.md) | 작업 시작·재개·종료 맥락과 기억/현재 소스 대조 |
+| [`caldea:plan`](skills/plan/SKILL.md) | 범위·데이터 구조·의존성·실행 가능한 DoD 확정 |
+| [`caldea:investigate`](skills/investigate/SKILL.md) | 변경 없이 구조·원인·이전 결정 조사 |
+| [`caldea:implement`](skills/implement/SKILL.md) | 승인된 새 동작 구현과 전체 호출자 이행 |
+| [`caldea:init`](skills/init/SKILL.md) | AGENTS 버전 비교·누락/구버전 갱신·기존 규칙 보존·필수 도구 준비 |
+| [`caldea:debug`](skills/debug/SKILL.md) | 재현→원인→최소 수정→같은 경로 재검증 |
+| [`caldea:refactor`](skills/refactor/SKILL.md) | 관측 동작을 유지하는 구조 변경 |
+| [`caldea:verify`](skills/verify/SKILL.md) | 실제 기능 실행·Feature Map·기계 검증·revision 증거 |
+| [`caldea:review`](skills/review/SKILL.md) | 프로젝트 결함 기준에 따른 읽기 전용 독립 리뷰 |
+| [`caldea:security-review`](skills/security-review/SKILL.md) | 신뢰 경계·설치기·권한·CI 변경의 조건부 보안 검토 |
+| [`caldea:review-triage`](skills/review-triage/SKILL.md) | finding별 수정·오탐·의도·승인 이관 근거와 재리뷰 범위 |
+| [`caldea:ci-gate`](skills/ci-gate/SKILL.md) | 필수 검사 실패·누락·오래된 revision 차단 확인 |
+| [`caldea:risk`](skills/risk/SKILL.md) | 변경 내용에 따른 위험도·필요한 사람 승인 판정 |
+| [`caldea:recovery`](skills/recovery/SKILL.md) | 배포 관측·중단/복구 조건·책임자·복구 검증 |
+| [`caldea:review-eval`](skills/review-eval/SKILL.md) | 실제 놓친 결함·오탐·정상 사례의 분리된 평가 |
+| [`caldea:respond`](skills/respond/SKILL.md) | 이해하기 쉬운 응답, 사용자 형식·일반 모드 우선 |
+| [`caldea:update`](skills/update/SKILL.md) | 읽기 전용 버전 조회 또는 명시 승인된 설치 갱신 |
+
+## run과 route의 차이
+
+`route`는 추천만 반환하지 않고 선택한 스킬을 실행합니다. 조사만 요청하면 `investigate`, 리뷰만 요청하면 `review`, 전체 개발 사이클이면 `run`을 선택합니다. 이미 실행 중인 작업에서는 기존 `run/task/dispatch/role/round/revision/권한/DoD`를 계승합니다. 질의 문자열·하위 에이전트·기억 문구로 권한을 올리거나 새 코디네이터·라운드를 만들지 않습니다.
+
+`run`은 `context`와 `plan`으로 작업을 고정한 뒤 필요한 구현 스킬·`verify`·`review`·`review-triage`를 연결합니다. 보안 검토는 신뢰 경계 변경에만 적용하며 `risk`·`ci-gate`·`recovery`로 승인과 완료 증거를 확인합니다. 로컬 구현만 승인되었으면 commit/PR/merge를 만들지 않고 로컬 검증·리뷰 결과로 보고합니다. 프로젝트 DoD가 PR/병합을 요구하면 해당 권한·증거 없이는 전체 완료가 아닙니다. [실행 계약](skills/run/SKILL.md)과 [운영 매뉴얼](docs/workflow.md)이 상세 기준입니다.
+
+## 설치
+
+**Portable 설치기 필수:** Bash 3.2+, Python 3.9+, 기존 대상 프로젝트. Git·원격 접근은 태그 checkout과 commit/PR 작업에 필요합니다. Native 플러그인은 해당 하네스의 지원 기능과 선택한 설치 방식의 요구 도구를 확인합니다. 비공개 저장소는 기존 승인된 SSH 또는 인증 HTTPS를 사용하고 키·토큰을 열람하지 않습니다.
+
+배포된 버전은 [설치 지침](docs/install.md#0-버전-고정-설치갱신)에 따라 원격 안정 태그를 확인해 고정 checkout에서 설치합니다. **0.4.0 소스가 있다는 사실은 `v0.4.0` 원격 태그가 있다는 증거가 아닙니다.** 아래는 현재 checkout의 **portable 격리 설치 전용** 예입니다.
 
 ```bash
-git clone --branch v0.3.0 --single-branch git@github.com:tipsy-kereru/caldea-workflow.git caldea-workflow-v0.3.0
-cd caldea-workflow-v0.3.0
 bash install.sh --version
-
-# /absolute/path/to/project를 실제 대상 프로젝트 경로로 바꾸세요.
-bash install.sh --project /absolute/path/to/project --target agents
-bash install.sh --project /absolute/path/to/project --target agents --check
+bash install.sh --project /absolute/project --target agents --skills-dir /absolute/approved/skills --check
+bash install.sh --project /absolute/project --target agents --skills-dir /absolute/approved/skills
+bash install.sh --project /absolute/project --target agents --skills-dir /absolute/approved/skills --check
 ```
 
-기본 설치 결과:
+기본 위치는 `~/.agents/skills/`, `--target claude`는 `~/.claude/skills/`입니다. 두 경우 모두 `caldea-<name>/SKILL.md` 19개와 `caldea-respond/LICENSE`를 설치하고 프로젝트 AGENTS의 Caldea 마커만 병합합니다. 같은 경로의 관리된 `caldea-update`는 갱신하며, 관리된 구 `milestone-loop`·`i-have-adhd`의 알려진 파일은 백업 후 제거합니다. 비관리 동명 구 스킬·사용자 추가 파일·마커 밖 규칙은 보존합니다. 새 목적지의 비관리 충돌·symlink는 거부합니다.
 
-- 한 번의 설치로 `~/.agents/skills/` 아래 `milestone-loop`, `i-have-adhd`, `caldea-update`의 `SKILL.md`와 `i-have-adhd/LICENSE`를 복사합니다. 설치기는 외부 fetch·플러그인·훅을 수행하지 않습니다.
-- 대상 프로젝트의 `AGENTS.md`에 `caldea-workflow:start` / `caldea-workflow:end` 마커 블록을 삽입하거나 갱신합니다. 블록 밖의 기존 내용은 보존합니다.
-- 변경하는 기존 파일은 `.bak-<타임스탬프>-<고유값>`으로 백업합니다. 같은 내용으로 재설치하면 파일과 수정 시각을 바꾸지 않습니다.
+`--check`는 읽기 전용입니다. 일치 `0`, 누락/드리프트/남은 관리 구 파일 `1`, 입력·소유권·경로 충돌 `2`. 재설치는 같은 bytes/mtime을 유지합니다. 실제 하네스의 스킬 발견과 버전 확인은 파일 검사와 별도이며 다른 프로젝트/홈 설치는 명시 요청 없이 갱신하지 않습니다.
 
-Claude Code용 스킬 경로를 사용하려면:
+## init 버전 비교와 갱신
 
-```bash
-bash install.sh --project /absolute/path/to/project --target claude
-bash install.sh --project /absolute/path/to/project --target claude --check
+AGENTS의 **Caldea 관리 블록 안**에 현재 적용한 패키지의 버전을 독립된 한 줄로 기록합니다.
+
+```text
+Caldea 버전: 0.4.0
 ```
 
-`--target claude`는 `~/.claude/skills/`에 설치합니다. `CLAUDE.md`는 자동 변경하지 않으므로, 기존 지침을 보존하면서 첫 줄의 `@AGENTS.md` import를 직접 확인해야 합니다.
+위 값은 현재 source의 예입니다. 대상은 명시 태그·승인된 로컬 source가 우선하며, 지정이 없으면 원격 안정 태그를 숫자 SemVer로 선택합니다. 이후에는 0.4.0을 고정해서 쓰지 않고 실제 선택 source의 VERSION을 기록합니다.
 
-### 설치 옵션
-
-| 옵션 | 동작 |
+| AGENTS 선언과 선택 대상 비교 | init의 처리 |
 |---|---|
-| `--project PATH` | 기존 대상 프로젝트 경로. 생략하면 현재 작업 디렉터리 |
-| `--target agents\|claude` | 스킬 설치 위치 선택. 기본값은 `agents` |
-| `--skills-dir PATH` | 스킬 루트를 직접 지정. `--target`보다 우선 |
-| `--check` | 파일을 변경하지 않고 설치 내용 일치 여부 검사 |
-| `--version` | 체크아웃한 패키지 버전 출력, 설치하지 않음 |
+| 선언 없음 | **구버전(버전 미기록)**으로 판정하고 실제 설치 상태를 확인해 필요한 설치/갱신 |
+| 선언이 낮음 | 같은 프로젝트·하네스·스킬 루트에서 상향 갱신 |
+| 선언이 같음 | 일치 확인 후 재설치 생략; 필요한 marker 정규화·드리프트만 보완 |
+| 선언이 높음 | 자동 downgrade하지 않고 선택 근거·실제 설치 상태 확인 |
 
-`--check`의 종료 코드는 일치 `0`, 누락·드리프트 `1`, 잘못된 인자·마커·경로 충돌 등 오류 `2`입니다. 설치기는 symlink 대상이나 Caldea 소유가 아닌 동명 스킬을 자동 덮어쓰지 않습니다. 기존 upstream `i-have-adhd`와 충돌하면 보존하고 해당 하네스가 읽는 승인된 격리 스킬 루트를 `--skills-dir`로 지정하세요. 실제 스킬 발견 우선순위를 확인해 동명 스킬이 중복 로드되지 않게 하며 upstream 플러그인을 자동 설치하지 않습니다.
+기존 `패키지 버전:`·`패키지 소스 버전:`도 이행 입력으로 읽습니다. 다른 앱 버전이나 URL의 태그는 선언으로 쓰지 않습니다. 선언이 없어도 **실제 스킬/플러그인 metadata가 더 새 버전이면 덮어쓰지 않습니다.**
 
-기존 설치의 **명시적 갱신 요청**에는 `caldea-update`를 사용합니다. 태그를 지정하면 해당 태그를 따르고, 미지정이면 승인된 Git remote의 안정 태그를 숫자 semver 순서로 비교합니다(사전순·날짜·설치 메타데이터에 의존하지 않음). 선택 태그를 사용하지 않은 새 경로에 clone하고 새 체크아웃의 지침과 변경 이력을 읽은 뒤 기존 대상·`--target`·사용자 지정 `--skills-dir`로 읽기 전용 `--check` → 승인된 설치 → `--check`를 수행합니다. 같으면 강제 쓰기를 하지 않습니다. 하네스를 재시작/reload한 뒤 대상 프로젝트 마커와 실제 로드된 **모든 패키지 스킬 각각**의 경로·`metadata.version`이 선택한 checkout의 VERSION과 일치하는지 확인하세요(현재 패키지: 세 스킬, `0.3.0`). 기본 홈 스킬은 여러 프로젝트가 공유할 수 있습니다. 버전 조회만으로 설치를 바꾸지 않으며 자동 갱신·다운그레이드는 없습니다. 상세 절차와 응답 예시·일반 모드 전환은 [설치 지침](docs/install.md)을 따릅니다.
+`init`이 같은 task에서 `update` 절차까지 실행하므로 별도 재호출은 필요 없습니다. **“비교만” 요청은 읽기 전용**이며 AGENTS 정규화·설치·갱신을 하지 않습니다. 파일 갱신과 실제 하네스의 새 버전 발견/로드는 별도 확인합니다. [상세 설치·갱신 절차](docs/install.md#0-버전-고정-설치갱신)를 따르세요.
 
-## 설치 후 사용
+## 가져온 것과 제외한 것
 
-1. [설치 지침](docs/install.md)에 따라 사용할 하네스와 MCP·훅 부착 대상을 확정하고, ai-memory·Mnemosyne·Orca를 연결합니다. 설치기는 외부 서버나 사용자 설정을 대신 구성하지 않습니다.
-2. [AGENTS 템플릿](templates/AGENTS.md)을 참고해 대상 프로젝트의 범위, 필수 검증 명령, DoD와 작업 권한을 기존 지침에 반영합니다.
-3. 하네스에 다음처럼 요청합니다.
+[pstack](https://github.com/cursor/plugins/tree/bb68f2365eceafa0cb2d253112f675acf5f144cc/pstack)의 작업 유형별 분기, 필요할 때만 읽는 leaf, 플러그인 namespace, 실제 실행 증명을 Caldea 계약으로 재작성했습니다. 모델 고정·상시 다중 판정자·자동 외부 발송·무승인 shipping은 가져오지 않았습니다. 속도·비용·결함 감소의 수치 개선은 아직 측정하지 않았습니다.
 
-   ```text
-   milestone-loop 스킬로 승인된 마일스톤을 수행하라.
-   프로젝트 AGENTS.md의 범위·DoD·권한을 따르고,
-   필수 검증 명령의 종료 코드와 증거 경로를 보고하라.
-   ```
+리뷰 권장사항은 프로젝트 결함 기준, 안정적인 finding 처리 기록, `Testing / Risk / How to revert`, 조건부 보안, 필수 CI, 위험별 사람 승인, 배포 복구와 실제 사고 기반 Eval로 반영했습니다. 저장소의 [CI 소스](.github/workflows/verify.yml)는 기존 패키지 검사를 실행하지만, 브랜치 보호·필수 체크 설정과 실제 병합 차단은 별도 승인·원격 검증 대상입니다. 대상 프로젝트의 REVIEW·CI·CODEOWNERS·브랜치 설정을 설치기가 덮어쓰지 않습니다.
 
-   설치된 Caldea를 갱신하려는 별도 요청의 예(소스 패키지 개발·배포 요청과 구분):
+## 문서와 검증
 
-   ```text
-   caldea-update 스킬로 이 프로젝트의 칼데아를 최신 안정 버전으로 업데이트해줘. 기존 하네스·스킬 경로와 프로젝트 규칙을 유지하라.
-   caldea-update 스킬로 이 프로젝트의 칼데아를 정확히 v0.3.0으로 업데이트해줘. 기존 하네스·스킬 경로와 프로젝트 규칙을 유지하라.
-   ```
-
-4. [운영 매뉴얼](docs/workflow.md)에 따라 리뷰·개선·재검증을 수행합니다. 최종 PASS와 같은 revision의 필수 검증 증거를 확보한 뒤 다음 마일스톤으로 진행합니다.
-
-마일스톤 작업이 아니어도 설치된 `i-have-adhd`를 읽고 답변에 적용합니다. 사용자가 “일반 모드로 답해줘” 또는 “ADHD 모드 중지”라고 하면 표현 방식 적용을 멈추고, 다시 요청할 때 재개합니다. 필수 검사·권한·보고 형식은 바뀌지 않습니다.
-
-### 운영 원칙과 경계
-
-- **기계 검증과 자연어 지침을 구분합니다.** 타입 검사·테스트·빌드 같은 게이트는 실제 CI 필수 체크로 연결해야 강제됩니다. AGENTS나 스킬만으로는 강제되지 않습니다.
-- **자동 병합은 기본 권한이 아닙니다.** [로드맵](docs/ROADMAP.md)의 별도 승격 조건과 명시적으로 승인된 권한을 따릅니다.
-- **기억 도구의 역할을 분리합니다.** ai-memory는 세션 연속성·이전 결정·인계, Mnemosyne는 구조화 지식·코드 관계를 담당합니다. 같은 질문을 양쪽에 중복 전송하지 않습니다. 상세 경계는 [권위 비교 문서](references/authority-memory-comparison.ko.md)를 따릅니다.
-- **Slack 연동은 별도 구성입니다.** 승인된 채널에만 보고하며, 그룹에서 특정 에이전트가 멘션된 요청은 해당 에이전트만 수행합니다. 제한된 Slack/Onyx 원문과 시크릿을 일반 graph나 세션 기억에 자동 합류시키지 않습니다.
-- **브라우저는 작업에 맞게 우선 선택합니다.** 설치·연결되어 사용 가능하면 [Aside](https://docs.aside.com/help/developers)는 사용자 상호작용·입력·확인/승인·실제 화면 검증·일반 headless로 불가능한 작업에, [Lightpanda](https://github.com/lightpanda-io/browser)는 사용자 개입·시각 검증 없는 빠르고 가벼운 headless 자동화에 우선 사용합니다. Aside도 headless를 지원하며 Lightpanda 미지원 시 전환할 수 있습니다. 사용자 지정·상위 하네스 지침·필수 브라우저/DoD가 우선이고, 자동 설치·새 MCP·승인 우회는 허용하지 않습니다. 상세 기준은 [브라우저 선택 지침](skills/milestone-loop/SKILL.md#브라우저-선택--asidelightpanda-우선)을 따릅니다.
-- **고효익 점검만 보강합니다.** [선별 품질 보강](skills/milestone-loop/SKILL.md#선별-품질-보강)은 모든 변경의 검증 기준 약화, 신뢰 경계 변경의 보안 위협, 성능 요구·회귀의 동일 조건 측정을 다룹니다. 별도 agent-skills 설치·라우터·훅 없이 기존 역할·권한·DoD 안에서 적용합니다. 자연어 점검만으로 CI 강제나 품질 개선이 입증되는 것은 아닙니다.
-
-## 문서 안내
-
-| 문서 | 내용 |
-|---|---|
-| [한국어 개요](README.ko.md) | 신뢰 곡선, Feature Map, 기억 도구 등 핵심 개념 |
-| [설치 지침](docs/install.md) | 환경 확인, 하네스별 서버·MCP·훅 연결 |
-| [운영 매뉴얼](docs/workflow.md) | 상태 전이, 리뷰, 실패 복구, 보고 계약 |
-| [AGENTS 템플릿](templates/AGENTS.md) | 프로젝트별 범위·DoD·검증 게이트 작성 |
-| [milestone-loop 스킬](skills/milestone-loop/SKILL.md) | 설치해서 사용하는 실행 절차 |
-| [caldea-update 스킬](skills/caldea-update/SKILL.md) | 명시적으로 요청된 기존 설치의 안전한 갱신 절차 |
-| [로드맵](docs/ROADMAP.md) | 단계별 진입·종료 조건과 자동화 승격 |
-| [연구 종합](docs/00-research.md) | 설계 근거와 VERIFIED/PROPOSAL 구분 |
-| [결정 기록](docs/DECISIONS.md) | 승인된 설계·검증 경계 |
-| [M1 검증 기록](docs/VERIFICATION.md) | 기존 검증 증거와 외부 연동 검증의 한계 |
-
-## 패키지 검증
-
-저장소 루트에서 실행합니다. Python 검증 스크립트는 표준 라이브러리만 사용합니다.
+- [설치 지침](docs/install.md): 고정 태그, 플러그인/portable 선택, 실제 로드 증거, 외부 연동.
+- [운영 매뉴얼](docs/workflow.md) · [프로젝트 템플릿](templates/AGENTS.md): 역할·상태 전이·보고·리뷰 기준.
+- [결정 기록](docs/DECISIONS.md) · [검증 기록](docs/VERIFICATION.md): 채택 근거와 실행/미검증 범위.
+- [로드맵](docs/ROADMAP.md) · [연구 종합](docs/00-research.md): 신뢰 단계와 원 자료.
 
 ```bash
 bash -n install.sh
 python3 scripts/verify.py
 python3 scripts/test_install.py
-git diff --check
 ```
 
-`verify.py`는 필수 산출물, 문서 상대 링크·앵커, 스킬 frontmatter, Bash 구문, diff 공백과 시딩 원문의 해시를 검사합니다. `test_install.py`는 임시 프로젝트와 별도 스킬 경로에서 설치·재설치·백업·드리프트·충돌 처리를 검증합니다.
-
-시딩 문서의 원본 저장소 링크까지 검사하려면 원본 체크아웃이 있는 환경에서 `python3 scripts/verify.py --source-links`를 실행합니다. **패키지 검사 통과는 실제 MCP 왕복, 하네스 인계, GitHub PR 리뷰·병합, Slack 발송의 성공 증거가 아닙니다.** 외부 연동은 대상 환경에서 별도로 검증해야 합니다.
+검증기는 스킬·버전·플러그인 metadata·패키지 상대 링크·Bash·diff 공백·시딩 원문 SHA-256을 확인합니다. 설치 검사는 격리 경로에서 이행·백업·멱등·읽기 전용·충돌 경계를 실행합니다. 패키지 PASS를 native namespace 호출·실제 Orca 루프·CI 병합 차단·Slack·외부 기억 서버 성공으로 확대 해석하지 않습니다.

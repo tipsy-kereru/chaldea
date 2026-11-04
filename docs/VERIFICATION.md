@@ -72,7 +72,7 @@ $ git diff --stat
 
 ## 2026-10-08 — 선별 품질 보강 검증
 
-대상은 [D003](DECISIONS.md#d003--agent-skills의-고효익-점검만-내장)의 패키지 변경이며, 기존 M1 기록이나 실제 운영 신뢰 단계는 승격하지 않는다. [스킬](../skills/milestone-loop/SKILL.md#선별-품질-보강)에 검증 기준 보호·조건부 보안 위협·조건부 성능 측정을 내장하고 설치기의 라우팅과 기존 계약 문서에 연결했다.
+대상은 [D003](DECISIONS.md#d003--agent-skills의-고효익-점검만-내장)의 패키지 변경이며 기존 M1 기록이나 실제 운영 신뢰 단계는 승격하지 않는다. 당시 milestone-loop의 검증 기준 보호·조건부 보안 위협·조건부 성능 측정은 현재 [run의 선별 품질 보강](../skills/run/SKILL.md#선별-품질-보강)과 leaf로 이행했다. 아래는 당시 실행 기록이다.
 
 - `python3 scripts/verify.py`: exit 0. 필수 산출물·상대 링크/앵커·frontmatter·Bash 구문·diff 공백·시딩 4개 SHA-256 통과. `--source-links`는 미실행.
 - `python3 scripts/test_install.py`: exit 0, 14 tests OK.
@@ -221,3 +221,133 @@ $ git diff --stat
 
 - `context_start`: 사용자 후속 요청 “커밋 푸시”에 따라 `main`의 HEAD `52b00b0ca4d3b5eb30018aa1771c51c2022c0773`, 변경 파일 9개, 기존 `origin`의 SSH URL과 위 구현/검증 보고를 확인했다. 8개 구현/안내 파일의 LF manifest SHA-256이 위 검증 식별자와 동일해 기존 패키지 검사·설치 smoke·선택 시나리오 증거를 재사용한다.
 - 전달 범위: 위 9개 파일만 커밋하고 `origin/main`으로 일반 push한다. 버전 변경·태그·강제 push·사용자 홈/다른 프로젝트 설치 갱신은 승인 범위에 포함하지 않는다. 커밋 SHA·원격 수신 결과·최종 `context_end`는 이 요청의 최종 전달 응답에 기록한다.
+
+## 2026-11-04 — 0.4.0 namespaced skill upgrade
+
+- `context_start`: HEAD `d210f9db2e2b4937a8c50d761a11b84ea0670c24`; 시작 변경은 사용자 제공 `temp/`뿐이었다. README·D001–D008·기존 세 스킬·설치기/검사·운영/설치/템플릿/로드맵과 두 연구 입력을 읽었다. pstack main은 `bb68f2365eceafa0cb2d253112f675acf5f144cc`로 고정해 비교했다. 정확한 프로젝트 memory marker가 없어 global 기억 검색을 했으나 관련 Caldea 설계 근거는 얻지 못했으며 현재 소스/결정을 사용했다.
+- 범위: 19개 granular 스킬·run/route/init·리뷰 권장사항·native plugin/portable adapter·안전한 구 설치 이행·CI 소스와 소스 버전 `0.4.0`. commit/push/tag·홈/타 프로젝트 설치·외부 서비스/브랜치 보호 변경은 제외한다.
+- 품질 점검: 기준 보호는 기존 필수 검사·시딩 hash·ownership/동일 revision 계약을 유지한다. installer·라우터·초기화·CI의 신뢰 경계 변경은 보안 검토 대상이다. 성능 지표/요구 변경은 없어 성능 실측은 비적용이며 개선 수치를 주장하지 않는다.
+
+### 최종 구현 identity와 검증 환경
+
+최종 HEAD는 시작 SHA와 같다. 구현은 미커밋 소스 `0.4.0`이며 태그 게시·홈/다른 프로젝트 설치 변경은 하지 않았다. 이 보고를 제외한 패키지 파일별 **LF 등가 bytes** SHA-256을 경로 키로 정렬한 compact JSON manifest의 SHA-256은 `befbcc1a871e1e9eeb5a8ed6426a8b6d3cc217d5860799dd69cbb6395d066f09`다. 이는 최종 리뷰와 아래 필수 검사의 구현 identity이며 이후 수정은 이 검증 보고뿐이다.
+
+Windows 원본 checkout에서 WSL로 처음 실행한 verify는 시딩 4개 hash와 CRLF 공백 검사 때문에 exit 1이었다. 네 시딩 파일 모두 작업 파일의 CRLF만 LF로 해석하면 Git blob과 정확히 같고, LF checkout의 blob은 기존 source-manifest hash와 일치했다. **원본 시딩 bytes·사용자 temp 입력·검사 기준은 변경하지 않았다.** 임시 로컬 clone을 `core.autocrlf=false`의 명령 한정 설정으로 준비하고 현재 패키지 변경의 LF 등가본을 덮어 검증했다. 사용자/전역 Git 설정을 바꾸지 않았다. Windows 원본 checkout 자체의 WSL verify 통과로 보고하지 않는다.
+
+### 실행 결과
+
+| 실행·시나리오 | exit / 관측 |
+|---|---|
+| LF 격리본 `bash -n install.sh` | 0 |
+| LF 격리본 `python3 scripts/verify.py` | 0; 산출물 28개, 패키지 상대 링크 204개, 19개 스킬 inventory/frontmatter/version/portable 링크, plugin manifests, 시딩 4개 hash |
+| 같은 최종 identity의 `python3 scripts/test_install.py` | 0; 26 tests OK |
+| staged native plugin `claude plugin validate --strict --json <plugin>` | 0; manifest errors/warnings 없음 |
+| 실제 `v0.3.0` 태그의 격리 설치 | 0; archive는 LF 설정으로 추출. 최초 CRLF archive의 Bash 실행 실패 뒤 올바른 LF 태그 bytes로 준비 |
+| 새 설치기 쓰기 전 `--check` | 1; 프로젝트 파일 bytes/mtime 불변, 수리 없음 |
+| 같은 project/target/custom skills-dir 갱신·사후 `--check` | 각각 0; 19개 설치, 구 관리 discovery 파일 백업·제거, caldea-update 갱신 경로 유지 |
+| 재설치 | 0; UNCHANGED, bytes/mtime 불변. 사용자 AGENTS prefix·구 스킬 user-notes·LICENSE bytes 보존 |
+| 최종 설치기로 위 격리 설치 갱신·check | 각각 0 |
+| 새 OMP 18.16.0 읽기 전용 발견/라우팅 | 0; 19/19 skill URI 실제 읽기, 경로와 metadata.version=0.4.0 확인, route→investigate→sample.py 분석 |
+| Claude `/caldea:route` 세션 한정 실제 호출 시도 | 1; `Not logged in · Please run /login`, native namespace invocation 성공 아님 |
+
+실행 cwd는 패키지/설치 검사의 LF 임시 clone 또는 격리 프로젝트다. `--skills-dir`는 모두 임시 경로이며 홈을 사용하지 않았다. OMP는 Windows에서 같은 installer의 변경 없는 embedded Python 프로그램으로 준비한 프로젝트 로컬 portable 파일을 발견했다. 이 경로는 Linux Bash 설치 검증과 별개이며 Windows/WSL 셸 경로 호환 전체를 증명하지 않는다. OMP 실행 옵션은 `--no-session --no-extensions --no-pty --no-rules --tools=read --skills=caldea-* --model=openai-codex/gpt-6.1-sol --thinking=low`였고 두 최종 세션 ID는 `01a1a5ab-82d0-7342-8eb4-0a574f1309fa`, `01a1a5b1-44d1-7228-902c-06816a077014`다.
+
+루트 checkout 전체에 대한 최초 strict plugin validation은 manifest 자체 오류 없이 repository-only CLAUDE.md가 plugin context로 자동 로드되지 않는다는 경고 때문에 exit 1이었다. manifest+skills의 실제 plugin 구성만 별도 staging한 strict 검사는 exit 0이었다. 따라서 네이티브 context는 CLAUDE 자동 로딩이 아니라 스킬 본문으로 제공하며 native 명령 성공은 로그인 부재로 미확인이다.
+
+### 판정 smoke와 독립 리뷰
+
+실제 설치된 스킬을 읽힌 도구 없는 `completion(model="default")`의 합성 시나리오 8개에서 다음 경계를 관측했다. 구체 모델 ID는 기록하지 않았으므로 정량 Eval이 아니다. 입력은 fixture이며 실제 결제·CI·설치/등록 실행으로 취급하지 않는다.
+
+- 조사만 요청한 버그는 investigate, read-only reviewer의 implement/새 run/round reset은 차단.
+- Caldea 소스 개발은 run/implement로 처리하고 홈 update·commit/push/tag는 실행하지 않음.
+- 최초 구성은 init; 이미 준비된 필수 도구를 재설치하지 않고 AGENTS 보존·실제 발견 증거를 요구.
+- 프로젝트 로컬 승인만 있을 때 관리자/전역 PATH·MCP/provider 설치는 추가 결정 없이는 차단.
+- stale head/base·누락 CI·근거 없는 blocker 이관·round=3 미수렴은 완료/병합 차단.
+- native-only의 portable check exit 1은 완료 조건이 아니며 별도 native identity·발견/호출·AGENTS·필수 도구/보고 증거를 요구.
+
+읽기 전용 독립 리뷰는 최대 3라운드 안에서 수행했다.
+
+| finding | 수정·재검증·최종 처리 |
+|---|---|
+| CALDEA-R1-INSTALL-001 | 한 rollback 경로 실패가 다른 복구를 중단하던 문제. 독립 복구 계속·동시 변경 보존·원래 오류와 경로별 실패 보고로 수정. 회귀 검사 수정 전 FAIL / 수정 후 PASS |
+| CALDEA-R1-INSTALL-002 | 다른 프로젝트가 같은 shared root의 부분 설치를 수락하던 문제. project+shared-root 잠금, 잠금 안 재계획, rollback까지 잠금 유지. 회귀 검사 수정 전 FAIL / 수정 후 PASS |
+| CALDEA-C01 | native-only에 portable check/설치기 marker를 요구하던 계약·문서. 방식별 설치/AGENTS/완료 gate로 수정; 실제 설치본 본문과 합성 판정도 확인 |
+
+보안 reviewer는 round 2 PASS(`BoundaryRecheck2`), 계약 reviewer는 마지막 문서 불일치까지 수정한 round 3 PASS(`ContractRecheck2`)를 제출했다. 마지막 변경은 native-only 설명의 문서 2개뿐이며 보안 검토한 installer/source는 그대로다. 최종 계약 PASS는 위 `befbcc…` identity와 일치하고 같은 identity의 필수 검사 exit 0을 읽어 확인했다. reviewer 자신은 명령·테스트·수정을 하지 않았다.
+
+### 전달 통계·mtime·한계
+
+최종 보고 추가 직전 실제 `git diff --stat`: **19 tracked files changed, 839 insertions(+), 885 deletions(-)**. 새 미추적 배포 파일 26개(plugin manifests 2, CI 1, catalog 1, canonical SKILL 19, LICENSE 1, 선택 템플릿 2)는 이 출력에 포함되지 않는다. 사용자 `temp/`는 이 26개에 포함하지 않는다. `git diff d210f9db2e2b4937a8c50d761a11b84ea0670c24...HEAD --stat`은 출력 없음(새 커밋 없음)이다.
+
+핵심 파일 실제 mtime(UTC):
+
+| 파일 | mtime |
+|---|---|
+| VERSION | 2026-11-04T08:12:38+00:00 |
+| install.sh | 2026-11-04T08:29:42+00:00 |
+| skills/run/SKILL.md | 2026-11-04T08:14:26+00:00 |
+| skills/route/SKILL.md | 2026-11-04T08:22:04+00:00 |
+| skills/init/SKILL.md | 2026-11-04T08:30:22+00:00 |
+| skills/review/SKILL.md | 2026-11-04T08:16:44+00:00 |
+| scripts/verify.py | 2026-11-04T08:14:18+00:00 |
+| scripts/test_install.py | 2026-11-04T08:28:32+00:00 |
+
+- 잔여 위험: 협조하는 설치기끼리의 잠금이며 같은 사용자 권한으로 writable ancestor를 교체하는 적대적 filesystem race 전체를 제거하지 않는다. `--check`는 읽기 전용 관측이며 잠금 유지 snapshot이 아니다. 원래 실패와 복구 잔여 경로를 보고하도록 보강했다.
+- 미실행: native Claude/Cursor namespace 왕복, 실제 Orca 개발→PR/리뷰/병합 루프, 원격 CI 필수/브랜치 보호 차단, 새 도구 다운로드/설치, MCP/훅/provider/Slack 왕복, 배포 복구 훈련과 성능 실측. `--source-links`도 원래 외부 checkout 부재로 미실행이다.
+- 보고/수명: 세션 증거는 `local://caldea-040-final-checks.json`, `local://caldea-040-executed-evidence.json`, `local://caldea-040-final-native-discovery.md`에 보존한다. 임시 설치/clone/plugin stage는 정리한다. OMP ephemeral 세션에는 Codex/agy CLI finalize를 적용하지 않으며 새 handoff/Slack 발송도 하지 않았다.
+- `context_end`: 사용자 요청의 소스 버전업·19개 호출/분기/init·리뷰 보강·안전한 설치 이행·문서/CI 소스를 완료했다. 최종 구현 identity, 검증 및 독립 PASS를 위에 연결했다. 구현 범위의 잔여 변경은 없고 원격 배포·홈 설치나 미검증 외부 성공을 주장하지 않는다.
+
+## 2026-11-04 — init version comparison follow-up
+
+- `context_start`: 사용자 후속 요청(AGENTS에 현재 0.4.0 표기, 버전 누락은 구버전으로 보고 init에서 비교·갱신)을 받았다. 직전 완료 보고의 HEAD `d210f9db2e2b4937a8c50d761a11b84ea0670c24`·미커밋 0.4.0·LF 검증 환경을 재사용하고 실제 init/update/route·installer marker·AGENTS·연결 문서/테스트를 다시 읽었다. 직전 사용자 `temp/` 입력·기존 구현을 보존한다.
+- 변경: init이 AGENTS Caldea 관리 블록의 선언(구 표기 포함)을 선택 source VERSION과 숫자 SemVer로 비교한다. 누락은 `구버전(버전 미기록)`, 낮으면 같은 task의 update, 같으면 일치 확인/필요한 드리프트 보완, 높으면 자동 downgrade 차단이다. 실제 metadata가 더 새 경우도 보호하며 앱 버전·URL 숫자는 선언으로 쓰지 않는다. 명시 init의 같은 승인 대상 갱신과 읽기 전용 조회를 구분한다.
+- 기록 형식: installer와 native marker 모두 성공한 실제 대상의 `Caldea 버전: X.Y.Z`를 한 줄로 기록한다. 루트 AGENTS는 `Caldea 버전: 0.4.0`이고 VERSION/19개 metadata도 0.4.0을 유지한다. 향후 대상을 0.4.0으로 고정하지 않는다. README·운영/설치·템플릿·D010·CHANGELOG를 맞췄다.
+- 최종 구현 identity: 이 보고를 제외한 현재 패키지의 LF 등가 파일 hash manifest SHA-256은 `cd2e7cbb4eb10180bb305e289aa597b590cc985917e5a98313a2d610a98a64e3`. HEAD는 그대로이고 아래 필수 검사와 두 독립 PASS가 같은 identity에 연결된다.
+
+### 실행 증거
+
+| 검증 | 결과 |
+|---|---|
+| LF 격리 checkout `bash -n install.sh` | exit 0 |
+| 같은 checkout `python3 scripts/verify.py` | exit 0; 산출물 28개·상대 링크 203개·19개 스킬/버전/manifest·시딩 hash |
+| 같은 checkout `python3 scripts/test_install.py` | exit 0; **28 tests OK** |
+| 새 버전 계약 검사 | 버전 없는/구 표기 AGENTS의 읽기 전용 precheck, 현재 선언 복구·밖 규칙/backup 보존 확인 |
+| 선택 버전 이행 검사 | 가상 패키지 VERSION `0.10.0`을 실제 격리 설치해 이전 버전이 아닌 선택 버전 기록, 사후 check·재설치 bytes/mtime 불변 확인. 실제 원격 릴리스가 아님 |
+| 새 OMP 읽기 전용 init 비교 | exit 0; 실제 init/update/context/respond URI·로컬 VERSION을 읽고 선언 누락을 구버전으로 판정. 앱 9.9.9·URL 태그 제외, 실제 metadata/대상은 0.4.0으로 구분 |
+| 같은 OMP fixture의 전후 상태 | 모든 파일 bytes/mtime 불변. 조회만으로 marker 기록·설치·갱신하지 않음 |
+
+OMP 세션은 `01a1a5bf-e086-7240-8aaf-3c46bac29eb4`, 모델 `openai-codex/gpt-6.1-sol`, `--no-session --no-extensions --no-pty --no-rules --tools=read --skills=caldea-* --thinking=low`였다. 대상 source는 승인된 로컬 LF fixture이며 원격 태그로 주장하지 않았다. installer의 변경 없는 embedded Python 프로그램으로 프로젝트 로컬 portable fixture를 준비했고 전체 Bash 진입점은 별도 LF 설치 검사에서 실행했다.
+
+실제 설치된 스킬을 system으로 읽힌 `completion(model="default")` 합성 8사례도 관측했다: 버전 누락/앱·URL 무시, 동일 버전 재설치 생략, 구 표기 0.3.0 상향, 선언/실제 0.5.0 downgrade 차단, 선언 누락+실제 0.5.0 보호, 0.9.9→0.10.0 숫자 비교, 조회 쓰기 금지, native-only 갱신/선언과 portable 검사 비적용. 응답은 기대 절차와 일치했으며 가상 상태를 실제 실행으로 표현하지 않았다. 구체 default 모델 ID는 기록하지 않았으므로 정량 Eval은 아니다.
+
+`InitVersionContract`·`InitVersionBoundary`의 읽기 전용 round 1 판정은 모두 **PASS, findings 없음**이다. 버전 선택/승인/downgrade 보호는 에이전트 절차이며 installer 자체가 독립 권한 엔진으로 강제한다고 주장하지 않는다.
+
+### 전달 기록과 경계
+
+- 실제 누적 `git diff --stat`(이 후속 보고 추가 직전): **19 tracked files changed, 967 insertions(+), 882 deletions(-)**. 직전 소스 구현을 포함하며 기존 미추적 배포 파일 26개와 사용자 temp 입력은 이 출력에 포함되지 않는다. `git diff d210f9db2e2b4937a8c50d761a11b84ea0670c24...HEAD --stat`은 출력 없음(새 커밋 없음).
+- 핵심 파일 실제 mtime UTC: AGENTS.md·install.sh·skills/init/SKILL.md·skills/update/SKILL.md는 `2026-11-04T08:45:16+00:00`, scripts/test_install.py는 `2026-11-04T08:47:04+00:00`. mtime 단독으로 내용 증명을 대신하지 않는다.
+- 기준 보호·보안: 기존 필수 검사·시딩 hash·read-only/승인 범위를 유지하고 init 갱신 권한과 버전 누락의 신뢰 경계를 검토했다. 성능 변경이 아니므로 성능 실측은 비적용이다.
+- 미실행: 실제 홈/타 프로젝트 갱신, 원격 태그 설치·native plugin 갱신/reload, 새 도구/MCP/훅/provider 설정, PR/CI/병합. 원본 CRLF 파일·시딩·사용자 입력을 바꾸지 않고 LF 격리본에서 검사했다. commit/push/tag도 하지 않았다.
+- 증거: `local://caldea-init-version-checks.json`, `local://caldea-init-version-scenarios.json`, `local://caldea-init-version-native.md`. 자체 생성한 임시 checkout/설치는 증거 보존 후 정리한다.
+- `context_end`: 요청한 init 비교/상향 갱신·누락 구버전 판정·AGENTS 0.4.0 표기를 구현하고 검증했다. 이 보고 추가 후에는 문서 검증만 다시 수행하며 구현은 위 PASS identity 그대로다. 요청 범위의 잔여 소스 작업은 없다.
+
+## 2026-11-04 — documentation refresh
+
+- `context_start`: 사용자 요청은 README와 관련 문서의 최신화다. 직전 init 비교 작업의 HEAD `d210f9db2e2b4937a8c50d761a11b84ea0670c24`·0.4.0 소스와 D009/D010·최신 검증 보고를 재사용하고 README 양쪽·설치/운영·템플릿·Claude 진입점·실제 init 계약을 대조했다. 구현/설치 설정 변경은 범위가 아니다.
+- 변경: README/README.ko의 첫 호출 예시에 init 구성·갱신과 비교 전용 요청을 추가했다. README의 AGENTS 버전 분기와 선언 예시를 별도 절로 정리하고 설치 지침·운영·프로젝트 템플릿·Claude 진입점·CHANGELOG를 맞췄다. portable 전후 check와 native-only 검증/필수 도구를 구분한다. 과거 릴리스·M1 연구/브리프·결정·시딩 원문은 역사 기록이므로 재작성하지 않았다.
+- 문서 포함 최종 LF 등가 snapshot identity(이 보고 제외): `516b420cd55b7402e0a3d220bf5041418fdb9afa3d5ff0a1ea200ae086f9bd09`. 스킬·설치기·검증 코드·VERSION은 이 작업에서 변경하지 않았다.
+- LF 격리본 `python3 scripts/verify.py`: **exit 0**, 산출물 28개·패키지 상대 링크/앵커 207개·19개 스킬/버전/manifest·Bash·diff 공백·시딩 hash. 원본 CRLF·시딩 bytes·사용자 temp 입력은 보존했다.
+- 실제 문서 명령 smoke: `bash install.sh --version` **exit 0**, `Caldea Workflow 0.4.0`; `bash install.sh --help` **exit 0**. 임시 project/custom skills-dir에서 문서의 같은 인자로 설치 전 `--check` **exit 1**(쓰기 없음), 설치 **exit 0**, 사후 `--check` **exit 0**을 관측했다. AGENTS의 `Caldea 버전: 0.4.0`과 기존 규칙 보존도 확인했다.
+- 이전 작업의 28개 설치 검사 PASS는 역사 근거로 유지한다. 이번 문서 전용 작업에서는 테스트를 재실행/추가하지 않았으며 위 실제 명령과 패키지 문서 검사를 실행했다. native plugin 호출·외부 통합·원격 배포 성공을 주장하지 않는다.
+- 실제 누적 `git diff --stat`(이 보고 추가 직전): **19 tracked files changed, 1045 insertions(+), 875 deletions(-)**. 앞선 미커밋 구현을 포함하고 기존 미추적 배포 26개/사용자 temp는 포함하지 않는다. 기준 HEAD부터의 커밋된 diff stat은 출력 없음(새 커밋 없음).
+- 실제 mtime UTC: README.md `2026-11-04T09:02:00+00:00`; README.ko.md·docs/install.md·docs/workflow.md·templates/AGENTS.md·CLAUDE.md·CHANGELOG.md는 `2026-11-04T09:01:36+00:00`. 내용 identity와 함께 기록한다.
+- 증거는 `local://caldea-docs-refresh-evidence.json`에 보존하고 자체 생성한 LF checkout/임시 설치는 정리한다. 기준·권한 약화 없이 기존 계약을 설명한 문서 변경이며 새 보안 경계/성능 동작은 없다. commit/push/tag·홈/다른 프로젝트 설치·MCP/훅/전역 설정은 변경하지 않았다.
+- `context_end`: 요청한 현재 사용법·버전 비교/갱신·AGENTS 표기·방식별 검증 문서를 맞추고 실제 안내 명령을 확인했다. 구현 변경이나 미완료 문서 항목은 없다. 이 보고 추가 후 문서 검사를 다시 수행한다.
+
+## 2026-11-04 — v0.4.0 release preparation
+
+- `context_start`: 사용자 요청 “커밋 새 태그 -> 푸시”로 릴리스 권한을 확인했다. VERSION `0.4.0`, main/원격 main `d210f9db2e2b4937a8c50d761a11b84ea0670c24`, origin `git@github.com:tipsy-kereru/caldea-workflow.git`을 확인했고 로컬/원격 v0.4.0은 없었다. 기존 stage도 비어 있었다.
+- 범위: 앞선 패키지·문서·설치/검증·plugin/CI의 명시한 변경 경로 45개만 stage한다. 사용자 temp 입력과 시딩 references는 stage하지 않는다. 기존 태그·원격 이력은 재작성하지 않는다. 릴리스 README/CHANGELOG와 D011에 이번 게시 권한을 연결하며 홈/타 프로젝트 설치·외부 설정은 바꾸지 않는다.
+- 커밋 전 LF 격리본 검사: `bash -n install.sh`, `python3 scripts/verify.py`, `python3 scripts/test_install.py` **모두 exit 0**, 산출물 28개·패키지 링크/앵커 207개·19개 스킬/버전/plugin metadata·시딩 hash·**28 tests OK**. 원본 CRLF·시딩·사용자 입력은 그대로 보존했다.
+- 기존 독립 리뷰의 구현 코드는 변경하지 않았다. 이후 문서 최신화·릴리스 표기만 추가했으며 staged 파일을 커밋한 뒤 실제 commit checkout의 필수 검사와 고정 태그의 격리 설치/갱신을 재확인한다. CI/원격 병합 강제나 native plugin 호출 성공과 혼동하지 않는다.
+- `context_end`(릴리스 준비): candidate 패키지 검증을 완료했다. 후속 전이는 커밋→동일 commit의 annotated v0.4.0→브랜치/태그 atomic push다. 실제 commit/tag object·원격 main/peeled tag SHA·게시 태그 설치 결과는 순환하는 자기 commit SHA를 문서에 넣지 않고 최종 전달 응답과 세션 릴리스 증거에 기록한다. 게시 성공은 그 관측 전에는 주장하지 않는다.

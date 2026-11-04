@@ -36,7 +36,7 @@
 | 강한 제약을 먼저 구축 | AGENTS DoD 명령과 필수 CI | 실패 fixture에서 실제 비영 종료 |
 | 반복 리뷰 문제를 제거 | 회귀 테스트·린트 승격 | 같은 결함을 다시 주입하면 차단 |
 | Feature Map으로 재현 경로 공유 | Mnemosyne 구조 질의 + 프로젝트의 기능/재현 표 | 코드 revision·진입 URL·기대 결과·증거 |
-| PStack의 관찰→스킬→Eval | self-contained milestone-loop | 실패 시나리오·다른 모델 judge·비용 비교 |
+| PStack의 관찰→스킬→Eval | caldea:run·작업형 leaf·review-eval | 실패 시나리오·독립 judge·비용 비교; 실제 실행 전 품질 개선 주장 없음 |
 | 헤드 셰프 모델 | 코디네이터가 DAG와 권한 소유 | task/dispatch ID, 상태 전이 기록 |
 | 세션이 바뀌어도 계속 작업 | ai-memory handoff 또는 선택적 run | 정확한 scope/session의 handoff 생성·수신 |
 | 지식을 관계로 축적 | Mnemosyne entity/relation/history | source와 revision을 대조한 query 결과 |

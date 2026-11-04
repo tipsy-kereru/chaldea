@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Caldea M1 산출물과 링크·시딩 보존 계약 검사 (표준 라이브러리만 사용)."""
+"""Caldea 패키지·링크·시딩 보존 계약 검사 (표준 라이브러리만 사용)."""
 import argparse
 import hashlib
 import json
@@ -13,9 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DELIVERABLES = [
     'README.ko.md', 'docs/00-research.md', 'docs/ROADMAP.md',
     'docs/install.md', 'docs/workflow.md', 'templates/AGENTS.md',
-    'skills/milestone-loop/SKILL.md', 'skills/i-have-adhd/SKILL.md',
-    'skills/caldea-update/SKILL.md',
-    'skills/i-have-adhd/LICENSE', 'install.sh',
+    'skills/catalog.json', 'skills/respond/LICENSE', 'install.sh',
 ]
 
 
@@ -69,13 +67,72 @@ def check_links(path, base=None):
     return count
 
 
+def skill_catalog():
+    data = json.loads((ROOT / 'skills/catalog.json').read_text(encoding='utf-8'))
+    if not isinstance(data, dict) or set(data) != {'skills', 'legacy'}:
+        raise ValueError('catalog는 version 없는 skills/legacy 객체여야 합니다.')
+    names = data['skills']
+    if (not isinstance(names, list) or len(names) != 19 or
+            any(not isinstance(name, str) or not re.fullmatch(r'[a-z][a-z0-9-]*', name)
+                for name in names) or len(set(names)) != len(names)):
+        raise ValueError('catalog skills는 중복 없는 안전한 19개 이름이어야 합니다.')
+    if (data['legacy'] != {'milestone-loop': 'run', 'i-have-adhd': 'respond', 'caldea-update': 'update'}
+            or not {'run', 'route', 'init', 'respond', 'update'} <= set(names)):
+        raise ValueError('catalog legacy/진입 스킬 불일치')
+    return names
+
+
+def check_skills(names, version):
+    actual = {path.parent.name for path in (ROOT / 'skills').glob('*/SKILL.md')}
+    if actual != set(names):
+        raise ValueError(f'정확한 source 스킬 inventory 불일치: {sorted(actual ^ set(names))}')
+    for name in names:
+        source = ROOT / 'skills' / name / 'SKILL.md'
+        raw = source.read_bytes()
+        skill = raw.decode('utf-8')
+        front = re.match(
+            r'\A---\nname: ([a-z0-9-]+)\ndescription: ("[^\n]+")\n'
+            r'metadata: (\{[^\n]+\})\n---\n'
+            r'<!-- caldea-workflow:managed-skill:v1 -->\n', skill)
+        if not front or front[1] != name:
+            raise ValueError(f'{name}: 정확한 frontmatter/소유 마커 없음')
+        description, metadata = json.loads(front[2]), json.loads(front[3])
+        if not isinstance(description, str) or not description.strip():
+            raise ValueError(f'{name}: 유효한 JSON-compatible description 없음')
+        if metadata != {'version': version}:
+            raise ValueError(f'{name}: VERSION과 정확한 metadata.version 불일치')
+        if skill.count('<!-- caldea-workflow:managed-skill:v1 -->') != 1:
+            raise ValueError(f'{name}: 중복 소유 마커')
+        # Portable installs carry only sibling skills and respond/LICENSE, not package docs.
+        for target in links(skill):
+            parsed = urlsplit(target)
+            if parsed.scheme or parsed.netloc or not parsed.path:
+                continue
+            destination = (source.parent / unquote(parsed.path)).resolve()
+            if destination == (ROOT / 'skills/respond/LICENSE').resolve():
+                continue
+            if destination not in {(ROOT / 'skills' / item / 'SKILL.md').resolve() for item in names}:
+                raise ValueError(f'{name}: portable 설치에 없는 상대 링크: {target}')
+    for directory in ('.claude-plugin', '.cursor-plugin'):
+        manifest = json.loads((ROOT / directory / 'plugin.json').read_text(encoding='utf-8'))
+        if (manifest.get('name') != 'caldea' or manifest.get('version') != version or
+                manifest.get('skills') != './skills/'):
+            raise ValueError(f'{directory}/plugin.json: name/version/skills 불일치')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source-links', action='store_true', help='시딩 링크를 원본 경로 기준 추가 검사')
     parser.add_argument('--base', default='d5538a3', help='커밋된 변경의 공백 검사 기준 revision (기본: d5538a3)')
     args = parser.parse_args()
     errors = []
-    for name in DELIVERABLES:
+    try:
+        names = skill_catalog()
+    except (OSError, ValueError, TypeError) as error:
+        names = []
+        errors.append(str(error))
+    deliverables = DELIVERABLES + [f'skills/{name}/SKILL.md' for name in names]
+    for name in deliverables:
         path = ROOT / name
         if not path.is_file() or len(path.read_text(encoding='utf-8').strip()) < 100:
             errors.append(f'산출물 누락 또는 100자 미만: {name}')
@@ -86,7 +143,9 @@ def main():
             errors.append(f'시딩 변경: {item["path"]}')
     count = 0
     for path in sorted(ROOT.rglob('*.md')):
-        if '.git' in path.parts or 'references' == path.relative_to(ROOT).parts[0]:
+        # temp/ is user-supplied historical research, not package docs or seeded sources.
+        # Its historical links are deliberately retained; seeded hashes below stay mandatory.
+        if '.git' in path.parts or path.relative_to(ROOT).parts[0] in {'references', 'temp'}:
             continue
         try:
             count += check_links(path)
@@ -97,15 +156,7 @@ def main():
         version = (ROOT / 'VERSION').read_text(encoding='utf-8').strip()
         if not re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', version):
             raise ValueError('유효한 패키지 VERSION 없음')
-        for name in ('milestone-loop', 'i-have-adhd', 'caldea-update'):
-            skill = (ROOT / 'skills' / name / 'SKILL.md').read_text(encoding='utf-8')
-            front = re.match(r'\A---\nname: ([a-z0-9-]+)\ndescription: ("[^\n]+")\nmetadata: (\{[^\n]+\})\n---\n', skill)
-            if not front or front[1] != name or not json.loads(front[2]):
-                raise ValueError(f'{name}: 유효한 name/description YAML frontmatter 없음')
-            if json.loads(front[3]).get('version') != version:
-                raise ValueError(f'{name}: VERSION과 스킬 metadata.version 불일치')
-            if '<!-- caldea-workflow:managed-skill:v1 -->' not in skill:
-                raise ValueError(f'{name}: Caldea 소유 마커 없음')
+        check_skills(names, version)
     except (OSError, ValueError, TypeError, AttributeError) as error:
         errors.append(str(error))
     if subprocess.run(['bash', '-n', str(ROOT / 'install.sh')], cwd=ROOT).returncode:
@@ -141,7 +192,8 @@ def main():
         print('FAIL:', error)
     if errors:
         return 1
-    print(f'PASS: 필수 산출물 {len(DELIVERABLES)}개(각 100자 이상), 새 문서 상대 링크 {count}개, 세 스킬 YAML frontmatter/version, Bash 구문, diff 공백, 시딩 4개 SHA-256')
+    print(f'PASS: 필수 산출물 {len(deliverables)}개(각 100자 이상), 패키지 상대 링크 {count}개, {len(names)}개 스킬 inventory/frontmatter/version/portable 링크, plugin manifests, Bash 구문, diff 공백, 시딩 SHA-256')
+    print('temp/ 사용자 입력·역사 자료는 배포 문서 링크 검사에서 제외; references/ 시딩 hash 검사는 유지.')
     if args.source_links:
         print(f'PASS: 시딩 원본 경로 기준 링크 {source_count}개, 로컬 필독 자료 9개 hash 일치')
     else:
