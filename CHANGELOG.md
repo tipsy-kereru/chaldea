@@ -16,7 +16,7 @@
 
 ### Documentation and language
 
-- Expand the README's product context, autonomy boundaries, invocation examples, and upgrade guidance.
+- Expand the README's product context, autonomy boundaries, coordinated-loop diagram, invocation examples, and upgrade guidance.
 - Write authored documentation and skill instructions in English while supporting English and Korean requests and responses through the same workflow.
 - Preserve checksum-protected source references, legal attribution, and factual historical execution evidence. No runtime daemon, lifecycle-hook registration, or home-installation update is introduced.
 

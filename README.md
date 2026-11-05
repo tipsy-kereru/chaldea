@@ -52,7 +52,26 @@ Choose plugin or portable installation for a given harness, not both. Reading a 
 
 ## The workflow
 
-`chal:run` coordinates planning, implementation, verification, authorized commit/PR work, independent review, improvements, and final gates. It starts the next task only when that task is approved and its dependencies are satisfied.
+One `chal:run` owns the queue, authority, and review rounds. Establish task context once and reuse it until relevant inputs change.
+
+```mermaid
+flowchart TD
+    Goal["Approved goal, scope and DoD"] --> Run["chal:run selects a ready task and establishes context"]
+    Run --> Work["Execute the selected skill"]
+    Work --> Verify{"Required verification passes?"}
+    Work -->|"Missing authority or blocked"| Stop["Stop and report the blocker"]
+    Verify -->|"Fixable failure"| Work
+    Verify -->|"Three identical failures or blocked"| Stop
+    Verify -->|"Yes"| Delivery["Commit / PR only when in scope"]
+    Delivery --> Review{"Independent review"}
+    Review -->|"Changes requested, rounds 1-2"| Work
+    Review -->|"No final PASS at round 3"| Stop
+    Review -->|"PASS"| Gates{"Same-revision evidence and required gates satisfied?"}
+    Gates -->|"No"| Stop
+    Gates -->|"Yes"| Next{"More approved work?"}
+    Next -->|"Yes"| Run
+    Next -->|"No"| Done["Record context_end and report completion"]
+```
 
 `chal:route` is a focused entry point. It executes the selected skill rather than only recommending one. An investigation remains read-only; a review remains read-only; an existing run retains its task, dispatch, round, revision, authority, and Definition of Done (DoD).
 
