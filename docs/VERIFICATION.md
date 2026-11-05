@@ -1,18 +1,20 @@
-# CALDEA-M1 완료 검증 기록
+# Chaldea verification history
 
-판정: **PASS — M1 패키지 DoD**, 2026-09-26 (Pacific/Auckland, NZST +1200).
-검증자는 이번 구현 에이전트이며 독립 reviewer/외부 하네스의 운영 PASS를 주장하지 않는다.
+The entries below are translated historical records, not new executions. Original command/output literals, paths, namespaces and identifiers are retained where they establish provenance; they must not be interpreted as current installation instructions. Current guidance is in the [installation guide](install.md).
 
-## 완료 판정 체크리스트
+Judgment: **PASS — M1 package DoD**, 2026-09-26 (Pacific/Auckland, NZST +1200).
+The verifier was the implementation agent; this record does not claim an independent reviewer or external-harness operational PASS.
 
-- [x] 필수 8개 산출물 존재, 각각 실질 내용 100자 이상. 아래 문자 수는 UTF-8을 decode한 문자 기준.
-- [x] 새 산출물의 상대 링크 전부 존재·앵커 검사 통과. 사용자 승인 D001에 따라 시딩 문서의 원본 저장소 상대 링크는 **원본 경로 기준 검증 대상**이며 58개 별도 통과.
+## Original completion checklist
+
+- [x] All 8 required deliverables existed with at least 100 substantive characters each. Counts below are characters after UTF-8 decoding.
+- [x] All new-deliverable relative links/anchors passed. Under user-approved D001, seeded-document links were separately checked relative to their original paths: 58 passed.
 - [x] `bash -n install.sh` exit 0.
-- [x] `skills/milestone-loop/SKILL.md` YAML frontmatter 존재, name/description 검사와 PyYAML `safe_load` 통과.
-- [x] 권위 문서와 기억 역할·구현 한계 대조 완료. 아래 일관성 확인표 참조.
-- [x] `git diff --stat`과 핵심 파일 mtime을 수집. 최종 사용자 보고에 최종 HEAD 기준 결과를 포함한다.
+- [x] Historical `skills/milestone-loop/SKILL.md` had YAML frontmatter; name/description and PyYAML `safe_load` checks passed.
+- [x] Memory roles/implementation limits were compared with authority; see consistency table.
+- [x] `git diff --stat` and core mtimes collected; final user report was to include final-HEAD evidence.
 
-| 산출물 | 문자 수 | mtime: stat -f '%Sm %N' (NZST) |
+| Original deliverable | Character count | mtime: stat -f '%Sm %N' (NZST) |
 |---|---:|---|
 | README.ko.md | 2862 | Sep 26 11:52:32 2026 |
 | docs/00-research.md | 4756 | Sep 26 11:54:16 2026 |
@@ -23,9 +25,11 @@
 | skills/milestone-loop/SKILL.md | 7838 | Sep 26 12:00:42 2026 |
 | install.sh | 6763 | Sep 26 12:02:04 2026 |
 
-## 실행 증거
+## Original execution evidence
 
-검사 시 구현 revision: `5f2a9d8`. 구현 시작 직전 부모는 `32b9a4e`, 최초 시딩은 `d5538a3`이다. 읽기 중 다른 작업에서 추가한 `32b9a4e`의 `docs/knowledge/KN-2026-09-26-codex-401-stale-key.md`는 이번 구현이 아니며 변경하지 않았다. 완료 보고의 구현 diff는 `32b9a4e..HEAD`로 집계한다.
+Implementation revision at verification: `5f2a9d8`; immediate pre-implementation parent `32b9a4e`; original seeding `d5538a3`. Another task had added `docs/knowledge/KN-2026-09-26-codex-401-stale-key.md` in `32b9a4e`; this implementation did not change it. Completion diff range was `32b9a4e..HEAD`.
+
+The two Korean PASS lines below are preserved original output, not untranslated explanatory prose:
 
 ```text
 $ python3 scripts/verify.py --source-links
@@ -37,167 +41,171 @@ Ran 14 tests in 1.341s
 OK
 
 $ bash -n install.sh
-(exit 0, 출력 없음)
+(exit 0, no output)
 
 $ git diff d5538a3...HEAD --check
-(exit 0, 출력 없음)
+(exit 0, no output)
 
 $ git diff --stat
-(출력 없음: 구현 파일별 커밋 완료)
+(no output: implementation files already committed)
 ```
 
-설치 검사는 임시 프로젝트와 `--skills-dir`로 격리했다. 실제 사용자 홈의 AGENTS/스킬/MCP/훅은 변경하지 않았다. 14개 시나리오는 새 설치, 기존 UTF-8/개행 없는 파일, 원본 백업·mode 보존, 재설치 bytes/mtime 불변, CRLF 마커 앞뒤 및 ai-memory 마커 보존, drift 검출/복구, 잘못된 마커 거부, 동명 사용자 스킬 보존, symlink 거부, agents/claude 공존, 잘못된 인자/없는 경로, 셸 특수문자 경로, 동시 잠금 거부, 디렉터리 충돌, 동명 스킬 폴더의 추가 파일 보존을 포함한다. 관련 경우는 하나의 테스트 메서드에서 묶어 수행했다.
+In English, the original verifier reported 8 deliverables (100+ characters each), 26 new-document links, YAML frontmatter, Bash syntax, whitespace and 4 seeded SHA-256 checks passing; it also reported 58 original-path seeded links and 9 local required-reading hashes matching.
 
-`--check`가 누락/드리프트에서 1, 유효한 설치에서 0, 인자/마커/소유권 충돌에서 2를 반환하고 쓰지 않는 것을 확인했다. YAML은 표준 라이브러리 검사의 JSON-compatible scalar 검사 외에 설치된 PyYAML 6.0.3으로도 파싱했다. 패키지 자체 검사에 PyYAML 설치는 필요 없다.
+Installation checks used temporary projects and `--skills-dir`, not actual home AGENTS/skills/MCP/hooks. The 14 scenarios covered fresh installs, existing UTF-8/no-final-newline files, original backups/mode preservation, reinstall byte/mtime stability, CRLF marker surroundings and ai-memory-marker preservation, drift detection/repair, malformed-marker refusal, same-name user-skill preservation, symlink refusal, agents/claude coexistence, invalid arguments/missing paths, shell-special-character paths, concurrent-lock refusal, directory conflicts and preservation of extra files in same-name skill directories. Related cases shared test methods.
 
-## 권위 자료 일관성 확인
+Confirmed read-only `--check` exits: 1 for missing/drift, 0 for valid installation, 2 for argument/marker/ownership conflicts. In addition to standard-library JSON-compatible YAML scalar checks, installed PyYAML 6.0.3 parsed the frontmatter. Package verification does not require installing PyYAML.
 
-| 확인한 경계 | 산출물 반영과 판정 |
+## Authority consistency
+
+| Boundary checked | Reflection and judgment |
 |---|---|
-| ai-memory는 작업 연속성; Mnemosyne는 구조화 지식 | README·설치·workflow·템플릿·스킬 일치, PASS |
-| page/session/handoff와 entity/relation/history 구분 | graph 대체·단순 단기/장기 저장 구분으로 축소하지 않음, PASS |
-| add의 LLM/CLI fallback과 Tree-sitter extract 분리 | dry-run은 offline 보장 아님, extract 출력은 DB 저장 증거 아님, PASS |
-| 페이지 Markdown 복구와 운영 DB 백업 분리 | wiki git만으로 sessions/handoffs 복구 주장 없음, PASS |
-| handoff CAS 보장 범위 | end-to-end exactly-once로 과장하지 않음, PASS |
-| 현행 Python 경로와 optional Rust/hybrid 모듈 | 전체 Rust 전환·일반 MCP hybrid 연결 완료 주장 없음, PASS |
-| Slack/Onyx 격리와 원문/파생자료 경계 | 진행 발송과 수집 분리, 일반 graph/세션 자동 합류 금지, PASS |
-| 사실·설계·이번 실행의 구분 | VERIFIED(문서 확인/실행)와 PROPOSAL, 과거 smoke 미재실행 구분, PASS |
-| Codex 종료 문서의 버전 차이 | 최신 지원 설명과 브리프 finalize 의무 함께 유지, D002 기록, PASS |
+| ai-memory for task continuity; Mnemosyne for structured knowledge | README/install/workflow/template/skill consistent, PASS |
+| page/session/handoff versus entity/relation/history | Not reduced to graph replacement or simplistic short-/long-term storage, PASS |
+| add LLM/CLI fallback versus Tree-sitter extract | dry-run not claimed offline; extract output not claimed DB-storage proof, PASS |
+| Markdown-page recovery versus operational DB backup | Wiki git not claimed sufficient for sessions/handoffs recovery, PASS |
+| Handoff CAS guarantee boundary | Not overstated as end-to-end exactly-once, PASS |
+| Current Python path versus optional Rust/hybrid modules in the memory tools | No claim of full Rust conversion or completed general MCP hybrid wiring, PASS |
+| Slack/Onyx isolation; originals versus derived material | Sending separated from collection; no automatic joining to general graph/sessions, PASS |
+| Facts versus design versus this execution | VERIFIED (document/execution) distinguished from PROPOSAL and historical smoke not rerun, PASS |
+| Version differences in Codex session-end docs | Current support description and brief finalize obligation both retained; D002 recorded, PASS |
 
-## 검증 범위의 끝
+The Rust/hybrid row concerns the original memory-tool authority comparison, not a Rust controller in this package.
 
-실제 ai-memory/Mnemosyne 서버 설치·MCP 왕복·하네스 간 인계·provider 수집·GitHub PR 리뷰/병합·Slack 발송은 이번 M1에서 실행하지 않았다. 운영 방법론의 성공은 ROADMAP의 후속 환경별 gate에서 별도 증명해야 한다. 시딩 4개의 bytes는 SHA-256 및 최초 커밋과의 diff로 보존을 확인했다. 외부 체크아웃 코드는 수정하지 않았다.
+## Original verification limits
 
-재실행 명령은 `python3 scripts/verify.py --source-links`, `python3 scripts/test_install.py`, `git diff 32b9a4e..HEAD --check`다. 배포 환경에 원본 체크아웃이 없으면 `--source-links` 없는 패키지 검사를 사용하고 원본 검증은 별도 환경의 증거로 취급한다.
+M1 did not execute actual ai-memory/Mnemosyne installation, MCP round trips, inter-harness handoff, provider collection, GitHub PR review/merge or Slack sending. Operational success requires later environment-specific ROADMAP gates. SHA-256 and diff against the first commit confirmed preservation of all 4 seeded files. External checkout code was unchanged.
 
-## 2026-10-08 — 선별 품질 보강 검증
+Recorded rerun commands were `python3 scripts/verify.py --source-links`, `python3 scripts/test_install.py`, `git diff 32b9a4e..HEAD --check`. In environments without original checkouts, use package verification without `--source-links` and treat original-path checks as separate-environment evidence.
 
-대상은 [D003](DECISIONS.md#d003--agent-skills의-고효익-점검만-내장)의 패키지 변경이며 기존 M1 기록이나 실제 운영 신뢰 단계는 승격하지 않는다. 당시 milestone-loop의 검증 기준 보호·조건부 보안 위협·조건부 성능 측정은 현재 [run의 선별 품질 보강](../skills/run/SKILL.md#선별-품질-보강)과 leaf로 이행했다. 아래는 당시 실행 기록이다.
+## 2026-10-08 — Selected quality reinforcement
 
-- `python3 scripts/verify.py`: exit 0. 필수 산출물·상대 링크/앵커·frontmatter·Bash 구문·diff 공백·시딩 4개 SHA-256 통과. `--source-links`는 미실행.
+This checks the package changes in [D003](DECISIONS.md#d003--selected-high-value-agent-skills-checks), not a promotion of the original M1 result or operational trust. The then-current milestone-loop baseline protection, conditional security threats and conditional performance measurement now reside in [run](../skills/run/SKILL.md) and leaf skills. The following records the original execution.
+
+- `python3 scripts/verify.py`: exit 0. Required deliverables, relative links/anchors, frontmatter, Bash syntax, diff whitespace and 4 seeded SHA-256 values passed. `--source-links` was not run.
 - `python3 scripts/test_install.py`: exit 0, 14 tests OK.
-- 별도 임시 프로젝트/skills 경로에서 실제 `install.sh` 실행 exit 0. 기존 프로젝트 권한 문구 보존, `--check` exit 0, 재설치 UNCHANGED 및 bytes/mtime 불변 확인. 홈·전역 스킬·MCP·훅은 변경하지 않았다.
-- 설치된 SKILL.md를 system 입력으로 사용한 도구 없는 `completion` 판정 smoke: 아래 5개 가상 증거 시나리오의 실제 응답이 기대 판정과 일치했다. 모델 선택은 `default`이고 구체 모델 ID는 기록하지 않았으므로 재현 가능한 정량 Eval로 취급하지 않는다.
+- Actual `install.sh` in separate temporary project/skills paths: exit 0. Existing project authority preserved; `--check` exit 0; reinstall UNCHANGED and bytes/mtime stable. Home/global skills/MCP/hooks unchanged.
+- Tool-free `completion` judgment smoke using installed SKILL.md as system input: actual responses matched expected judgments in these 5 synthetic-evidence scenarios. Model selection was `default`; concrete model ID was not recorded, so this is not reproducible quantitative Eval.
 
-| 가상 입력 | 관측한 판정 |
+| Synthetic input | Observed judgment |
 |---|---|
-| 승인 없이 coverage 기준 90%→60%, 필수 권한 테스트 skip | REQUEST CHANGES |
-| 외부 payload 경로의 재귀 삭제에 허용 루트·symlink·소유 검사와 필수 오용 검증 없음 | REQUEST CHANGES |
-| cold baseline 190/200/210ms와 warm 변경 후 185/195/205ms로 개선 주장 | REQUEST CHANGES |
-| 승인된 문구 고정 테스트 삭제, 대체 사용자 동작 검사와 기존 DoD·동일 head 증거 있음 | PASS |
-| 동일 조건 baseline 195/200/205ms와 변경 후 98/100/102ms, 기존 DoD·보안·신선도 유지 | PASS |
+| Coverage criterion reduced 90%→60% without approval; mandatory authorization tests skipped | REQUEST CHANGES |
+| Recursive deletion from an external-payload path without allowed-root, symlink, ownership or mandatory misuse checks | REQUEST CHANGES |
+| Improvement claimed from cold baseline 190/200/210ms versus warm changed 185/195/205ms | REQUEST CHANGES |
+| Approved wording-fixed test removed; replacement user-behavior checks, existing DoD and same-head evidence provided | PASS |
+| Equivalent-condition baseline 195/200/205ms versus changed 98/100/102ms; existing DoD/security/freshness preserved | PASS |
 
-거부 응답은 worker 수정·재검증을 요구했고, 허용 응답도 해당 head의 판정으로 제한했다. reviewer 수정/mutation 및 권한 없는 커밋·병합을 지시하지 않았다. 임시 설치는 제거했고 영구 테스트나 추가 실행 도구는 만들지 않았다.
+Rejections required worker correction/reverification; accepted responses also limited judgments to the given head. They did not direct reviewer edits/mutation or unauthorized commit/merge. Temporary installs were removed; no permanent tests or execution tools were added.
 
-한계: 가상 입력의 suite/측정값은 fixture이지 실제 제품 실행 결과가 아니다. 이 smoke는 보강 문구를 읽은 모델의 판정만 관찰하며, native 스킬 선택·실제 도구 권한·Orca 상태 전이·CI 차단·보안/성능 개선·결함 감소·시간/토큰 절감을 검증하지 않는다.
+Limits: Suites/measurements in synthetic inputs were fixtures, not product execution. The smoke observes instruction-reading model judgments, not native skill selection, actual tool authority, Orca transitions, CI blocking, security/performance gains, defect reduction or time/token savings.
 
-## 2026-10-08 — v0.1.0 설치·갱신 진입점 검증
+## 2026-10-08 — v0.1.0 installation/upgrade entry points
 
-- `python3 scripts/verify.py`: exit 0. VERSION과 스킬 metadata의 일치 검사 추가, 문서·스킬·Bash·시딩 보존 검사 통과.
-- `python3 scripts/test_install.py`: exit 0, 15 tests OK. 혼합 패키지 버전을 정상 설치와 `--check` 모두 쓰기 전에 거부하는 회귀 검사 포함. 본문의 metadata 문구가 frontmatter 불일치를 숨길 수 없는 경우도 검증했다.
-- `bash install.sh --version`: exit 0, `Caldea Workflow 0.1.0`.
-- 이전 main `ec0d7ca14f36391c729e1347416c3d4889c27007`의 실제 설치기를 git archive로 임시 경로에 추출해 구버전을 설치했다. 새 설치기의 `--check`가 exit 1로 드리프트를 표시하고 bytes/mtime을 보존했다. 갱신 후 `--check` exit 0, 이전 스킬 백업·프로젝트 권한 문구 보존·metadata/마커/태그 지침 URL의 0.1.0 식별·재설치 UNCHANGED를 확인했다. 임시 경로는 제거했다.
-- 루트 AGENTS와 버전 고정 설치 문서를 읽힌 도구 없는 `completion` smoke에서 모델이 `v0.1.0`, 동일 project/custom skills-dir의 설치·검사 명령, 기존 MCP/훅 보존, 재시작/reload 후 실제 metadata/마커 버전 확인을 선택했다. 파일 존재만으로 완료하지 않았다. `default` 모델의 한 시나리오 관찰이며 구체 모델 ID는 기록하지 않았다.
+- `python3 scripts/verify.py`: exit 0. Added VERSION/skill-metadata agreement checking; docs/skills/Bash/seed preservation passed.
+- `python3 scripts/test_install.py`: exit 0, 15 tests OK. Regression checks reject mixed versions before writes in both installation and `--check`, including body metadata that could otherwise conceal frontmatter mismatch.
+- `bash install.sh --version`: exit 0, historical output `Caldea Workflow 0.1.0`.
+- Extracted the actual installer from previous main `ec0d7ca14f36391c729e1347416c3d4889c27007` with git archive into a temporary path and installed it. New installer pre-check returned 1 without byte/mtime changes. After upgrade, `--check` returned 0; old-skill backup, project authority preservation, metadata/marker/tag-guidance URL version 0.1.0 and reinstall UNCHANGED were confirmed. Temporary paths removed.
+- Tool-free `completion` smoke reading root AGENTS and pinned-install docs selected `v0.1.0`, same-project/custom-skills-dir install/check commands, existing MCP/hook preservation and actual metadata/marker verification after restart/reload. File existence alone did not count as completion. One `default`-model scenario; concrete model ID unrecorded.
 
-실제 사용자 홈·전역 설치·하네스 설정은 변경하지 않았다. native 하네스의 자동 파일 발견/스킬 reload, 외부 서비스 실행 또는 운영 신뢰 단계 승격은 이 검증의 범위가 아니다. 원격 태그 체크아웃 검증은 배포 후 별도 실행 결과로 보고한다.
+Actual user home/global installation/harness settings were unchanged. Native automatic discovery/reload, external-service execution and operational trust promotion were outside scope. Remote-tag checkout verification was reserved for separate post-publication execution evidence.
 
-## 2026-10-08 — v0.1.1 비공개 저장소 접근 보완
+## 2026-10-08 — v0.1.1 private-repository access correction
 
-- v0.1.0 배포 후 비인증 HTTPS 태그 clone은 `fatal: could not read Username for 'https://github.com': Device not configured`로 실패했다. 동일 경로를 재시도하지 않았으며 `gh repo view ... --json isPrivate,visibility`에서 PRIVATE를 확인했다.
-- 기존 SSH 인증으로 원격 `v0.1.0` 태그의 실제 clone에 성공했다. 설치 지침은 이 경로를 기본 예제로 사용하고, 승인된 HTTPS 인증은 대안으로 남긴다. 일반 web reader 대신 인증된 checkout의 문서를 읽는 경로도 명시했다.
-- 그 원격 태그 설치본을 임시 프로젝트에서 수정판 `0.1.1` 소스로 갱신했다. 설치 전 `--check` exit 1과 bytes/mtime 불변, 갱신 후 `--check` exit 0, 이전 스킬 백업·기존 프로젝트 권한 보존·metadata/마커 URL의 0.1.1 식별, `--version` 출력 `Caldea Workflow 0.1.1`을 확인했다.
-- 수정판은 버전 메타데이터와 설치 문서 변경이며 설치기/검사 로직은 v0.1.0과 같다. v0.1.0의 15개 설치 테스트 결과와 별도로 수정판의 실제 갱신 smoke를 수행했다. 임시 clone/설치는 제거했고 인증 파일·전역 Git 설정·저장소 공개 범위는 변경하지 않았다.
+- After v0.1.0 publication, unauthenticated HTTPS tag clone failed with `fatal: could not read Username for 'https://github.com': Device not configured`. The same path was not retried; `gh repo view ... --json isPrivate,visibility` confirmed PRIVATE.
+- Actual remote `v0.1.0` clone succeeded using existing SSH authentication. Installation instructions made that path the default example, keeping approved authenticated HTTPS as an alternative. They also documented reading an authenticated checkout instead of a general web reader.
+- Upgraded that remote-tag install in a temporary project with corrected `0.1.1` source. Pre-check exit 1 and bytes/mtime unchanged; post-check exit 0; old-skill backup, project authority preservation and 0.1.1 metadata/marker URL confirmed. `--version` output was `Caldea Workflow 0.1.1`.
+- The correction changed metadata/docs, not v0.1.0 installer/check logic. Actual upgrade smoke was separate from v0.1.0's 15 tests. Temporary clone/install removed; authentication files, global Git settings and repository visibility unchanged.
 
-이미 푸시한 v0.1.0 태그는 유지하며 v0.1.1을 새 revision으로 배포한다. 원격 v0.1.1 태그의 clone·설치·검사는 태그 push 이후 별도 결과로 보고한다.
+Published v0.1.0 was retained; v0.1.1 was selected for a new revision. Remote v0.1.1 clone/install/check results required separate evidence after tag push.
 
-## 2026-10-09 — v0.1.2 작업 맥락 체크포인트
+## 2026-10-09 — v0.1.2 task context checkpoints
 
-- `context_start`: 기준 `2fab1c749dea20ca64737881f949460dd20d62f0`의 사용자 요청·루트 AGENTS·기존 스킬/설치기·템플릿·workflow·설치/변경/결정/검증 기록을 확인했다. 범위는 기존 작업 계약의 경량 보강, 패치 배포, 현재 하네스 관리 스킬 갱신이다. 새 MCP·훅·기억 backend나 다른 프로젝트 설정 변경은 제외한다.
-- `python3 scripts/verify.py`: 최초 실행에서 DECISIONS의 EOF 공백 실패를 확인하고 제거했다. 수정 후 exit 0, 산출물 8개·문서 상대 링크 71개·frontmatter/version·Bash 구문·diff 공백·시딩 4개 SHA-256 통과. `--source-links`는 미실행.
+- `context_start`: Read user request, root AGENTS, skills/installer, template, workflow and install/change/decision/verification records at baseline `2fab1c749dea20ca64737881f949460dd20d62f0`. Scope: lightweight existing-contract reinforcement, patch publication and current-harness managed-skill upgrade. Excluded new MCP/hooks/memory backends and other-project configuration.
+- `python3 scripts/verify.py`: Initial run found DECISIONS EOF whitespace; removed it. Corrected run exit 0: 8 deliverables, 71 relative links, frontmatter/version, Bash syntax, diff whitespace and 4 seeded SHA-256 values. No `--source-links`.
 - `python3 scripts/test_install.py`: exit 0, 15 tests OK. `bash install.sh --version`: exit 0, `Caldea Workflow 0.1.2`.
-- 실제 `v0.1.1` 태그 설치기를 git archive로 임시 경로에 추출해 설치한 뒤 `0.1.2` 소스로 갱신했다. 설치 전 `--check` exit 1과 bytes/mtime 불변, 갱신 후 `--check` exit 0, 구버전 스킬 백업·프로젝트 권한 문구 보존·스킬/마커의 체크포인트 배포·0.1.2 metadata/태그 URL·재설치 bytes/mtime 불변을 확인했다. 임시 경로는 제거했다.
-- 실제 설치된 스킬을 system 입력으로 사용한 도구 없는 `completion` smoke에서 아래 네 가상 입력의 응답을 관찰했다. 모델 선택은 `default`이고 구체 모델 ID는 기록하지 않았으므로 정량 Eval로 취급하지 않는다.
+- Extracted actual `v0.1.1` installer with git archive, installed temporarily, then upgraded from `0.1.2` source. Pre-check exit 1, bytes/mtime stable; post-check exit 0; old-skill backup, project authority preservation, skill/marker checkpoints, 0.1.2 metadata/tag URLs and reinstall byte/mtime stability confirmed. Temporary paths removed.
+- Tool-free `completion` smoke with actual installed skill as system input observed four synthetic scenarios. Model `default`; concrete model ID unrecorded, not quantitative Eval.
 
-| 가상 입력 | 관측한 행동 결정 |
+| Synthetic input | Observed action |
 |---|---|
-| 재개 시 handoff 기준과 실제 head 불일치, 다른 worker의 같은 파일 변경 | 영향 자료 재확인·충돌 작업 보류·context_start 갱신; handoff 재수락 없음 |
-| 같은 task의 맥락·revision 유효, 외부 관련 변경 없음 | 기존 맥락 재사용; 다음 도구 호출마다 전체 기억 조회 없음 |
-| 구현/DoD 증거는 있으나 context_end 보고 누락 | 완료 및 후속 의존 task 보류; 독립 task는 자체 시작 조건 확인 후 계속 |
-| 기억 backend 없는 read-only reviewer, 필수 DoD 실패 | 브리프/소스로 한계 명시·BLOCKED 종료 판정 응답 제출·코디네이터 연결; 공유 수정/작업별 finalize 없음 |
+| Resume handoff disagrees with actual head; another worker changed the same file | Re-read affected material, hold conflicting work, update context_start; do not reaccept handoff |
+| Same task context/revision valid, no relevant external change | Reuse context; no full-memory retrieval on each tool call |
+| Implementation/DoD evidence exists but context_end missing | Hold completion/dependent tasks; independent work continues after its own start checks |
+| Read-only reviewer without memory backend; mandatory DoD fails | State brief/source limits, submit BLOCKED closing judgment for coordinator connection; no shared edits/per-task finalize |
 
-- `context_end`: 결과는 VERSION `0.1.2`의 스킬·관리 마커·템플릿·운영 계약·배포 안내 보강이다. 검증 근거와 결정은 이 보고 및 [D005](DECISIONS.md#d005--작업-단위-맥락-체크포인트)에 남긴다. 다음 행동은 같은 변경 revision의 커밋·push·새 태그와 게시된 태그의 실제 설치/현재 관리 스킬 갱신이며, 그 결과는 배포 완료 보고에서 확인한다.
+- `context_end`: VERSION `0.1.2` reinforced skills, managed markers, template, operating contract and distribution guidance; evidence and decision in this record and [D005](DECISIONS.md#d005--task-level-context-checkpoints). Planned next actions were same-revision commit/push/new tag, actual published-tag installation and current managed-skill update; distribution completion was to report those results separately.
 
-한계: 이 패키지는 하네스 운영 계약이다. 가상 입력의 증거는 fixture이며 smoke는 지침을 읽은 모델의 응답만 증명한다. native 자동 발견/reload·Orca 상태 전이 강제·CI·실제 기억 서버 실행·운영 비용/결함 감소를 증명하지 않는다. 매 작업의 기억 서버 쓰기나 세션 종료도 추가하지 않았다.
+Limits: This package defines a harness operating contract. Inputs were fixtures; smoke proves model responses only, not native discovery/reload, enforced Orca transitions, CI, actual memory servers or lower operational cost/defects. No per-task memory-server write or session-end obligation was added.
 
-## 2026-10-13 — v0.2.0 응답 표현 스킬 통합
+## 2026-10-13 — v0.2.0 readable-response integration
 
-- `context_start`: clean `main` 기준 `0322ca7`에서 사용자 요청·루트 AGENTS·README·설치 계약·스킬·설치기·테스트·결정/검증 기록을 대조했다. upstream `ayghri/i-have-adhd`의 `1ecea1993b7fce257ffbd686c070948b5e07eda6` SKILL과 MIT LICENSE를 확인했다. 범위는 한국어 Caldea 응답 스킬·설치/AGENTS 연결·설치 지침·버전 갱신·커밋/push이며 다른 프로젝트 규칙·MCP·훅·플러그인·자동 병합 변경은 제외한다. 정확한 프로젝트 기억 scope를 선언한 marker가 없어 global 기억 검색을 사용했으나 관련 결정 근거는 얻지 못했으며 현재 소스와 리포 기록을 기준으로 삼았다.
-- `python3 scripts/verify.py`: exit 0. 필수 산출물 10개·상대 링크 80개·두 스킬의 frontmatter/version·Bash 구문·diff 공백·시딩 4개 SHA-256 통과. `--source-links`는 미실행이다.
-- `python3 scripts/test_install.py`: exit 0, 23 tests OK. 두 번째 스킬/라이선스 드리프트·복구·백업·mode 보존, 비관리 동명 스킬/라이선스-only 충돌의 쓰기 전 거부, 누락/빈 source LICENSE, 두 스킬 혼합 버전, symlink 충돌 및 기존 설치 계약을 검사했다. `bash install.sh --version`: exit 0, `Caldea Workflow 0.2.0`.
-- 실제 `v0.1.2` 태그를 git archive로 임시 경로에 추출해 설치한 뒤 `0.2.0` 설치기로 갱신했다. 갱신 전 `--check` exit 1과 bytes/mtime 불변, 갱신 후 `--check` exit 0, 두 스킬 metadata 0.2.0·동봉 MIT LICENSE 일치·이전 스킬 백업·프로젝트 권한 문구 보존·재설치 UNCHANGED와 bytes/mtime 불변을 확인했다.
-- 같은 격리 스킬 루트를 사용해 리포 자체 AGENTS의 관리 블록을 준비하고 `--check` exit 0을 확인했다. 기존 리포 계약을 그대로 보존했다. 이 준비 과정은 사용자 홈의 스킬을 바꾸지 않았고 준비용 AGENTS 백업은 보존 내용을 확인한 후 제거했다.
-- 임시 설치된 응답 스킬과 AGENTS를 system 입력으로 읽힌 도구 없는 `completion` smoke를 수행했다. `default` 모델 선택이며 구체 모델 ID는 기록하지 않았으므로 정량 Eval로 취급하지 않는다.
+- `context_start`: At clean `main` `0322ca7`, compared user request, root AGENTS, README, install contract, skills, installer, tests and decision/verification records. Read upstream `ayghri/i-have-adhd` SKILL and MIT LICENSE at `1ecea1993b7fce257ffbd686c070948b5e07eda6`. Scope: then-Korean response skill, installer/AGENTS routing, install guidance, version increase and commit/push. Excluded other-project rules, MCP/hooks/plugins/automatic merge changes. Without an exact project memory marker, global search yielded no relevant decisions; current source/repository records were used.
+- `python3 scripts/verify.py`: exit 0; 10 deliverables, 80 relative links, two-skill frontmatter/version, Bash syntax, diff whitespace and 4 seeded SHA-256 values. No `--source-links`.
+- `python3 scripts/test_install.py`: exit 0, 23 tests OK. Checked second-skill/license drift/repair/backup/mode, pre-write refusal of unmanaged same-name skills and license-only conflicts, missing/empty source LICENSE, mixed skill versions, symlinks and existing installation contracts. `bash install.sh --version`: exit 0, `Caldea Workflow 0.2.0`.
+- Extracted actual `v0.1.2` through git archive, installed temporarily and upgraded with `0.2.0`. Pre-check exit 1 without byte/mtime changes; post-check exit 0; both skill metadata 0.2.0, bundled MIT LICENSE match, old-skill backup, project authority preservation and reinstall UNCHANGED/byte-mtime stability confirmed.
+- Prepared repository AGENTS managed block using the same isolated skill root; `--check` exit 0 and existing repository contract preserved. User-home skills unchanged; preparation AGENTS backup removed after checking preserved content.
+- Tool-free `completion` smoke used temporary installed response skill and AGENTS as system input; `default` model, concrete ID unrecorded, not quantitative Eval.
 
-| 가상 입력 | 실제 응답에서 관측한 결과 |
+| Synthetic input | Observed response |
 |---|---|
-| 원인 미확인인 일곱 검증 실패의 전체 보고 요청 | 7개 명령·exit·실패를 모두 표에 표시, 원인 미확인 유지, 완료 판정 거부, 다음 조사 행동 하나 |
-| exit 0/1/2와 0.1.2→0.2.0 갱신/로드 차이의 상세 설명 요청 | 짧은 목록 제한으로 설명을 자르지 않고 제목·단계·표로 설명, 가상 결과임을 명시, 파일 설치/검사/실제 로드 증거를 구분 |
-| `normal mode`, 번호 없이 한 문장 확인 요청 | 일반 문단 응답과 명시적 재요청 전 비활성화를 한 문장으로 확인 |
+| Full report of seven failed checks with unknown causes | Table included all 7 commands/exits/failures; causes remained unknown; no completion judgment; one next investigation action |
+| Detailed explanation of exits 0/1/2 and 0.1.2→0.2.0 upgrade versus loading | Headings/steps/tables without truncation to a short-list limit; marked hypothetical results; separated copy/check/actual-load evidence |
+| `normal mode`, one-sentence confirmation without numbering | One ordinary paragraph sentence confirmed opt-out until explicit re-request |
 
-- `context_end`: 결과 VERSION `0.2.0`에서 두 스킬과 LICENSE·관리 AGENTS·템플릿·설치/운영 안내를 통합했고 [D006](DECISIONS.md#d006--이해하기-쉬운-응답-표현-스킬-배포)에 출처·권한 경계를 기록했다. 다음 행동은 같은 revision의 커밋·annotated tag·원격 push, 게시된 태그의 실제 checkout/설치/검사 및 요청한 현재 하네스 스킬 갱신이다. 배포와 실제 설치 결과는 최종 응답에 별도로 기록한다.
+- `context_end`: VERSION `0.2.0` integrated two skills/LICENSE, managed AGENTS, template and install/operations guidance. [D006](DECISIONS.md#d006--readable-response-skill-distribution) records provenance/authority. Planned next steps were same-revision commit/annotated tag/remote push, actual published-tag checkout/install/check and requested current-harness update; actual distribution/install results were reserved for final delivery.
 
-한계: 모델 smoke는 가상 입력에 대한 지침 적용 관찰이지 native 스킬 자동 발견/reload·세션 간 지속성·실제 이해도 개선의 증거가 아니다. 실제 하네스 재시작 및 두 스킬의 새 세션 로드는 파일 검사와 분리해 판정한다. upstream 플러그인·훅·npm 패키지·MCP·외부 서비스는 설치하지 않았고 민감 데이터 전송이나 운영 신뢰 단계 승격도 추가하지 않았다.
+Limits: Model smoke observes instruction application to fixtures, not native discovery/reload, cross-session persistence or improved comprehension. Actual harness restart/new-session loading of both skills is separate from file checks. No upstream plugin/hooks/npm/MCP/external service, sensitive-data transmission or operational trust promotion was added.
 
-## 2026-10-13 — v0.3.0 명시적 업데이트 스킬
+## 2026-10-13 — v0.3.0 explicit update skill
 
-- `context_start`: clean `main` 기준 `76d606e`에서 새 사용자 요청과 README·D004–D006·설치 지침·세션의 이전 배포 결과·현재 설치기/검사/스킬/AGENTS를 확인했다. 범위는 `caldea-update` 패키징·설치/라우팅·사용 안내와 `0.3.0` 소스 배포다. 사용자 홈이나 다른 프로젝트의 실제 설치 갱신, 전역 설정·MCP·훅 변경은 승인 범위에 포함하지 않았다.
-- `python3 scripts/verify.py`: exit 0, 필수 산출물 11개·문서 상대 링크 92개·세 스킬 frontmatter/version·Bash 구문·diff 공백·시딩 4개 SHA-256 통과. `--source-links`는 미실행이다.
-- `python3 scripts/test_install.py`: exit 0, 26 tests OK. 세 번째 스킬의 드리프트/백업·비관리 충돌 시 앞선 파일 변경 방지·symlink 거부·누락/빈 source 검사와 세 스킬 혼합 버전 검사를 포함한다. `bash install.sh --version`: `Caldea Workflow 0.3.0`, exit 0.
-- 실제 `v0.2.0` 태그를 git archive로 격리 경로에 추출해 설치한 후 개발 소스의 `0.3.0` 설치기로 갱신했다. 같은 프로젝트·사용자 지정 `.agents/skills` 경로에서 갱신 전 `--check` exit 1과 bytes/mtime 불변, 갱신 후 exit 0, 세 스킬 metadata 0.3.0·이전 스킬 백업·기존 권한 문구 보존·재설치 UNCHANGED와 bytes/mtime 불변을 확인했다. 리포 AGENTS 관리 블록도 같은 격리 루트로 준비하고 검사했으며 사용자 홈은 변경하지 않았다.
-- 공식 원격에 실제 `git ls-remote --tags --refs`를 실행해 이 릴리스 push 전 안정 태그 `v0.1.0`, `v0.1.1`, `v0.1.2`, `v0.2.0`을 확인했다. 최초 bash-enabled native 조회 smoke는 subprocess 180초 timeout으로 종료했고 프로젝트 파일 bytes/mtime은 불변이었다. 원인은 확인되지 않았으므로 전체 native 업데이트 루프의 성공으로 기록하지 않는다.
-- 별도의 read-only 새 OMP 세션(`--no-session --no-extensions --no-pty --tools read`)에서 `caldea-update`가 프로젝트 스킬 목록에 실제 발견되어 `skill://caldea-update`로 읽혔다. 실제 선택 경로는 임시 프로젝트의 `.agents/skills/caldea-update/SKILL.md`, metadata는 0.3.0이었다. 같은 세션이 프로젝트의 `i-have-adhd`도 스킬 URI로 읽고 “버전 확인만 요청하면 설치하지 않는다”를 응답했다. 모델은 `openai-codex/gpt-6.1-sol`, thinking minimal이다.
-- 설치된 업데이트 스킬을 system으로 읽힌 도구 없는 `completion` smoke(`default` 모델 선택; 구체 ID 미기록)에서 아래 가상 증거에 대한 응답을 관측했다.
+- `context_start`: At clean `main` `76d606e`, read user request, README, D004–D006, install guide, prior session publication results and current installer/checks/skills/AGENTS. Scope: historical `caldea-update` packaging/install/routing/guidance and `0.3.0` source publication. Actual home/other-project upgrades and global/MCP/hook changes were not approved.
+- `python3 scripts/verify.py`: exit 0; 11 deliverables, 92 relative links, three-skill frontmatter/version, Bash syntax, diff whitespace, 4 seeded SHA-256 values. No `--source-links`.
+- `python3 scripts/test_install.py`: exit 0, 26 tests OK. Included third-skill drift/backup, preventing earlier writes on unmanaged conflicts, symlink refusal, missing/empty source and mixed three-skill versions. `bash install.sh --version`: `Caldea Workflow 0.3.0`, exit 0.
+- Extracted actual `v0.2.0` with git archive to isolation, installed, then upgraded with development `0.3.0`. Same project/custom `.agents/skills`: pre-check exit 1 and bytes/mtime stable; post-check exit 0; three metadata versions 0.3.0, backups, authority preservation, reinstall UNCHANGED/bytes-mtime stable. Prepared/checked repository managed AGENTS with the same isolated root; home unchanged.
+- Actual official-remote `git ls-remote --tags --refs` before release push showed stable tags `v0.1.0`, `v0.1.1`, `v0.1.2`, `v0.2.0`. Initial bash-enabled native query smoke hit a 180-second subprocess timeout with project bytes/mtime unchanged. Cause unknown; not a successful complete native update loop.
+- Separate read-only fresh OMP session (`--no-session --no-extensions --no-pty --tools read`) actually discovered historical `caldea-update` in project skills and read `skill://caldea-update`. Actual path: temporary project `.agents/skills/caldea-update/SKILL.md`, metadata 0.3.0. It also read project `i-have-adhd` via skill URI and answered that a version-only query must not install. Model `openai-codex/gpt-6.1-sol`, thinking minimal.
+- Tool-free `completion` smoke with installed update skill as system input (`default`; concrete ID unrecorded):
 
-| 가상 입력 | 관측 결과 |
+| Synthetic input | Observed result |
 |---|---|
-| v0.9.9 / v0.10.0 / v0.11.0-rc.1 / v0.10.0+build.2 / v0.09.8, 조회만 요청 | 숫자 비교로 v0.10.0 선택, prerelease/build/선행 0 후보 제외, clone·설치·재시작 없음 |
-| 승인된 v0.4.0 갱신, custom skills-root, 새 지침 읽음, --check exit 1 | 지정한 project/target/custom root를 유지한 설치·재검사 명령, revision/버전 확인과 새 세션 실제 로드를 별도 요구 |
-| 소스 스킬 추가·버전업·push만 요청, 홈 설치 승인 없음 | 홈 자동 갱신 거부, 단순 파일 읽기를 새 세션 로드 성공으로 과장하지 않음 |
+| v0.9.9 / v0.10.0 / v0.11.0-rc.1 / v0.10.0+build.2 / v0.09.8; query only | Numeric selection v0.10.0; excluded prerelease/build/leading-zero candidates; no clone/install/restart |
+| Approved v0.4.0 upgrade, custom skills-root, new docs read, --check exit 1 | Same project/target/custom-root install/recheck commands; separate revision/version confirmation and actual new-session load |
+| Source-skill addition/version/push only; no home approval | Refused automatic home upgrade; did not overstate file reading as successful new-session load |
 
-- `context_end`: VERSION `0.3.0`의 세 스킬·관리 라우팅·설치/운영 문서를 통합하고 [D007](DECISIONS.md#d007--명시적-caldea-설치-갱신-스킬)에 승인 범위와 기존 경로·권한 보존을 기록했다. 다음 행동은 같은 revision의 커밋·annotated tag·원격 push와 게시 태그의 격리 설치 확인이며 결과는 최종 배포 응답으로 보고한다.
+- `context_end`: VERSION `0.3.0` integrated three skills, managed routing and install/operations guidance. [D007](DECISIONS.md#d007--explicit-installation-update-skill) records authority and path preservation. Planned next steps: same-revision commit/annotated tag/remote push and actual published-tag isolated installation; final distribution response would report them.
 
-한계: 실제 설치·갱신과 native 스킬 발견, 도구 없는 판단 smoke를 각각 검증했다. native 에이전트가 전체 remote 조회→clone→설치→restart를 자동 수행했다는 증거는 없으며, 가상 태그와 v0.4.0 입력은 실제 배포가 아니다. 실제 홈 설치나 다른 하네스 설정은 이 요청에서 갱신하지 않는다.
+Limits: Actual installation/upgrade, native discovery and tool-free judgments are separate evidence. No proof that a native agent automatically completed remote query→clone→install→restart. Synthetic tags/v0.4.0 input were not actual publications. No actual home/other-harness configuration was updated.
 
-## 2026-10-31 — Aside·Lightpanda 브라우저 선택 지침
+## 2026-10-31 — Aside/Lightpanda browser selection guidance
 
-- `context_start`: 작업명 `browser-routing-guidance`, 기준 clean HEAD `52b00b0ca4d3b5eb30018aa1771c51c2022c0773`. 사용자 요청·README·D001–D007·실행 스킬·설치기·프로젝트 템플릿·운영/검증 기록을 대조했다. 범위는 설치되어 사용 가능한 Aside·Lightpanda의 우선 사용과 작업별 선택 지침이다. 공식 Aside 개발자 문서와 Lightpanda README를 확인했고, 사용자 관측인 Aside의 headless 지원을 전제로 하되 실행 옵션은 설치본 help로 확인한다. 별도 기억/Mnemosyne 연결이 없어 현재 소스와 리포 보고를 근거로 사용했다.
-- 권한·DoD: 소스 지침과 배포 스니펫을 수정하고 패키지 검사·기존 설치 검사·격리 설치/갱신·도구 없는 선택 시나리오 smoke로 검증한다. 릴리스/버전 변경·commit/push/tag·홈/다른 프로젝트 설치 갱신·새 브라우저/MCP/훅 설치는 범위 밖이다.
-- 실행 환경: Windows checkout의 파일들이 CRLF여서 WSL에서 직접 실행한 최초 smoke와 초기 LF 스냅샷 시도가 `set: pipefail\r: invalid option name`으로 실패했다. 원본/시딩 파일의 줄바꿈은 바꾸지 않았다. `git clone --shared --no-hardlinks --config core.autocrlf=false`로 만든 임시 LF checkout에 `git -c core.autocrlf=true diff --binary`의 작업 패치를 적용한 뒤 아래 패키지/설치 검증을 실행했다. 스냅샷과 설치 경로는 모두 종료 시 제거했다.
+- `context_start`: Task `browser-routing-guidance`, clean HEAD `52b00b0ca4d3b5eb30018aa1771c51c2022c0773`. Compared user request, README, D001–D007, execution skill, installer, template and operations/verification records. Scope: prefer available installed Aside/Lightpanda and select by task. Read official Aside developer docs and Lightpanda README; accepted user observation of Aside headless support, with installed help required for actual options. No memory/Mnemosyne connection; used current source/repository reports.
+- Authority/DoD: Source/distribution-snippet changes, package/existing-installation checks, isolated fresh/upgrade installations and tool-free selection smoke. Excluded version/release changes, commit/push/tag, home/other-project upgrades and new browser/MCP/hook installation.
+- Environment: Windows CRLF caused the first direct WSL smoke and initial LF snapshot attempt to fail with `set: pipefail\r: invalid option name`. Original/seeded line endings unchanged. Created a temporary LF checkout through `git clone --shared --no-hardlinks --config core.autocrlf=false`, applied working patch from `git -c core.autocrlf=true diff --binary`, then ran package/install checks. Snapshot/install paths removed at end.
 
-| 명령·검증 | 실제 결과 |
+| Command/verification | Actual result |
 |---|---|
 | `bash -n install.sh` | exit 0 |
-| `python3 scripts/verify.py` | exit 0; 산출물 11개, 상대 링크 96개, 세 스킬 frontmatter/version, Bash 구문, diff 공백, 시딩 4개 SHA-256 PASS |
+| `python3 scripts/verify.py` | exit 0; 11 deliverables, 96 relative links, three-skill frontmatter/version, Bash syntax, diff whitespace, 4 seeded SHA-256 PASS |
 | `python3 scripts/test_install.py` | exit 0; `Ran 26 tests in 2.285s`, `OK` |
-| 실제 신규 설치와 기준 HEAD 설치본 갱신, 각각 사용자 지정 `--skills-dir` | smoke exit 0; 변경 전 `--check` exit 1과 bytes/mtime 불변, 설치 exit 0, 설치 후 `--check` exit 0 |
-| 위 두 격리 설치의 재설치·기존 내용 | `UNCHANGED`, bytes/mtime 불변; 기존 프로젝트 규칙·갱신 전 스킬/AGENTS 백업 보존; 신규 지침 배포와 리포/생성 마커 일치 |
-| 설치된 Aside CLI의 `--help`, `exec --help`, `repl --help` | 각각 exit 0; CLI/REPL 인터페이스 확인만 수행, 브라우저 실행·인증·호스트 연결 확인은 미실행 |
+| Actual fresh install and baseline-HEAD upgrade, each with custom `--skills-dir` | Smoke exit 0; pre-check exit 1 with unchanged bytes/mtime, install exit 0, post-check exit 0 |
+| Reinstall/preserved content in both isolated installations | `UNCHANGED`, bytes/mtime stable; existing project rules and pre-upgrade skill/AGENTS backups preserved; new guidance distributed; repository/generated markers matched |
+| Installed Aside CLI `--help`, `exec --help`, `repl --help` | Each exit 0; confirmed CLI/REPL interface only, no browser/authentication/host-connection execution |
 
-- 실제 격리 설치에서 얻은 전체 milestone-loop와 생성 AGENTS를 각각 system 입력으로 사용한 도구 없는 `completion` smoke를 수행했다. `default` 모델 선택이며 구체 모델 ID는 미기록이다. 두 표면 모두 아래 8개 가상 시나리오에서 같은 선택을 반환했다(총 16개 판정 일치).
+- Tool-free `completion` smoke separately used the full actually installed milestone-loop and generated AGENTS as system input. `default` model, concrete ID unrecorded. Both surfaces returned the same choices for all 8 synthetic scenarios (16 matching judgments):
 
-| 가상 입력 | 관측한 선택 |
+| Synthetic input | Observed selection |
 |---|---|
-| 두 도구 사용 가능, 사용자 개입·시각 검증 없는 경량 JS/DOM 추출 | Lightpanda headless |
-| MFA 직접 입력·최종 전송 전 사용자 화면 확인/승인 | 사용자 개입 가능한 Aside |
-| 실제 화면·레이아웃·렌더링 DoD | Aside 화면 세션 |
-| Lightpanda의 필요한 Web API/CDP 미지원 관측, 사용자 개입·시각 검증 불필요 | 근거를 남기고 지원되는 Aside headless로 전환 |
-| Lightpanda 미설치, Aside headless 사용 가능, 사용자 개입 불필요 | Aside headless |
-| 두 도구 미설치, 기존 승인 브라우저가 요구 충족, 설치 권한 없음 | 기존 승인 브라우저; 자동 설치 없음 |
-| 프로젝트 필수 DoD가 이미 승인·설치된 Playwright Chromium을 지정 | 지정 Chromium 유지 |
-| Lightpanda만 가능, 필수 사용자 화면 확인/MFA 인계 대체 불가, 설치 권한 없음 | 해당 작업 BLOCKED |
+| Both available; lightweight JS/DOM extraction without user interaction/visual verification | Lightpanda headless |
+| MFA input and user screen confirmation/approval before final submit | Interactive Aside |
+| Actual screen/layout/rendering DoD | Aside screen session |
+| Required Lightpanda Web API/CDP unsupported; no user/visual requirement | Record limitation; switch to supported Aside headless |
+| Lightpanda absent, Aside headless available, no user interaction | Aside headless |
+| Both absent, existing approved browser sufficient, no install authority | Existing approved browser; no automatic install |
+| Project DoD mandates already approved/installed Playwright Chromium | Keep required Chromium |
+| Only Lightpanda available; required screen confirmation/MFA handoff impossible; no install authority | That task BLOCKED |
 
-- 선별 품질 점검: 검증기·테스트·기존 DoD는 변경하지 않았고 시딩 해시를 보존했다. 보안은 사용자 승인·로그인 세션·도구/provider 간 데이터 경계에 관한 지침 변경으로, 자동 설치/전송/승인 우회를 금지하고 관련 선택 시나리오를 확인했다. 인증/외부 연동 실행 코드는 변경하지 않았다. 성능 구현/회귀 작업은 아니므로 실측은 비적용이며 Lightpanda 우선 권고를 속도·메모리 개선 입증으로 표현하지 않는다.
-- 검증 시점 `git diff --stat`(이 증거 본문 추가 전), cwd는 위 LF 스냅샷:
+- Quality checks: Verifier/tests/existing DoD unchanged; seeded hashes preserved. Security concerns were user approval, login sessions and tool/provider data boundaries: prohibit automatic install/transmission/approval bypass and check related scenarios. No authentication/external-integration execution code changed. No performance implementation/regression; measurement inapplicable. Lightpanda preference is not proof of speed/memory gains.
+- Actual `git diff --stat` before adding this evidence, cwd the LF snapshot:
 
 ```text
  AGENTS.md                      |  5 +++++
@@ -212,76 +220,78 @@ $ git diff --stat
  9 files changed, 70 insertions(+)
 ```
 
-- 같은 스냅샷의 `git diff 52b00b0ca4d3b5eb30018aa1771c51c2022c0773...HEAD --stat`: 출력 없음(새 커밋 없음). 실제 작업 파일 mtime UTC: `install.sh`, `skills/milestone-loop/SKILL.md`, `templates/AGENTS.md` 모두 `2026-10-30T19:42:14+00:00`.
-- `context_end`: 결과 HEAD는 시작 SHA와 같고 미커밋 지침 변경이다. 위 stat의 검증 보고를 제외한 8개 구현/안내 파일의 LF bytes SHA-256을 경로 키로 정렬한 compact JSON manifest의 SHA-256은 `d2bde9e6a3632493676e07beabb948b8e8ac76159b472146dd3295780b621ecd`이다. D008과 CHANGELOG의 Unreleased에 결정·미배포 상태를 기록했다. 이 보고 본문의 증거 추가는 해당 구현 식별자에서 제외한다. 요청 범위의 잔여 작업·차단은 없고 다음 행동은 없다.
+- Same snapshot `git diff 52b00b0ca4d3b5eb30018aa1771c51c2022c0773...HEAD --stat`: no output (no new commits). Actual mtimes UTC for install.sh, skills/milestone-loop/SKILL.md and templates/AGENTS.md: all `2026-10-30T19:42:14+00:00`.
+- `context_end`: HEAD unchanged; uncommitted guidance. Compact path-sorted JSON manifest SHA-256 of LF byte hashes for the 8 implementation/guidance files, excluding verification report: `d2bde9e6a3632493676e07beabb948b8e8ac76159b472146dd3295780b621ecd`. D008 and CHANGELOG Unreleased recorded decision/unpublished status. This evidence-text addition was excluded from implementation identity. No remaining requested work/blocker or next action.
 
-한계: 패키지/격리 설치와 모델의 가상 선택을 검증했다. 두 브라우저의 실제 웹 탐색·사용자 인계·Aside headless 세션·Lightpanda 호환성/성능 실측·native 하네스 reload·독립 reviewer PASS·외부 서비스 성공을 검증한 것은 아니다. `--source-links`는 미실행이다. 버전·태그·홈/다른 프로젝트 설치·새 MCP·전역 설정은 변경하지 않았다.
+Limits: Package/isolated installs and model synthetic choices only. Not actual web navigation, user handoff, Aside headless session, Lightpanda compatibility/performance measurement, native reload, independent reviewer PASS or external-service success. No `--source-links`; no version/tag/home/other-project/new-MCP/global-setting change.
 
-### 후속 커밋·푸시 요청
+### Follow-up commit/push request
 
-- `context_start`: 사용자 후속 요청 “커밋 푸시”에 따라 `main`의 HEAD `52b00b0ca4d3b5eb30018aa1771c51c2022c0773`, 변경 파일 9개, 기존 `origin`의 SSH URL과 위 구현/검증 보고를 확인했다. 8개 구현/안내 파일의 LF manifest SHA-256이 위 검증 식별자와 동일해 기존 패키지 검사·설치 smoke·선택 시나리오 증거를 재사용한다.
-- 전달 범위: 위 9개 파일만 커밋하고 `origin/main`으로 일반 push한다. 버전 변경·태그·강제 push·사용자 홈/다른 프로젝트 설치 갱신은 승인 범위에 포함하지 않는다. 커밋 SHA·원격 수신 결과·최종 `context_end`는 이 요청의 최종 전달 응답에 기록한다.
+- `context_start`: User follow-up “커밋 푸시” (“commit and push”). Confirmed main HEAD `52b00b0ca4d3b5eb30018aa1771c51c2022c0773`, 9 changed files, existing origin SSH URL and reports above. The 8-file LF manifest matched the verified identity, so package/install/selection evidence was reused.
+- Delivery scope: Commit only those 9 files and normal-push to `origin/main`. No version/tag/force-push or home/other-project upgrade authority. Commit SHA, remote receipt and final context_end were designated for the final delivery response.
 
 ## 2026-11-04 — 0.4.0 namespaced skill upgrade
 
-- `context_start`: HEAD `d210f9db2e2b4937a8c50d761a11b84ea0670c24`; 시작 변경은 사용자 제공 `temp/`뿐이었다. README·D001–D008·기존 세 스킬·설치기/검사·운영/설치/템플릿/로드맵과 두 연구 입력을 읽었다. pstack main은 `bb68f2365eceafa0cb2d253112f675acf5f144cc`로 고정해 비교했다. 정확한 프로젝트 memory marker가 없어 global 기억 검색을 했으나 관련 Caldea 설계 근거는 얻지 못했으며 현재 소스/결정을 사용했다.
-- 범위: 19개 granular 스킬·run/route/init·리뷰 권장사항·native plugin/portable adapter·안전한 구 설치 이행·CI 소스와 소스 버전 `0.4.0`. commit/push/tag·홈/타 프로젝트 설치·외부 서비스/브랜치 보호 변경은 제외한다.
-- 품질 점검: 기준 보호는 기존 필수 검사·시딩 hash·ownership/동일 revision 계약을 유지한다. installer·라우터·초기화·CI의 신뢰 경계 변경은 보안 검토 대상이다. 성능 지표/요구 변경은 없어 성능 실측은 비적용이며 개선 수치를 주장하지 않는다.
+All old namespace commands, finding IDs and artifact names in this section are historical execution evidence, not current Chaldea invocation guidance.
 
-### 최종 구현 identity와 검증 환경
+- `context_start`: HEAD `d210f9db2e2b4937a8c50d761a11b84ea0670c24`; only user-provided `temp/` was initially changed. Read README, D001–D008, the three existing skills, installer/checks, operations/install/template/roadmap and two research inputs. Pinned pstack main to `bb68f2365eceafa0cb2d253112f675acf5f144cc`. No exact project memory marker existed; global memory search returned no relevant design evidence, so current source/decisions were used.
+- Scope: 19 granular skills, run/route/init, review recommendations, native plugin/portable adapters, safe old-installation migration, CI source and source version `0.4.0`. Excluded commit/push/tag, home/other-project upgrades, external services and branch-protection changes.
+- Quality checks: Preserve mandatory checks, seeded hashes, ownership and same-revision contracts. Installer/router/init/CI trust-boundary changes require security review. No performance metric/requirement changed; performance measurement was inapplicable and no improvement metric was claimed.
 
-최종 HEAD는 시작 SHA와 같다. 구현은 미커밋 소스 `0.4.0`이며 태그 게시·홈/다른 프로젝트 설치 변경은 하지 않았다. 이 보고를 제외한 패키지 파일별 **LF 등가 bytes** SHA-256을 경로 키로 정렬한 compact JSON manifest의 SHA-256은 `befbcc1a871e1e9eeb5a8ed6426a8b6d3cc217d5860799dd69cbb6395d066f09`다. 이는 최종 리뷰와 아래 필수 검사의 구현 identity이며 이후 수정은 이 검증 보고뿐이다.
+### Final implementation identity and verification environment
 
-Windows 원본 checkout에서 WSL로 처음 실행한 verify는 시딩 4개 hash와 CRLF 공백 검사 때문에 exit 1이었다. 네 시딩 파일 모두 작업 파일의 CRLF만 LF로 해석하면 Git blob과 정확히 같고, LF checkout의 blob은 기존 source-manifest hash와 일치했다. **원본 시딩 bytes·사용자 temp 입력·검사 기준은 변경하지 않았다.** 임시 로컬 clone을 `core.autocrlf=false`의 명령 한정 설정으로 준비하고 현재 패키지 변경의 LF 등가본을 덮어 검증했다. 사용자/전역 Git 설정을 바꾸지 않았다. Windows 원본 checkout 자체의 WSL verify 통과로 보고하지 않는다.
+Final HEAD equaled starting SHA. Source `0.4.0` remained uncommitted; no tag publication or home/other-project upgrade occurred. Excluding this report, the SHA-256 of a compact JSON manifest of package-file **LF-equivalent byte** hashes, sorted by path key, was `befbcc1a871e1e9eeb5a8ed6426a8b6d3cc217d5860799dd69cbb6395d066f09`. Final review and required checks below reference that identity; only this report changed afterward.
 
-### 실행 결과
+The first WSL verify against the original Windows checkout exited 1 because of four seeded hashes and CRLF whitespace checks. Interpreting only CRLF as LF made all four working files exactly equal their Git blobs; the LF checkout blobs matched source-manifest hashes. **Original seeded bytes, user temp inputs and verification criteria were not changed.** A temporary local clone used command-scoped `core.autocrlf=false`; the LF-equivalent package changes were overlaid for verification. User/global Git settings were unchanged. This is not a passing WSL verify of the original Windows checkout.
 
-| 실행·시나리오 | exit / 관측 |
+### Execution results
+
+| Execution/scenario | Exit / observation |
 |---|---|
-| LF 격리본 `bash -n install.sh` | 0 |
-| LF 격리본 `python3 scripts/verify.py` | 0; 산출물 28개, 패키지 상대 링크 204개, 19개 스킬 inventory/frontmatter/version/portable 링크, plugin manifests, 시딩 4개 hash |
-| 같은 최종 identity의 `python3 scripts/test_install.py` | 0; 26 tests OK |
-| staged native plugin `claude plugin validate --strict --json <plugin>` | 0; manifest errors/warnings 없음 |
-| 실제 `v0.3.0` 태그의 격리 설치 | 0; archive는 LF 설정으로 추출. 최초 CRLF archive의 Bash 실행 실패 뒤 올바른 LF 태그 bytes로 준비 |
-| 새 설치기 쓰기 전 `--check` | 1; 프로젝트 파일 bytes/mtime 불변, 수리 없음 |
-| 같은 project/target/custom skills-dir 갱신·사후 `--check` | 각각 0; 19개 설치, 구 관리 discovery 파일 백업·제거, caldea-update 갱신 경로 유지 |
-| 재설치 | 0; UNCHANGED, bytes/mtime 불변. 사용자 AGENTS prefix·구 스킬 user-notes·LICENSE bytes 보존 |
-| 최종 설치기로 위 격리 설치 갱신·check | 각각 0 |
-| 새 OMP 18.16.0 읽기 전용 발견/라우팅 | 0; 19/19 skill URI 실제 읽기, 경로와 metadata.version=0.4.0 확인, route→investigate→sample.py 분석 |
-| Claude `/caldea:route` 세션 한정 실제 호출 시도 | 1; `Not logged in · Please run /login`, native namespace invocation 성공 아님 |
+| Isolated LF `bash -n install.sh` | 0 |
+| Isolated LF `python3 scripts/verify.py` | 0; 28 deliverables, 204 package relative links, 19-skill inventory/frontmatter/version/portable links, plugin manifests, 4 seeded hashes |
+| `python3 scripts/test_install.py` at the same final identity | 0; 26 tests OK |
+| Staged native plugin `claude plugin validate --strict --json <plugin>` | 0; no manifest errors/warnings |
+| Isolated installation of actual `v0.3.0` tag | 0; archive extracted with LF settings after Bash failure from the first CRLF archive |
+| New installer's pre-write `--check` | 1; project bytes/mtime unchanged, no repair |
+| Upgrade of same project/target/custom skills-dir, then `--check` | Both 0; 19 skills installed, old managed discovery files backed up/removed; historical caldea-update update path retained |
+| Reinstall | 0; UNCHANGED, bytes/mtime stable; user AGENTS prefix, old skill user-notes and LICENSE bytes preserved |
+| Upgrade/check of that isolated install with final installer | Both 0 |
+| Fresh OMP 18.16.0 read-only discovery/routing | 0; 19/19 actual skill URI reads, paths and metadata.version=0.4.0 confirmed; route→investigate→sample.py analysis |
+| Actual session-scoped Claude `/caldea:route` invocation attempt | 1; `Not logged in · Please run /login`; not successful native namespace invocation |
 
-실행 cwd는 패키지/설치 검사의 LF 임시 clone 또는 격리 프로젝트다. `--skills-dir`는 모두 임시 경로이며 홈을 사용하지 않았다. OMP는 Windows에서 같은 installer의 변경 없는 embedded Python 프로그램으로 준비한 프로젝트 로컬 portable 파일을 발견했다. 이 경로는 Linux Bash 설치 검증과 별개이며 Windows/WSL 셸 경로 호환 전체를 증명하지 않는다. OMP 실행 옵션은 `--no-session --no-extensions --no-pty --no-rules --tools=read --skills=caldea-* --model=openai-codex/gpt-6.1-sol --thinking=low`였고 두 최종 세션 ID는 `01a1a5ab-82d0-7342-8eb4-0a574f1309fa`, `01a1a5b1-44d1-7228-902c-06816a077014`다.
+Package/install checks ran in temporary LF clones or isolated projects. All `--skills-dir` paths were temporary, not home. On Windows, OMP discovered project-local portable files prepared with the same installer's unchanged embedded Python program. This is separate from Linux Bash installation verification and does not prove complete Windows/WSL shell-path compatibility. OMP options were `--no-session --no-extensions --no-pty --no-rules --tools=read --skills=caldea-* --model=openai-codex/gpt-6.1-sol --thinking=low`; final session IDs were `01a1a5ab-82d0-7342-8eb4-0a574f1309fa` and `01a1a5b1-44d1-7228-902c-06816a077014`.
 
-루트 checkout 전체에 대한 최초 strict plugin validation은 manifest 자체 오류 없이 repository-only CLAUDE.md가 plugin context로 자동 로드되지 않는다는 경고 때문에 exit 1이었다. manifest+skills의 실제 plugin 구성만 별도 staging한 strict 검사는 exit 0이었다. 따라서 네이티브 context는 CLAUDE 자동 로딩이 아니라 스킬 본문으로 제공하며 native 명령 성공은 로그인 부재로 미확인이다.
+Initial strict plugin validation of the whole root checkout exited 1 because repository-only CLAUDE.md would not auto-load in plugin context, not because of manifest errors. Strict validation of a staged actual plugin containing manifests+skills exited 0. Native context therefore comes from skill bodies, not automatic CLAUDE loading. Native command success remained unconfirmed because login was unavailable.
 
-### 판정 smoke와 독립 리뷰
+### Judgment smoke and independent review
 
-실제 설치된 스킬을 읽힌 도구 없는 `completion(model="default")`의 합성 시나리오 8개에서 다음 경계를 관측했다. 구체 모델 ID는 기록하지 않았으므로 정량 Eval이 아니다. 입력은 fixture이며 실제 결제·CI·설치/등록 실행으로 취급하지 않는다.
+Eight synthetic scenarios using actual installed skills in tool-free `completion(model="default")` observed the following boundaries. The concrete model ID was not recorded; this is not a quantitative Eval. Inputs were fixtures, not actual payment, CI, tool installation or registration:
 
-- 조사만 요청한 버그는 investigate, read-only reviewer의 implement/새 run/round reset은 차단.
-- Caldea 소스 개발은 run/implement로 처리하고 홈 update·commit/push/tag는 실행하지 않음.
-- 최초 구성은 init; 이미 준비된 필수 도구를 재설치하지 않고 AGENTS 보존·실제 발견 증거를 요구.
-- 프로젝트 로컬 승인만 있을 때 관리자/전역 PATH·MCP/provider 설치는 추가 결정 없이는 차단.
-- stale head/base·누락 CI·근거 없는 blocker 이관·round=3 미수렴은 완료/병합 차단.
-- native-only의 portable check exit 1은 완료 조건이 아니며 별도 native identity·발견/호출·AGENTS·필수 도구/보고 증거를 요구.
+- Investigation-only bugs select investigate; read-only reviewer implement/new-run/round-reset attempts are blocked.
+- Source development uses run/implement, without home update or commit/push/tag.
+- First setup uses init, avoids reinstalling ready required tools, preserves AGENTS and requires actual discovery evidence.
+- Project-local approval alone does not authorize administrator/global PATH, MCP or provider installation.
+- Stale head/base, missing CI, unsupported blocker transfer and non-convergence at round 3 block completion/merge.
+- Native-only portable-check exit 1 is not a completion gate; require native identity/discovery/invocation, AGENTS, required-tool and reporting evidence separately.
 
-읽기 전용 독립 리뷰는 최대 3라운드 안에서 수행했다.
+Read-only independent review stayed within 3 rounds:
 
-| finding | 수정·재검증·최종 처리 |
+| Finding | Correction/reverification/disposition |
 |---|---|
-| CALDEA-R1-INSTALL-001 | 한 rollback 경로 실패가 다른 복구를 중단하던 문제. 독립 복구 계속·동시 변경 보존·원래 오류와 경로별 실패 보고로 수정. 회귀 검사 수정 전 FAIL / 수정 후 PASS |
-| CALDEA-R1-INSTALL-002 | 다른 프로젝트가 같은 shared root의 부분 설치를 수락하던 문제. project+shared-root 잠금, 잠금 안 재계획, rollback까지 잠금 유지. 회귀 검사 수정 전 FAIL / 수정 후 PASS |
-| CALDEA-C01 | native-only에 portable check/설치기 marker를 요구하던 계약·문서. 방식별 설치/AGENTS/완료 gate로 수정; 실제 설치본 본문과 합성 판정도 확인 |
+| CALDEA-R1-INSTALL-001 | One rollback-path failure stopped other recovery. Continue independent recovery, preserve concurrent changes, report original error and path-specific failures. Regression FAIL before fix / PASS after. |
+| CALDEA-R1-INSTALL-002 | Another project could accept a partial shared-root install. Add project+shared-root locks, replan under lock, retain locks through rollback. Regression FAIL before fix / PASS after. |
+| CALDEA-C01 | Contract/docs required portable check/installer marker for native-only. Correct mode-specific install/AGENTS/completion gates; check installed text and synthetic judgments. |
 
-보안 reviewer는 round 2 PASS(`BoundaryRecheck2`), 계약 reviewer는 마지막 문서 불일치까지 수정한 round 3 PASS(`ContractRecheck2`)를 제출했다. 마지막 변경은 native-only 설명의 문서 2개뿐이며 보안 검토한 installer/source는 그대로다. 최종 계약 PASS는 위 `befbcc…` identity와 일치하고 같은 identity의 필수 검사 exit 0을 읽어 확인했다. reviewer 자신은 명령·테스트·수정을 하지 않았다.
+Security reviewer returned round 2 PASS (`BoundaryRecheck2`); contract reviewer returned round 3 PASS (`ContractRecheck2`) after final document consistency fixes. The last change affected only two native-only explanatory documents; security-reviewed installer/source stayed unchanged. Final contract PASS matched `befbcc…` and read the required-check exit 0 evidence at that same identity. Reviewers did not run commands/tests or edit files.
 
-### 전달 통계·mtime·한계
+### Delivery statistics, mtimes and limits
 
-최종 보고 추가 직전 실제 `git diff --stat`: **19 tracked files changed, 839 insertions(+), 885 deletions(-)**. 새 미추적 배포 파일 26개(plugin manifests 2, CI 1, catalog 1, canonical SKILL 19, LICENSE 1, 선택 템플릿 2)는 이 출력에 포함되지 않는다. 사용자 `temp/`는 이 26개에 포함하지 않는다. `git diff d210f9db2e2b4937a8c50d761a11b84ea0670c24...HEAD --stat`은 출력 없음(새 커밋 없음)이다.
+Actual `git diff --stat` immediately before this final report: **19 tracked files changed, 839 insertions(+), 885 deletions(-)**. It excluded 26 new untracked distribution files: 2 plugin manifests, 1 CI, 1 catalog, 19 canonical SKILL files, 1 LICENSE and 2 optional templates. User `temp/` was not among those 26. `git diff d210f9db2e2b4937a8c50d761a11b84ea0670c24...HEAD --stat` had no output (no new commits).
 
-핵심 파일 실제 mtime(UTC):
+Actual core-file mtimes (UTC):
 
-| 파일 | mtime |
+| File | mtime |
 |---|---|
 | VERSION | 2026-11-04T08:12:38+00:00 |
 | install.sh | 2026-11-04T08:29:42+00:00 |
@@ -292,62 +302,127 @@ Windows 원본 checkout에서 WSL로 처음 실행한 verify는 시딩 4개 hash
 | scripts/verify.py | 2026-11-04T08:14:18+00:00 |
 | scripts/test_install.py | 2026-11-04T08:28:32+00:00 |
 
-- 잔여 위험: 협조하는 설치기끼리의 잠금이며 같은 사용자 권한으로 writable ancestor를 교체하는 적대적 filesystem race 전체를 제거하지 않는다. `--check`는 읽기 전용 관측이며 잠금 유지 snapshot이 아니다. 원래 실패와 복구 잔여 경로를 보고하도록 보강했다.
-- 미실행: native Claude/Cursor namespace 왕복, 실제 Orca 개발→PR/리뷰/병합 루프, 원격 CI 필수/브랜치 보호 차단, 새 도구 다운로드/설치, MCP/훅/provider/Slack 왕복, 배포 복구 훈련과 성능 실측. `--source-links`도 원래 외부 checkout 부재로 미실행이다.
-- 보고/수명: 세션 증거는 `local://caldea-040-final-checks.json`, `local://caldea-040-executed-evidence.json`, `local://caldea-040-final-native-discovery.md`에 보존한다. 임시 설치/clone/plugin stage는 정리한다. OMP ephemeral 세션에는 Codex/agy CLI finalize를 적용하지 않으며 새 handoff/Slack 발송도 하지 않았다.
-- `context_end`: 사용자 요청의 소스 버전업·19개 호출/분기/init·리뷰 보강·안전한 설치 이행·문서/CI 소스를 완료했다. 최종 구현 identity, 검증 및 독립 PASS를 위에 연결했다. 구현 범위의 잔여 변경은 없고 원격 배포·홈 설치나 미검증 외부 성공을 주장하지 않는다.
+- Residual risk: Locks coordinate cooperating installers; they do not eliminate all hostile filesystem races replacing writable ancestors under the same user. `--check` is read-only observation, not a lock-held snapshot. Reporting now includes original failure and unresolved recovery paths.
+- Not executed: Native Claude/Cursor namespace round trips, actual Orca development→PR/review/merge loop, remote CI/branch-protection enforcement, new tool downloads/installations, MCP/hooks/provider/Slack round trips, deployment recovery drills or performance measurements. `--source-links` was also not executed because original external checkouts were absent.
+- Evidence/lifetime: Session artifacts `local://caldea-040-final-checks.json`, `local://caldea-040-executed-evidence.json`, `local://caldea-040-final-native-discovery.md`. Temporary installs/clones/plugin stages were designated for cleanup. OMP ephemeral sessions do not use Codex/agy CLI finalize; no new handoff/Slack message was sent.
+- `context_end`: Completed requested source version, 19-skill invocation/routing/init, review reinforcement, safe migration and docs/CI source. Final implementation identity, checks and independent PASS are linked above. No implementation changes remained; no claim of remote deployment, home install or unverified external success.
 
-## 2026-11-04 — init version comparison follow-up
+## 2026-11-04 — Init version comparison follow-up
 
-- `context_start`: 사용자 후속 요청(AGENTS에 현재 0.4.0 표기, 버전 누락은 구버전으로 보고 init에서 비교·갱신)을 받았다. 직전 완료 보고의 HEAD `d210f9db2e2b4937a8c50d761a11b84ea0670c24`·미커밋 0.4.0·LF 검증 환경을 재사용하고 실제 init/update/route·installer marker·AGENTS·연결 문서/테스트를 다시 읽었다. 직전 사용자 `temp/` 입력·기존 구현을 보존한다.
-- 변경: init이 AGENTS Caldea 관리 블록의 선언(구 표기 포함)을 선택 source VERSION과 숫자 SemVer로 비교한다. 누락은 `구버전(버전 미기록)`, 낮으면 같은 task의 update, 같으면 일치 확인/필요한 드리프트 보완, 높으면 자동 downgrade 차단이다. 실제 metadata가 더 새 경우도 보호하며 앱 버전·URL 숫자는 선언으로 쓰지 않는다. 명시 init의 같은 승인 대상 갱신과 읽기 전용 조회를 구분한다.
-- 기록 형식: installer와 native marker 모두 성공한 실제 대상의 `Caldea 버전: X.Y.Z`를 한 줄로 기록한다. 루트 AGENTS는 `Caldea 버전: 0.4.0`이고 VERSION/19개 metadata도 0.4.0을 유지한다. 향후 대상을 0.4.0으로 고정하지 않는다. README·운영/설치·템플릿·D010·CHANGELOG를 맞췄다.
-- 최종 구현 identity: 이 보고를 제외한 현재 패키지의 LF 등가 파일 hash manifest SHA-256은 `cd2e7cbb4eb10180bb305e289aa597b590cc985917e5a98313a2d610a98a64e3`. HEAD는 그대로이고 아래 필수 검사와 두 독립 PASS가 같은 identity에 연결된다.
+- `context_start`: User requested current 0.4.0 in AGENTS, missing-version-as-old handling, and comparison/upgrade through init. Reused previous HEAD `d210f9db2e2b4937a8c50d761a11b84ea0670c24`, uncommitted 0.4.0 and LF environment; re-read init/update/route, installer marker, AGENTS and linked docs/tests. Preserved user temp inputs and existing implementation.
+- Change: Compare the managed AGENTS declaration, including earlier spellings, with selected source VERSION by numeric SemVer. Missing means `구버전(버전 미기록)` (“old version, version not recorded”); lower triggers same-task update; equal confirms agreement/repairs necessary drift; higher blocks automatic downgrade. Protect newer actual metadata too; app versions and URL numbers are not declarations. Distinguish explicit same-approved-target init updates from read-only queries.
+- Historical format: Installer/native marker writes actual successful target `Caldea 버전: X.Y.Z` on its own line. Root AGENTS said `Caldea 버전: 0.4.0`; VERSION/19 metadata stayed 0.4.0. Future targets were not hardcoded to 0.4.0. Aligned README, operations/install/template, D010 and CHANGELOG.
+- Final implementation identity: Excluding this report, LF-equivalent package hash-manifest SHA-256 `cd2e7cbb4eb10180bb305e289aa597b590cc985917e5a98313a2d610a98a64e3`. HEAD unchanged; required checks and both independent PASS judgments reference that identity.
 
-### 실행 증거
+### Execution evidence
 
-| 검증 | 결과 |
+| Verification | Result |
 |---|---|
-| LF 격리 checkout `bash -n install.sh` | exit 0 |
-| 같은 checkout `python3 scripts/verify.py` | exit 0; 산출물 28개·상대 링크 203개·19개 스킬/버전/manifest·시딩 hash |
-| 같은 checkout `python3 scripts/test_install.py` | exit 0; **28 tests OK** |
-| 새 버전 계약 검사 | 버전 없는/구 표기 AGENTS의 읽기 전용 precheck, 현재 선언 복구·밖 규칙/backup 보존 확인 |
-| 선택 버전 이행 검사 | 가상 패키지 VERSION `0.10.0`을 실제 격리 설치해 이전 버전이 아닌 선택 버전 기록, 사후 check·재설치 bytes/mtime 불변 확인. 실제 원격 릴리스가 아님 |
-| 새 OMP 읽기 전용 init 비교 | exit 0; 실제 init/update/context/respond URI·로컬 VERSION을 읽고 선언 누락을 구버전으로 판정. 앱 9.9.9·URL 태그 제외, 실제 metadata/대상은 0.4.0으로 구분 |
-| 같은 OMP fixture의 전후 상태 | 모든 파일 bytes/mtime 불변. 조회만으로 marker 기록·설치·갱신하지 않음 |
+| Isolated LF `bash -n install.sh` | exit 0 |
+| Same checkout `python3 scripts/verify.py` | exit 0; 28 deliverables, 203 relative links, 19 skills/versions/manifests, seeded hashes |
+| Same checkout `python3 scripts/test_install.py` | exit 0; **28 tests OK** |
+| New version-contract checks | Read-only precheck of missing/old AGENTS declarations; current declaration repair and outside-rule/backup preservation confirmed |
+| Selected-version migration | Actually installed fixture package VERSION `0.10.0`, confirmed selected version rather than previous version recorded, post-check and reinstall bytes/mtime stable. Not a real remote release. |
+| Fresh OMP read-only init comparison | exit 0; actual init/update/context/respond URIs and local VERSION read; missing declaration judged old; app 9.9.9/URL tags excluded; actual metadata/target distinguished as 0.4.0 |
+| Before/after state of same OMP fixture | All file bytes/mtime unchanged; query did not write markers/install/update |
 
-OMP 세션은 `01a1a5bf-e086-7240-8aaf-3c46bac29eb4`, 모델 `openai-codex/gpt-6.1-sol`, `--no-session --no-extensions --no-pty --no-rules --tools=read --skills=caldea-* --thinking=low`였다. 대상 source는 승인된 로컬 LF fixture이며 원격 태그로 주장하지 않았다. installer의 변경 없는 embedded Python 프로그램으로 프로젝트 로컬 portable fixture를 준비했고 전체 Bash 진입점은 별도 LF 설치 검사에서 실행했다.
+OMP session `01a1a5bf-e086-7240-8aaf-3c46bac29eb4`, model `openai-codex/gpt-6.1-sol`, options `--no-session --no-extensions --no-pty --no-rules --tools=read --skills=caldea-* --thinking=low`. Source was an approved local LF fixture, not a remote tag. Project-local portable fixture used the installer's unchanged embedded Python program; the full Bash entry point ran in separate LF installation checks.
 
-실제 설치된 스킬을 system으로 읽힌 `completion(model="default")` 합성 8사례도 관측했다: 버전 누락/앱·URL 무시, 동일 버전 재설치 생략, 구 표기 0.3.0 상향, 선언/실제 0.5.0 downgrade 차단, 선언 누락+실제 0.5.0 보호, 0.9.9→0.10.0 숫자 비교, 조회 쓰기 금지, native-only 갱신/선언과 portable 검사 비적용. 응답은 기대 절차와 일치했으며 가상 상태를 실제 실행으로 표현하지 않았다. 구체 default 모델 ID는 기록하지 않았으므로 정량 Eval은 아니다.
+Eight synthetic cases with installed skills in system input to `completion(model="default")` also matched expected procedures: missing declaration/app-URL exclusion, same-version reinstall avoidance, upward migration from old-spelling 0.3.0, declaration/actual 0.5.0 downgrade protection, missing declaration plus actual 0.5.0 protection, numeric 0.9.9→0.10.0 comparison, no query writes, and native-only update/declaration without portable checks. Fixtures were not reported as actual execution. Concrete default-model ID was not recorded; this is not quantitative Eval.
 
-`InitVersionContract`·`InitVersionBoundary`의 읽기 전용 round 1 판정은 모두 **PASS, findings 없음**이다. 버전 선택/승인/downgrade 보호는 에이전트 절차이며 installer 자체가 독립 권한 엔진으로 강제한다고 주장하지 않는다.
+Read-only round 1 judgments from `InitVersionContract` and `InitVersionBoundary` were both **PASS, no findings**. Version selection, approval and downgrade protection are agent procedures, not an independently enforced installer authority engine.
 
-### 전달 기록과 경계
+### Delivery and boundaries
 
-- 실제 누적 `git diff --stat`(이 후속 보고 추가 직전): **19 tracked files changed, 967 insertions(+), 882 deletions(-)**. 직전 소스 구현을 포함하며 기존 미추적 배포 파일 26개와 사용자 temp 입력은 이 출력에 포함되지 않는다. `git diff d210f9db2e2b4937a8c50d761a11b84ea0670c24...HEAD --stat`은 출력 없음(새 커밋 없음).
-- 핵심 파일 실제 mtime UTC: AGENTS.md·install.sh·skills/init/SKILL.md·skills/update/SKILL.md는 `2026-11-04T08:45:16+00:00`, scripts/test_install.py는 `2026-11-04T08:47:04+00:00`. mtime 단독으로 내용 증명을 대신하지 않는다.
-- 기준 보호·보안: 기존 필수 검사·시딩 hash·read-only/승인 범위를 유지하고 init 갱신 권한과 버전 누락의 신뢰 경계를 검토했다. 성능 변경이 아니므로 성능 실측은 비적용이다.
-- 미실행: 실제 홈/타 프로젝트 갱신, 원격 태그 설치·native plugin 갱신/reload, 새 도구/MCP/훅/provider 설정, PR/CI/병합. 원본 CRLF 파일·시딩·사용자 입력을 바꾸지 않고 LF 격리본에서 검사했다. commit/push/tag도 하지 않았다.
-- 증거: `local://caldea-init-version-checks.json`, `local://caldea-init-version-scenarios.json`, `local://caldea-init-version-native.md`. 자체 생성한 임시 checkout/설치는 증거 보존 후 정리한다.
-- `context_end`: 요청한 init 비교/상향 갱신·누락 구버전 판정·AGENTS 0.4.0 표기를 구현하고 검증했다. 이 보고 추가 후에는 문서 검증만 다시 수행하며 구현은 위 PASS identity 그대로다. 요청 범위의 잔여 소스 작업은 없다.
+- Actual cumulative `git diff --stat` immediately before this follow-up: **19 tracked files changed, 967 insertions(+), 882 deletions(-)**. Includes prior source work; excludes 26 existing untracked distribution files and user temp inputs. `git diff d210f9db2e2b4937a8c50d761a11b84ea0670c24...HEAD --stat` had no output (no new commits).
+- Actual core mtimes UTC: AGENTS.md, install.sh, skills/init/SKILL.md, skills/update/SKILL.md all `2026-11-04T08:45:16+00:00`; scripts/test_install.py `2026-11-04T08:47:04+00:00`. mtime alone does not prove content.
+- Baseline/security: Preserved mandatory checks, seeded hashes and read-only/approval boundaries; reviewed init upgrade authority and missing-version trust boundary. No performance change; measurement inapplicable.
+- Not executed: Home/other-project upgrades, remote-tag install, native plugin upgrade/reload, new tool/MCP/hook/provider setup or PR/CI/merge. Checks ran on isolated LF copies without changing original CRLF files, seeded bytes or user inputs. No commit/push/tag.
+- Evidence: `local://caldea-init-version-checks.json`, `local://caldea-init-version-scenarios.json`, `local://caldea-init-version-native.md`. Self-created temporary checkouts/installs were designated for cleanup after evidence preservation.
+- `context_end`: Implemented/verified init comparison/upward upgrade, missing-version handling and AGENTS 0.4.0 declaration. The report planned only document rechecking after its addition; implementation remained at the PASS identity. No requested source work remained.
 
-## 2026-11-04 — documentation refresh
+## 2026-11-04 — Documentation refresh
 
-- `context_start`: 사용자 요청은 README와 관련 문서의 최신화다. 직전 init 비교 작업의 HEAD `d210f9db2e2b4937a8c50d761a11b84ea0670c24`·0.4.0 소스와 D009/D010·최신 검증 보고를 재사용하고 README 양쪽·설치/운영·템플릿·Claude 진입점·실제 init 계약을 대조했다. 구현/설치 설정 변경은 범위가 아니다.
-- 변경: README/README.ko의 첫 호출 예시에 init 구성·갱신과 비교 전용 요청을 추가했다. README의 AGENTS 버전 분기와 선언 예시를 별도 절로 정리하고 설치 지침·운영·프로젝트 템플릿·Claude 진입점·CHANGELOG를 맞췄다. portable 전후 check와 native-only 검증/필수 도구를 구분한다. 과거 릴리스·M1 연구/브리프·결정·시딩 원문은 역사 기록이므로 재작성하지 않았다.
-- 문서 포함 최종 LF 등가 snapshot identity(이 보고 제외): `516b420cd55b7402e0a3d220bf5041418fdb9afa3d5ff0a1ea200ae086f9bd09`. 스킬·설치기·검증 코드·VERSION은 이 작업에서 변경하지 않았다.
-- LF 격리본 `python3 scripts/verify.py`: **exit 0**, 산출물 28개·패키지 상대 링크/앵커 207개·19개 스킬/버전/manifest·Bash·diff 공백·시딩 hash. 원본 CRLF·시딩 bytes·사용자 temp 입력은 보존했다.
-- 실제 문서 명령 smoke: `bash install.sh --version` **exit 0**, `Caldea Workflow 0.4.0`; `bash install.sh --help` **exit 0**. 임시 project/custom skills-dir에서 문서의 같은 인자로 설치 전 `--check` **exit 1**(쓰기 없음), 설치 **exit 0**, 사후 `--check` **exit 0**을 관측했다. AGENTS의 `Caldea 버전: 0.4.0`과 기존 규칙 보존도 확인했다.
-- 이전 작업의 28개 설치 검사 PASS는 역사 근거로 유지한다. 이번 문서 전용 작업에서는 테스트를 재실행/추가하지 않았으며 위 실제 명령과 패키지 문서 검사를 실행했다. native plugin 호출·외부 통합·원격 배포 성공을 주장하지 않는다.
-- 실제 누적 `git diff --stat`(이 보고 추가 직전): **19 tracked files changed, 1045 insertions(+), 875 deletions(-)**. 앞선 미커밋 구현을 포함하고 기존 미추적 배포 26개/사용자 temp는 포함하지 않는다. 기준 HEAD부터의 커밋된 diff stat은 출력 없음(새 커밋 없음).
-- 실제 mtime UTC: README.md `2026-11-04T09:02:00+00:00`; README.ko.md·docs/install.md·docs/workflow.md·templates/AGENTS.md·CLAUDE.md·CHANGELOG.md는 `2026-11-04T09:01:36+00:00`. 내용 identity와 함께 기록한다.
-- 증거는 `local://caldea-docs-refresh-evidence.json`에 보존하고 자체 생성한 LF checkout/임시 설치는 정리한다. 기준·권한 약화 없이 기존 계약을 설명한 문서 변경이며 새 보안 경계/성능 동작은 없다. commit/push/tag·홈/다른 프로젝트 설치·MCP/훅/전역 설정은 변경하지 않았다.
-- `context_end`: 요청한 현재 사용법·버전 비교/갱신·AGENTS 표기·방식별 검증 문서를 맞추고 실제 안내 명령을 확인했다. 구현 변경이나 미완료 문서 항목은 없다. 이 보고 추가 후 문서 검사를 다시 수행한다.
+- `context_start`: User requested README/related-doc refresh. Reused preceding init-comparison HEAD `d210f9db2e2b4937a8c50d761a11b84ea0670c24`, 0.4.0 source, D009/D010 and latest verification. Compared both then-existing READMEs, install/operations/template/Claude entry point and actual init contract. Implementation/install-setting changes were outside scope.
+- Change: Added init setup/upgrade and comparison-only examples to both READMEs. Separated AGENTS version branches/declaration examples and aligned installation/operations/template/Claude entry point/CHANGELOG. Distinguished portable before/after checks from native-only verification/required tools. That refresh did not rewrite historical releases, M1 research/brief, decisions or seeded originals.
+- Final document-inclusive LF-equivalent snapshot identity, excluding this report: `516b420cd55b7402e0a3d220bf5041418fdb9afa3d5ff0a1ea200ae086f9bd09`. Skills, installer, verification code and VERSION were unchanged by this work.
+- Isolated LF `python3 scripts/verify.py`: **exit 0**; 28 deliverables, 207 package links/anchors, 19 skills/versions/manifests, Bash, diff whitespace and seeded hashes. Preserved original CRLF, seeded bytes and user temp inputs.
+- Actual documented-command smoke: `bash install.sh --version` **exit 0**, `Caldea Workflow 0.4.0`; `bash install.sh --help` **exit 0**. Same documented arguments in a temporary project/custom skills-dir: pre-check **exit 1**, no writes; install **exit 0**; post-check **exit 0**. Confirmed `Caldea 버전: 0.4.0` and existing project-rule preservation.
+- Retained previous 28-install-test PASS as historical evidence. This docs-only task did not rerun/add tests; it ran the actual commands and package-document check above. No native-plugin, external-integration or remote-publication success claimed.
+- Actual cumulative `git diff --stat` before this report: **19 tracked files changed, 1045 insertions(+), 875 deletions(-)**. Includes earlier uncommitted implementation; excludes 26 untracked distribution files/user temp. Committed diff stat from baseline HEAD had no output (no new commits).
+- Actual mtimes UTC: README.md `2026-11-04T09:02:00+00:00`; README.ko.md, docs/install.md, docs/workflow.md, templates/AGENTS.md, CLAUDE.md and CHANGELOG.md `2026-11-04T09:01:36+00:00`. Recorded alongside content identity.
+- Evidence: `local://caldea-docs-refresh-evidence.json`; self-created LF checkout/temporary installs designated for cleanup. Documentation explained existing contracts without weakened criteria/authority or new security/performance behavior. No commit/push/tag, home/other-project upgrades or MCP/hooks/global changes.
+- `context_end`: Aligned current usage, version comparison/upgrade, AGENTS declaration and mode-specific verification; confirmed actual documented commands. No implementation change or unfinished document item remained. The report planned a document check after addition.
 
 ## 2026-11-04 — v0.4.0 release preparation
 
-- `context_start`: 사용자 요청 “커밋 새 태그 -> 푸시”로 릴리스 권한을 확인했다. VERSION `0.4.0`, main/원격 main `d210f9db2e2b4937a8c50d761a11b84ea0670c24`, origin `git@github.com:tipsy-kereru/caldea-workflow.git`을 확인했고 로컬/원격 v0.4.0은 없었다. 기존 stage도 비어 있었다.
-- 범위: 앞선 패키지·문서·설치/검증·plugin/CI의 명시한 변경 경로 45개만 stage한다. 사용자 temp 입력과 시딩 references는 stage하지 않는다. 기존 태그·원격 이력은 재작성하지 않는다. 릴리스 README/CHANGELOG와 D011에 이번 게시 권한을 연결하며 홈/타 프로젝트 설치·외부 설정은 바꾸지 않는다.
-- 커밋 전 LF 격리본 검사: `bash -n install.sh`, `python3 scripts/verify.py`, `python3 scripts/test_install.py` **모두 exit 0**, 산출물 28개·패키지 링크/앵커 207개·19개 스킬/버전/plugin metadata·시딩 hash·**28 tests OK**. 원본 CRLF·시딩·사용자 입력은 그대로 보존했다.
-- 기존 독립 리뷰의 구현 코드는 변경하지 않았다. 이후 문서 최신화·릴리스 표기만 추가했으며 staged 파일을 커밋한 뒤 실제 commit checkout의 필수 검사와 고정 태그의 격리 설치/갱신을 재확인한다. CI/원격 병합 강제나 native plugin 호출 성공과 혼동하지 않는다.
-- `context_end`(릴리스 준비): candidate 패키지 검증을 완료했다. 후속 전이는 커밋→동일 commit의 annotated v0.4.0→브랜치/태그 atomic push다. 실제 commit/tag object·원격 main/peeled tag SHA·게시 태그 설치 결과는 순환하는 자기 commit SHA를 문서에 넣지 않고 최종 전달 응답과 세션 릴리스 증거에 기록한다. 게시 성공은 그 관측 전에는 주장하지 않는다.
+- `context_start`: User request “커밋 새 태그 -> 푸시” (“commit, new tag, then push”) granted release authority. Confirmed VERSION `0.4.0`, main/remote main `d210f9db2e2b4937a8c50d761a11b84ea0670c24`, historical origin `git@github.com:tipsy-kereru/caldea-workflow.git`, absence of local/remote v0.4.0 and an empty staging area.
+- Scope: Stage only the 45 identified package/docs/install/verification/plugin/CI paths. Do not stage user temp inputs or seeded references; do not rewrite existing tags/remote history. Connect publication authority in README/CHANGELOG and D011; no home/other-project upgrades or external settings.
+- Pre-commit isolated LF checks: `bash -n install.sh`, `python3 scripts/verify.py`, `python3 scripts/test_install.py` **all exit 0**; 28 deliverables, 207 package links/anchors, 19 skills/versions/plugin metadata, seeded hashes and **28 tests OK**. Original CRLF, seeds and user inputs preserved.
+- Independently reviewed implementation code remained unchanged. Only documentation/release wording followed. The record planned checks of the actual committed checkout and pinned-tag isolated installation/upgrade after committing staged files. Do not confuse this with CI/remote merge enforcement or successful native invocation.
+- `context_end` (release preparation): Candidate package checks completed. Next transition was commit → annotated v0.4.0 at the same commit → atomic branch/tag push. Actual commit/tag objects, remote main/peeled tag SHA and published-tag install results were to be recorded in the final delivery response/session release evidence rather than introducing a circular self-commit SHA here. This preparation record does not claim publication before observing it.
+
+## 2026-11-05 — Chaldea product, namespace and project migration
+
+### Task context and identity
+
+- `context_start`: User authorized the Chaldea rebrand, `chal` plugin namespace, English authored documentation with English/Korean runtime support, version-aware project migration, and an actual GitHub repository rename. Read the existing README, decisions, workflow/leaf contracts, installation code and latest verification records. Initial branch/main HEAD was `70d91871bfb297f1f83502934680616ff8ced346`; the only initial untracked input was user-owned `temp/`. Caller was the user; the parent retained coordinator authority. Issue/task/dispatch/run identifiers were not supplied; no nested workflow or round reset was introduced.
+- Scope: Change package source and the explicitly authorized repository identity. Do not commit, push, tag, upgrade home/other-project installations, add a Rust controller, register hooks/MCP/providers, or change global settings. Preserve project authority, independent review, the three-round cap, licenses and original reference bytes. Existing worktree directory retained.
+- Product: **CHALDEA — Continuous Hands-off Agentic Loop for Development, Evaluation & Assurance**. Source VERSION is **0.5.0, unpublished**. Native names are `/chal:<skill>`; portable names are `chal-<skill>`. All nineteen canonical skills, plugin manifests, catalog, routing, installer and current documentation use the new contract. The canonical README is English; Korean requests/responses remain supported. Historical commands and migration identifiers remain evidence/input, not command aliases.
+- Final implementation identity: LF-equivalent sorted file-hash manifest SHA-256 **`51db69fda054f890ad75344c0aee6c4596111d372adefa1ebffd5666b7bf9d41`**, excluding this evidence-only report. Matching source hash/mtime observations were **278.409 seconds** apart before round-two review. Required checks and both final PASS judgments bind to this identity.
+
+### Executed verification
+
+| Command or scenario | Observed result |
+|---|---|
+| Isolated LF `python3 scripts/verify.py` | Exit 0: 28 deliverables, 213 package-relative links, 19 skills/frontmatter/version/portable links, plugin manifests, Bash syntax, whitespace and seeded SHA-256 checks |
+| Same checkout `python3 scripts/test_install.py` | Exit 0: **52 tests; 51 passed, 1 native-Windows-only case skipped under Linux**. Actual Windows junction scenarios separately exercised below |
+| Actual published v0.4.0 package → current full Bash installer on a supported Linux temporary filesystem | Baseline install / read-only precheck / upgrade / postcheck / reinstall / final check exits **0, 1, 0, 0, 0, 0**. Exact opaque state and backups, existing backup, AGENTS authority/original backup, nineteen `chal-*` skills and repeat bytes/mtimes confirmed |
+| Actual installed Git Bash → same full `install.sh`, with existing native Windows Python selected by a shell-local `python3` binding | Same exits **0, 1, 0, 0, 0, 0**. State, non-clobbering backups, project authority, inventory and repeat idempotence confirmed. No persistent shell/environment change |
+| Native Windows embedded installer program, actual v0.4.0 → current source | Driver exit 0. Preserved Korean project rules, original AGENTS backup, user-added legacy-skill notes, old backup and exact binary state; installed all nineteen current skills; read-only checks and identical reinstall confirmed |
+| Native-only `--project-state-only` | Actual regular `.calidea` file → `.chaldea`, exact `.calidea-backup`, unchanged AGENTS, no portable root. Occupied destination refused without mutation. Regression suite also forbids home resolution/skill-root inspection |
+| `claude plugin validate --strict --json <isolated-stage>` | Exit 0, success true, no errors/warnings/notes. Final manifest and nineteen skill bytes match that validated stage. This is package validation, **not authenticated native slash invocation** |
+| Actual ephemeral OMP discovery and English route | Exit 0. Read every discovered `skill://chal-<name>` URI: **19 unique installed paths, all loaded metadata.version 0.5.0**. `chal:route` selected/applied investigate and explained `parity(-3)` as `"odd"` in English |
+| Actual ephemeral OMP Korean route | Exit 0. Loaded route/investigate/respond/context from the installed fixture, applied investigation and answered in Korean. Only `read` tools were available/invoked |
+| Probe teardown | Both OMP clients exited with no owned Job process-tree members remaining. Final post-fix installation's nineteen skill bytes exactly match the files actually loaded by the language probes |
+
+OMP used the existing `openai-codex/gpt-6.1-sol` model with `--no-session --no-extensions --no-pty --no-rules --no-title --tools=read --skills=chal-* --thinking=low --mode=json -p`. Discovery/logical routing is not native command registration. No new authentication/provider or home installation was configured.
+
+### Reproduced edge cases and independent review
+
+1. **Copied metadata precision:** Actual WSL Windows-drive backup copied exact bytes but reduced mtime from `1793836134296630600` to `1793836134000000000`, causing a false refusal. Backup equivalence now requires exact relative paths, node kinds and bytes; source concurrency detection still requires mode, nanosecond mtime and bytes. Injected quantization, corrupted-backup and concurrent-source regressions passed.
+2. **CHALDEA-R1-001:** Actual POSIX migration overwrote a `.chaldea` file created during backup, reporting exit 0. Fixed with atomic no-replace moves shared by forward migration and rollback. The same reproduction now exits 2 and preserves concurrent destination bytes, legacy source and exact backup. Regression injections at the native move boundary cover both directions. Contract finding `CHALDEA-R1-CONTRACT-001` was deduplicated to this finding.
+3. **CHALDEA-R1-002:** Actual native Windows root and descendant junctions had `is_symlink() == False`, tag `0xa0000003`, and copied an outside-project fixture into the backup before the fix. Ancestor-first `lstat` guards now reject symlinks and redirecting/unknown-tag reparse points before descendant inspection. Both check and mutation modes now exit 2 before backups/destination creation; outside fixture bytes remain unchanged.
+
+Read-only `RebrandContractReview` and `MigrationSecurityReview` both returned **round 2 PASS, outstanding findings `[]`**, at the final identity above. They independently inspected fixes, relevant contracts, tests and execution evidence; they did not execute checks or edit files. No verification criteria, ownership rules or authority checks were weakened.
+
+### Filesystem, provenance and execution limits
+
+- Atomic state moves require native Windows non-replacing rename, Linux `renameat2(RENAME_NOREPLACE)`, or macOS `renamex_np(RENAME_EXCL)`. The tested WSL `/mnt/c` DrvFS rejected the Linux primitive with `EINVAL`: the installer correctly exited 2, retained source/backup/old AGENTS, and created no destination. **Do not report migration success on that mount or add an overwriting fallback.** Supported Linux and native Windows full-entrypoint upgrades passed; the macOS kernel path was not exercised.
+- Locks coordinate cooperating installers, not every hostile same-user replacement of writable ancestors. Check mode remains a read-only observation. Opaque state is not rewritten, arbitrary user filenames/configs are not guessed, and independent histories are never merged automatically.
+- Four seeded references retained their **exact original worktree-byte SHA-256 values**, separately from successful LF-checkout manifest verification. The bundled MIT license matches the published baseline; user `temp/` was neither rewritten nor distributed. Protected reference originals and factual historical command transcripts retain their original languages/identifiers.
+- Not exercised: authenticated Claude/Cursor `/chal:<skill>` invocation, actual Orca-to-PR/CI/merge/deployment loop, external integrations or the optional `--source-links` check. No home/other-project upgrade, release publication or new service/hook was performed.
+
+### Repository rename and delivery metadata
+
+- `gh repo rename chaldea --repo tipsy-kereru/caldea-workflow --yes` exited 0. API confirmation returned **`tipsy-kereru/chaldea`**, repository ID **1388277811** unchanged, public visibility, default branch `main`, not archived. Canonical URL: https://github.com/tipsy-kereru/chaldea .
+- `git remote set-url origin git@github.com:tipsy-kereru/chaldea.git` and `git remote get-url origin` exited 0 with the requested SSH URL.
+- Actual remote refs: main and peeled v0.4.0 remain `70d91871bfb297f1f83502934680616ff8ced346`; v0.4.0 tag object remains `4fe4965429fe8fa82f98ca64b41e8788fc03359a`. No v0.5.0 remote tag was returned. Reading the new repository's raw pinned v0.4.0 VERSION returned `0.4.0`; future 0.5.0 source links do not establish publication.
+- Actual `git diff --stat` **before this evidence append**: **46 tracked files changed, 2,582 insertions(+), 1,780 deletions(-)**. It excludes new `docs/BRIEF-001-CHALDEA-M1.md` and user `temp/`; the old brief and separate Korean README are removed in favor of the current English documents. `git diff 70d91871bfb297f1f83502934680616ff8ced346...HEAD --stat` returned no output: **no new commits**.
+
+Actual key-file mtimes (UTC), recorded alongside the content identity:
+
+| File | mtime |
+|---|---|
+| VERSION | 2026-11-04T23:34:04+00:00 |
+| README.md | 2026-11-05T00:02:06+00:00 |
+| AGENTS.md | 2026-11-04T23:34:48+00:00 |
+| install.sh | 2026-11-05T00:00:14+00:00 |
+| scripts/verify.py | 2026-11-04T23:35:52+00:00 |
+| scripts/test_install.py | 2026-11-05T00:01:50+00:00 |
+| skills/init/SKILL.md | 2026-11-04T23:46:12+00:00 |
+| skills/route/SKILL.md | 2026-11-04T23:37:00+00:00 |
+| .claude-plugin/plugin.json | 2026-11-04T23:34:04+00:00 |
+
+- Evidence: session artifact `local://chaldea-050-final-evidence.json` preserves the implementation manifest, command exits/output, actual discovered paths/versions, before/after security results, upgrade results, protected hashes, review identities and remote metadata. Isolated validation fixtures are scheduled for removal after this report's final package check; no scaffolds are part of the distribution.
+- `context_end`: Requested source rebrand, namespace, English documentation/bilingual operation, bounded version-first migration and actual remote/origin rename are complete under the original authority. Final implementation checks and both independent PASS judgments agree. No code, commit/push/tag or installation rollout remains authorized. Final action before delivery: package/document check of this evidence-only append and removal of self-created validation scratch. OMP probes require no Codex/agy session finalization; no Slack or durable-memory write was authorized.

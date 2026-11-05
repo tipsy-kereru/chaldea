@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.5.0 - 2026-11-05 (source, not yet published)
+
+### Product and invocation
+
+- Introduce Chaldea as **Continuous Hands-off Agentic Loop for Development, Evaluation & Assurance**: an evidence-driven skill package that continues approved work inside an existing agent harness.
+- Expose the nineteen skills through the `chal` plugin namespace (`/chal:<skill>`) and `chal-<skill>` portable installations, while preserving single-coordinator ownership, independent review, the three-round cap, and same-revision completion evidence.
+- Use `https://github.com/tipsy-kereru/chaldea` as the repository location. A source version or pinned documentation link does not establish release-tag publication.
+
+### Initialization and upgrades
+
+- Compare project declarations and installed metadata before installation or migration; preserve read-only comparison, newer-version protection, selected installation scope, and native/portable boundaries.
+- Preserve project-local state originals in non-clobbering backups when migrating supported names. Use atomic no-replace state moves and recovery, refuse unsafe path redirects, and keep opaque state bytes and unrelated user files intact.
+- Extend managed-skill and routing migration with explicit ownership, backup, rollback, and old/new installer-lock coordination.
+
+### Documentation and language
+
+- Expand the README's product context, autonomy boundaries, invocation examples, and upgrade guidance.
+- Write authored documentation and skill instructions in English while supporting English and Korean requests and responses through the same workflow.
+- Preserve checksum-protected source references, legal attribution, and factual historical execution evidence. No runtime daemon, lifecycle-hook registration, or home-installation update is introduced.
+
 ## 0.4.0 - 2026-11-04
 
 Release tag: `v0.4.0`. Publishing this package does not upgrade home/other-project installations or change external settings.
@@ -36,13 +56,13 @@ Release tag: `v0.4.0`. Publishing this package does not upgrade home/other-proje
 
 ### Documentation
 
-- Route Caldea update requests through the new skill and document latest-stable and exact-tag usage. Source development/release requests do not authorize home installation updates, automatic updates or downgrades.
+- Route installation update requests through the new skill and document latest-stable and exact-tag usage. Source development/release requests do not authorize home installation updates, automatic updates or downgrades.
 
 ## 0.2.0 - 2026-10-13
 
 ### Features
 
-- Bundle a Korean Caldea-adapted `i-have-adhd` response skill from ayghri/i-have-adhd, pinned to revision `1ecea1993b7fce257ffbd686c070948b5e07eda6`, with its MIT license. Lead with actionable answers, number steps, make results visible and group long lists without hiding required evidence.
+- Bundle a Korean-adapted `i-have-adhd` response skill from ayghri/i-have-adhd, pinned to revision `1ecea1993b7fce257ffbd686c070948b5e07eda6`, with its MIT license. Lead with actionable answers, number steps, make results visible and group long lists without hiding required evidence.
 - Install and read-only check both managed skills and the response skill license. Preserve unmanaged skill collisions, project rules, backups, idempotency and preflight validation; no upstream plugin, hook or runtime download.
 
 ### Documentation
@@ -71,7 +91,7 @@ First versioned release; earlier M1 work was untagged.
 
 ### Features
 
-- Reinforce the existing milestone loop with validation-bar protection, conditional security threat checks and measured performance verification. Preserve Caldea's roles, authority, DoD, same-head PASS and three-round limit.
+- Reinforce the existing milestone loop with validation-bar protection, conditional security threat checks and measured performance verification. Preserve roles, authority, DoD, same-head PASS and the three-round limit.
 - Add a canonical VERSION, skill `metadata.version`, installer `--version` and version-pinned installation guidance in the managed project marker. Reject mixed package/skill versions before writes.
 
 ### Documentation

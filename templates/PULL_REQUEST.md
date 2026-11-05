@@ -1,33 +1,35 @@
 ## Why
 
-<사용자 목표·관측 가능한 결과·승인 범위>
+<User goal, observable result and approved scope>
 
 ## Changes
 
-<동작 변경·호출자 이행·제외 범위>
+<Behavior changes, caller migration and exclusions>
 
 ## Testing
 
-| 명령/동작 경로 | cwd/환경 | exit/관측 결과 | head/base/dirty identity | 증거 |
+| Command or exercised behavior | cwd/environment | Exit or observed result | Head/base/dirty identity | Evidence |
 |---|---|---|---|---|
-| <실제 실행> | <값> | <값> | <값> | <경로/ID> |
+| <Actually executed action> | <Value> | <Value> | <Value> | <Path/ID> |
 
-미실행·실패·필수 CI/사람 승인·native load 미확인: <실제 상태>. 로컬 테스트 성공을 실제 기능 실행이나 원격 병합 차단 증거로 바꾸지 않는다.
+Not run, failed, missing required CI/human approval or unconfirmed native load: <actual status>. Local test success is not proof of functional execution or remote merge enforcement. Package files, native registration/discovery/invocation, external integration round trips and remote required checks need distinct evidence.
 
 ## Risk
 
-<영향 범위·신뢰 경계·조건부 보안 검토 결과·필요한 사람 승인/승인자/대상 revision>
+<Impact, trust boundaries, conditional security-review result, required human approval, approver and target revision>
 
-저위험·AI PASS가 commit/push/배포/병합 권한을 만들지 않는다.
+Low risk or AI PASS does not grant commit, push, deployment or merge authority.
 
 ## How to revert
 
-<관측 신호·중단/복구 발동 조건·책임자·복구 대상/방법·복구 검증>
+<Observation signals, stop/recovery triggers, owner, recovery targets/method and recovery verification>
 
-설치/갱신이면 실제 파일·백업·스킬 루트·하네스 로드 상태까지 적는다. 소스 revert만으로 설치 상태 복구를 주장하지 않으며 명시 승인 없는 다운그레이드·파괴적 롤백을 하지 않는다.
+For installation/upgrades, include actual files, original-state backups, selected skill root and harness-loaded state. Reverting source alone does not restore an installed package. Do not downgrade or perform destructive rollback without explicit approval. Project state migration is bounded to approved `.caldea`/`.calidea` → `.chaldea` inputs; do not rewrite arbitrary user source or configuration.
 
 ## Review
 
-<reviewed head/base/dirty identity·round·verdict·finding ID별 처리 근거·미해결 항목>
+<Reviewed head/base/dirty identity, round, verdict, disposition evidence for each finding ID and unresolved items>
 
-이 템플릿은 선택 자료다. 설치기는 대상 프로젝트의 PR 템플릿·REVIEW·CI·CODEOWNERS를 덮어쓰지 않는다.
+Final PASS must cover the same revision; the first review counts toward the maximum of three rounds. Human approval and required CI remain separate gates.
+
+This is an optional Chaldea template. The installer does not overwrite a target project's PR template, REVIEW, CI or CODEOWNERS. English and Korean use are supported; the user's explicit language and format take precedence over this template's language.

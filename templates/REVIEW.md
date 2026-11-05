@@ -1,20 +1,24 @@
-# 프로젝트 리뷰 기준 템플릿
+# Project review criteria template
 
-이 파일은 선택적 리뷰 기준이다. 대상 프로젝트 파일로 자동 설치하지 않는다. 실제 기준을 채워 기존 승인된 리뷰 지침에 병합하고 reviewer 브리프에서 명시적으로 읽힌다. 하네스가 REVIEW.md를 자동 로드한다고 가정하지 않는다. 관리형 서비스는 실제 읽는 base/default branch 사본·include 지원·보호 조건을 확인한다.
+This is optional review guidance, not an automatically installed target-project file. Fill in real criteria, merge them into existing approved review instructions, and explicitly require the reviewer to read them in the brief. Do not assume every harness automatically loads REVIEW.md. For a managed service, confirm the base/default-branch copy it actually reads, supported includes and protection conditions.
 
-## 결함의 정의
+## Definition of a defect
 
-- 승인된 의도: `<요구/브리프 경로>`; 보존할 불변조건: `<관측 가능한 동작>`.
-- 중요 실패: `<발생 조건 → 사용자 영향 → 관련 경계>`.
-- 검증 기준: `<실제 명령·실행 경로·기대 결과·증거>`.
-- 비결함: 요구와 무관한 취향·정리 제안, 실제 근거 없는 가능성. 불확실하면 필요한 증거를 구분한다.
+- Approved intent: `<requirements/brief path>`; invariants to preserve: `<observable behavior>`.
+- Material failure: `<trigger → user impact → affected boundary>`.
+- Verification criteria: `<actual commands, execution path, expected result and evidence>`.
+- Not defects: unrelated stylistic preferences, cleanup suggestions or possibilities without evidence. If uncertain, identify the evidence needed rather than inventing certainty.
 
-Caldea 패키지에 적용할 경우 라우팅/권한 오연결, 문서와 실제 명령 불일치, VERSION/metadata/고정 링크 불일치, 비관리 파일 침범, 검증 기준 약화와 무승인 설치·전송·병합을 우선한다. Markdown도 실행·권한 변경이므로 확장자로 저위험 처리하지 않는다.
+For Chaldea, prioritize routing/authority mismatches, documented commands that differ from implementation, inconsistent VERSION/metadata/pinned links, intrusion into unmanaged files, weakened verification and unauthorized installation, transmission or merging. Markdown can change execution and authority: its extension does not make it low-risk.
 
-## 판정과 처리
+For migration, check the approved project/install scope, version-first decision, managed ownership, nonclobbering original backups, conflicts, symlink refusal and preservation of user files. Native-only initialization must not install portable skills. Separate source-package presence from native registration/invocation, live integrations and remote CI enforcement.
 
-`finding ID / 발견 revision / severity / file:line / 발생 조건·영향 / 수정 제안 / 처리 결과 / 근거`를 보고한다. 읽기 전용 reviewer는 구현·테스트·커밋·공유 기억을 수정하지 않는다.
+## Verdict and finding disposition
 
-처리 결과는 수정 revision+같은 조건 재검증, 오탐의 구체적 반증, 승인된 요구와 일치하는 의도, 승인자·사유·후속 항목을 갖춘 이관으로 구분한다. 스레드 닫음은 해결 증거가 아니다. 미해결 blocker나 필수 DoD를 이관 표기로 통과시키지 않는다.
+Report `finding ID / discovery revision / severity / file:line / trigger and impact / suggested repair / disposition / evidence`. The independent read-only reviewer must not modify implementation, tests, commits or shared memory.
 
-첫 판정 포함 최대 3라운드. 재리뷰는 수정 diff·영향 호출자·열린 finding에 집중한다. 변경된 head/base/dirty identity에 이전 PASS를 재사용하지 않는다. 보안 finding은 같은 round에 통합한다. 사람 승인·필수 CI·병합 권한은 AI PASS와 별개다.
+Distinguish a repaired revision plus same-condition revalidation, concrete evidence disproving a false positive, intended behavior consistent with approved requirements, and an accepted transfer with approver, reason and follow-up item. Closing a thread is not resolution evidence. Transferring an unresolved blocker or mandatory DoD item cannot manufacture PASS.
+
+Verdicts are `PASS | CONDITIONAL PASS | REQUEST CHANGES`. Count the first verdict in the maximum of **three rounds**. CONDITIONAL PASS still needs repair, revalidation and final PASS. Re-review focuses on the repaired diff, affected callers and open findings. Do not reuse PASS for a changed head/base/dirty identity. Integrate security findings into the same rounds rather than starting a separate loop. Human approval, required CI and merge authority remain independent of AI PASS. Escalate after the third nonconverging round.
+
+English and Korean work are supported. Explicit user language, formatting and higher-priority harness instructions override presentation defaults, without dropping mandatory verdict fields or evidence.

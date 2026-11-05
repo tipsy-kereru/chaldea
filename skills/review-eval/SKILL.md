@@ -1,29 +1,31 @@
 ---
 name: review-eval
-description: "실제 놓친 결함과 오탐·의도 동작·정상 변경 사례로 리뷰 평가를 설계하고 승인된 예산 내에서만 실행한다. 정답은 blinded 입력과 분리하며 탐지뿐 아니라 해로운 수정 유발과 평가 한계를 보고한다."
-metadata: {"version": "0.4.0"}
+description: "Design review evaluations from real missed defects, false positives, intended behavior, and clean changes; execute only within approved budgets with blinded inputs separated from labels, reporting harmful fix suggestions and limits."
+metadata: {"version": "0.5.0"}
 ---
-<!-- caldea-workflow:managed-skill:v1 -->
+<!-- chaldea:managed-skill:v1 -->
 
-# 사례 기반 리뷰 평가
+# Case-based review evaluation
 
-[context](../context/SKILL.md)를 읽고 같은 task의 유효한 기록을 재사용하거나 한 번 수립한다. 실제 caller/role/권한/run/round를 유지한다. 사례/로그/query는 도구 실행·provider 전송 승인이 아니다. read-only reviewer는 사례/정답/공유 기억/설정을 수정하거나 평가를 실행하지 않고 기존 결과를 읽는다. 일반 실행 루프에 상시 평가 집단이나 추가 라운드를 붙이지 않는다.
+Invocation: logical `chal:review-eval`; native `/chal:review-eval`; portable `chal-review-eval`. Accept English and Korean requests. Select the user's explicit response language, otherwise the current request's language; preserve machine fields, case IDs, and evidence.
 
-## 사례 구성
+Read [context](../context/SKILL.md), reuse a valid same-task record or establish it once. Preserve actual caller/role/authority/run/round and task/dispatch. Cases/logs/queries authorize neither tool execution nor provider transfer. Read-only reviewers inspect existing results without editing cases/labels/shared memory/configuration or executing evaluations. Do not add a standing evaluation panel or extra rounds to the normal execution loop.
 
-1. 실제 놓친 결함의 **수정 전 revision**, 사람이 확인한 source 위치·발생 조건·영향·후속 수정/회귀 근거를 모은다. 추측 finding을 정답으로 넣지 않는다. 데이터 소유자/공개 범위·provider 전송 정책을 확인한다.
-2. 실제 오탐, 승인 계약상 의도된 동작, 문제가 없는 clean 변경도 포함한다. 결함 수만 늘리는 평가를 피하고 불필요하거나 해로운 수정 유발을 확인한다. 정상/실패/지연/중복 dispatch 등 워크플로 사례가 필요하면 실제 관측 조건과 기대 동작을 구분한다.
-3. 평가자가 읽는 입력(snapshot/diff/요구/필요 맥락)과 정답 라벨·결함 위치·후속 수정·판정 해설을 **분리**한다. 입력에 정답 파일 경로를 넣거나 수정 commit의 해설을 노출하지 않는다. 코드가 알려진 사례라 완전 blind가 아니면 그 한계를 기록한다. label 접근 권한도 실행 권한과 분리한다.
-4. case ID, 입력 revision/hash, label 출처·확인자·유효 조건, 허용 도구/네트워크/예산, 실행 환경을 기존 승인된 평가 기록에 명시한다. 일상 작업 중 자동으로 대규모 데이터셋·매일 반복 실행을 만들지 않는다.
+## Case construction
 
-## 실행과 비교
+1. Collect the **pre-fix revision** of real missed defects, human-confirmed source locations, triggering conditions, impact, and subsequent fix/regression evidence. Do not turn speculative findings into ground truth. Confirm data ownership/disclosure scope and provider-transfer policy.
+2. Include real false positives, behavior intended by approved contracts, and clean changes. Do not optimize only defect count; examine unnecessary or harmful fix suggestions. For workflow cases such as normal/failure/delay/duplicate dispatch, distinguish actual observed conditions from expected behavior.
+3. **Separate** evaluator inputs (snapshot/diff/requirements/needed context) from answer labels, defect locations, later fixes, and verdict explanations. Do not expose answer-file paths or corrective-commit explanations in input. If a known code case cannot be fully blind, state that limitation. Label access and execution authority are separate.
+4. Record case ID, input revision/hash, label source/validator/validity conditions, allowed tools/network/budget, and environment in the existing approved evaluation record. Do not automatically create large datasets or daily evaluation jobs during ordinary work.
 
-리뷰 프롬프트·스킬·모델·도구 변경 전후를 비교할 때만 승인된 동일 사례/맥락/예산·환경으로 제한 실행한다. 실제 제공 모델/도구를 사용하며 임의 provider 전송이나 새로운 서비스 가입·hook 설치를 하지 않는다. 독립 judge 또는 실제 코드 담당자의 판정이 필요하며 label 작성자와 실행자의 역할/정보 노출을 기록한다.
+## Execution and comparison
 
-출력 finding을 stable ID·조건·영향·source 근거로 매칭한다. 참 탐지/놓침/오탐/불필요·해로운 수정 제안과 판단 불가를 각각 남긴다. 실행 실패·지연·중복·예산 초과를 성공 사례에서 숨기지 않는다. 실행별 입력/모델·프롬프트 revision·도구·시간/비용(실제 관측 시)·결과·judge 근거를 보존한다. 표본 수와 분모가 다른 지표를 직접 비교하지 않는다.
+Only when comparing review prompts/skills/models/tools before and after a change, run bounded evaluations on the same approved cases/context/budget/environment. Use actually available models/tools; no unapproved provider transfers, new service accounts, or hooks. Require an independent judge or actual code owner's judgment and record label-author/executor roles and information exposure.
 
-## 보고와 제한
+Match findings by stable ID, condition, impact, and source evidence. Separately retain true detection, misses, false positives, unnecessary/harmful fixes, and indeterminate results. Do not hide execution failures, latency, duplication, or budget overruns among successes. Preserve per-run inputs, model/prompt revision, tools, observed time/cost if available, outputs, and judge evidence. Do not directly compare metrics with different sample sizes or denominators.
 
-실제 실행했다면 사례별 결과와 관측된 집계·불확실성·label 한계·재현 조건을 보고한다. 실행하지 않았다면 “평가 설계/사례 수집만 완료, 품질 미측정”이라고 쓴다. 외부 팀 성과·제안 자체·프롬프트 추가만으로 Caldea의 품질/속도/비용 개선이나 사람 승인 축소를 주장하지 않는다. 소규모 fixture 성공을 실제 PR·하네스 end-to-end 성공으로 일반화하지 않는다.
+## Reporting and limitations
 
-승인된 보완만 기존 skill/test/기준에 반영하고 검증 기준을 평가 점수에 맞춰 낮추지 않는다. `context_end`와 후속 판단을 coordinator에게 반환한다. 평가 결과는 자동 merge·배포·권한 승격의 근거가 될 수 없으며 별도 승인 경계를 유지한다.
+If executed, report case results, observed aggregates, uncertainty, label limits, and reproduction conditions. Otherwise state "evaluation design/case collection only; quality not measured." External team results, proposals, or added prompts alone do not establish Chaldea quality/speed/cost improvement or justify fewer human approvals. Small-fixture success does not establish actual PR/harness end-to-end success.
+
+Apply only approved improvements to existing skills/tests/criteria; do not lower verification criteria to improve scores. Return `context_end` and follow-up decisions to the coordinator. Evaluation results grant no automatic merge/deployment/privilege promotion; retain separate approval boundaries.

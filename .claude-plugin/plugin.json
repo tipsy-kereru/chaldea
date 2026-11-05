@@ -1,8 +1,8 @@
 {
-  "name": "caldea",
-  "version": "0.4.0",
-  "description": "Caldea task routing, milestone orchestration and evidence-based review skills.",
-  "author": {"name": "Caldea Workflow contributors"},
-  "repository": "https://github.com/tipsy-kereru/caldea-workflow",
+  "name": "chal",
+  "version": "0.5.0",
+  "description": "Chaldea: a hands-off agentic workflow for development, evaluation and assurance.",
+  "author": {"name": "Chaldea contributors"},
+  "repository": "https://github.com/tipsy-kereru/chaldea",
   "skills": "./skills/"
 }

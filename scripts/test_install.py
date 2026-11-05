@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""실제 홈을 변경하지 않는 임시 프로젝트 기반 설치 경계·회귀 검증."""
+"""Installer boundary and regression coverage using temporary projects, never the real home."""
 from pathlib import Path
 import json
 import os
@@ -16,14 +16,17 @@ from verify import links
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = json.loads((ROOT / 'skills/catalog.json').read_text(encoding='utf-8'))
 NAMES = CATALOG['skills']
-START = b'<!-- caldea-workflow:start -->'
-END = b'<!-- caldea-workflow:end -->'
-OWNER = b'<!-- caldea-workflow:managed-skill:v1 -->'
+START = b'<!-- chaldea:start -->'
+END = b'<!-- chaldea:end -->'
+OWNER = b'<!-- chaldea:managed-skill:v1 -->'
+OLD_START = b'<!-- caldea-workflow:start -->'
+OLD_END = b'<!-- caldea-workflow:end -->'
+OLD_OWNER = b'<!-- caldea-workflow:managed-skill:v1 -->'
 
 
-def legacy_skill(name):
+def legacy_skill(name, version='0.4.0', owner=OLD_OWNER):
     return (f'---\nname: {name}\ndescription: "Previous managed skill"\n'
-            'metadata: {"version": "0.3.0"}\n---\n').encode() + OWNER + b'\n\nprior bytes\n'
+            f'metadata: {{"version": "{version}"}}\n---\n').encode() + owner + b'\n\nprior bytes\n'
 
 
 class InstallContract(unittest.TestCase):
@@ -35,10 +38,10 @@ class InstallContract(unittest.TestCase):
         self.project.mkdir()
         self.skills = self.root / 'agent skills'
         self.agents = self.project / 'AGENTS.md'
-        self.skill = self.skills / 'caldea-run/SKILL.md'
-        self.respond = self.skills / 'caldea-respond/SKILL.md'
+        self.skill = self.skills / 'chal-run/SKILL.md'
+        self.respond = self.skills / 'chal-respond/SKILL.md'
         self.license = self.respond.parent / 'LICENSE'
-        self.update = self.skills / 'caldea-update/SKILL.md'
+        self.update = self.skills / 'chal-update/SKILL.md'
 
     def run_install(self, *extra, code=0, target='agents', project=None, skills=None, package=ROOT):
         process = subprocess.run(
@@ -78,9 +81,10 @@ class InstallContract(unittest.TestCase):
             sibling = path.parent / 'user-notes.txt'
             sibling.write_bytes(b'keep sibling')
             (path.parent / 'SKILL.md.bak-existing').write_bytes(b'keep old backup')
-        license_path = self.skills / 'i-have-adhd/LICENSE'
-        license_path.write_bytes(b'previous license\r\nexact bytes\x00\n')
-        previous[license_path] = license_path.read_bytes()
+        for name in ('i-have-adhd', 'caldea-respond'):
+            license_path = self.skills / name / 'LICENSE'
+            license_path.write_bytes(b'previous license\r\nexact bytes\x00\n')
+            previous[license_path] = license_path.read_bytes()
         return previous
 
     def test_fresh_install_inventory_portable_links_and_readonly_check(self):
@@ -89,10 +93,10 @@ class InstallContract(unittest.TestCase):
         self.assertFalse(self.agents.exists())
         self.run_install()
         self.assertEqual({p.parent.name for p in self.skills.glob('*/SKILL.md')},
-                         {'caldea-' + name for name in NAMES})
+                         {'chal-' + name for name in NAMES})
         for name in NAMES:
-            installed = self.skills / ('caldea-' + name) / 'SKILL.md'
-            self.assertIn('\nname: caldea-' + name + '\n', installed.read_text(encoding='utf-8'))
+            installed = self.skills / ('chal-' + name) / 'SKILL.md'
+            self.assertIn('\nname: chal-' + name + '\n', installed.read_text(encoding='utf-8'))
             # Every declared sibling destination must resolve in the standalone installation.
             for target in links(installed.read_text(encoding='utf-8')):
                 parsed = urlsplit(target)
@@ -132,11 +136,13 @@ class InstallContract(unittest.TestCase):
         self.run_install('--check')
 
     def test_unversioned_and_old_agents_gain_current_declared_version(self):
-        expected = 'Caldea 버전: '.encode() + (ROOT / 'VERSION').read_text().strip().encode()
-        for declaration in (b'', '패키지 버전: 0.3.0\n'.encode()):
+        expected = b'Chaldea version: ' + (ROOT / 'VERSION').read_text().strip().encode()
+        for declaration in (b'', '패키지 버전: 0.3.0\n'.encode(),
+                            '패키지 소스 버전: 0.4.0\n'.encode(),
+                            'Caldea 버전: 0.4.0\n'.encode(), b'Caldea version: 0.4.0\n'):
             with self.subTest(declaration=declaration):
                 prefix, suffix = b'user prefix\r\n', b'\r\nuser suffix'
-                original = prefix + START + b'\n' + declaration + END + b'\n' + suffix
+                original = prefix + OLD_START + b'\n' + declaration + OLD_END + b'\n' + suffix
                 self.agents.write_bytes(original)
                 before = self.snapshot()
                 self.run_install('--check', code=1)
@@ -146,7 +152,7 @@ class InstallContract(unittest.TestCase):
                 result = self.agents.read_bytes()
                 block = result.split(START, 1)[1].split(END, 1)[0]
                 self.assertEqual([line for line in block.splitlines()
-                                  if line.startswith('Caldea 버전:'.encode())], [expected])
+                                  if line.startswith(b'Chaldea version:')], [expected])
                 self.assertTrue(result.startswith(prefix))
                 self.assertTrue(result.endswith(suffix))
                 self.assertIn(original, [path.read_bytes()
@@ -170,28 +176,24 @@ class InstallContract(unittest.TestCase):
         self.run_install('--check', package=package)
         block = self.agents.read_bytes().split(START, 1)[1].split(END, 1)[0]
         self.assertEqual([line for line in block.splitlines()
-                          if line.startswith('Caldea 버전:'.encode())],
-                         [('Caldea 버전: ' + selected).encode()])
+                          if line.startswith(b'Chaldea version:')],
+                         [('Chaldea version: ' + selected).encode()])
         self.assertIn(previous_agents, [path.read_bytes()
                                        for path in self.project.glob('AGENTS.md.bak-*')])
         before = self.snapshot()
         self.run_install(package=package)
         self.assertEqual(before, self.snapshot())
 
-    def test_upgrade_retires_only_owned_files_and_keeps_update_destination(self):
+    def test_full_04_upgrade_retires_only_owned_legacy_files(self):
         previous = self.seed_legacy()
-        self.agents.write_bytes(b'user prefix\n' + START + b'\nprior\n' + END + b'\nuser suffix\n')
+        self.agents.write_bytes(b'user prefix\n' + OLD_START +
+                                b'\nCaldea version: 0.4.0\n' + OLD_END + b'\nuser suffix\n')
         before = self.snapshot()
-        result = self.run_install('--check', code=1)
-        self.assertIn('LEGACY_MANAGED:', result.stdout)
+        self.run_install('--check', code=1)
         self.assertEqual(before, self.snapshot())
         self.run_install()
         for path, original in previous.items():
-            if path == self.update:
-                self.assertTrue(path.is_file())
-                self.assertNotEqual(path.read_bytes(), original)
-            else:
-                self.assertFalse(path.exists(), str(path))
+            self.assertFalse(path.exists(), str(path))
             backups = [p for p in path.parent.glob(path.name + '.bak-*')
                        if p.name != 'SKILL.md.bak-existing']
             self.assertEqual([p.read_bytes() for p in backups], [original])
@@ -257,20 +259,20 @@ class InstallContract(unittest.TestCase):
 
     def test_unmanaged_late_destination_refused_before_legacy_removal(self):
         previous = self.seed_legacy()
+        self.update.parent.mkdir(parents=True)
         self.update.write_bytes(b'user-owned update\n' + OWNER + b'\n')
         self.assert_preflight_refused()
         self.assertFalse(self.skill.exists())
         self.assertFalse(self.agents.exists())
         for path, content in previous.items():
-            if path != self.update:
-                self.assertEqual(path.read_bytes(), content)
+            self.assertEqual(path.read_bytes(), content)
 
     def test_marker_injection_cannot_adopt_destination(self):
         self.skill.parent.mkdir(parents=True)
         content = (ROOT / 'skills/run/SKILL.md').read_bytes()
         self.skill.write_bytes(content)  # canonical name is not the portable destination name
         self.assert_preflight_refused()
-        self.skill.write_bytes(b'---\nname: caldea-run\n---\n' + OWNER + b'\n')
+        self.skill.write_bytes(b'---\nname: chal-run\n---\n' + OWNER + b'\n')
         self.assert_preflight_refused()
 
     def test_license_only_target_is_not_adopted(self):
@@ -301,9 +303,9 @@ class InstallContract(unittest.TestCase):
         self.skills.mkdir()
         actual = self.root / 'actual'
         actual.mkdir()
-        (self.skills / 'caldea-run').symlink_to(actual, target_is_directory=True)
+        (self.skills / 'chal-run').symlink_to(actual, target_is_directory=True)
         self.assert_preflight_refused()
-        (self.skills / 'caldea-run').unlink()
+        (self.skills / 'chal-run').unlink()
         (self.project / '.caldea-install.lock').symlink_to(actual, target_is_directory=True)
         self.assert_preflight_refused()
         self.assertEqual(list(actual.iterdir()), [])
@@ -311,7 +313,11 @@ class InstallContract(unittest.TestCase):
     def test_malformed_markers_fail_before_any_write(self):
         cases = [START, END, END + b'\n' + START,
                  START + b'\nx\n' + END + b'\n' + START + b'\ny\n' + END,
-                 b'inline ' + START + b'\nx\n' + END]
+                 b'inline ' + START + b'\nx\n' + END,
+                 OLD_START, OLD_END, OLD_END + b'\n' + OLD_START,
+                 OLD_START + b'\na\n' + OLD_END + b'\n' + START + b'\nb\n' + END,
+                 START + b'\n' + OLD_END, OLD_START + b'\n' + END,
+                 OLD_START + b'\na\n' + OLD_END + b'\n' + OLD_START + b'\nb\n' + OLD_END]
         for data in cases:
             with self.subTest(data=data):
                 self.agents.write_bytes(data)
@@ -325,7 +331,7 @@ class InstallContract(unittest.TestCase):
         claude_root = self.root / '.claude/skills'
         self.run_install(target='claude', skills=claude_root)
         self.assertEqual({p.parent.name for p in claude_root.glob('*/SKILL.md')},
-                         {'caldea-' + name for name in NAMES})
+                         {'chal-' + name for name in NAMES})
         self.assertEqual(first_skills, {p.relative_to(self.skills): p.read_bytes()
                                       for p in self.skills.rglob('*') if p.is_file()})
         self.assertIn(json.dumps(str(claude_root), ensure_ascii=False).encode(), self.agents.read_bytes())
@@ -413,12 +419,8 @@ class InstallContract(unittest.TestCase):
         self.assert_preflight_refused(package)
         self.assertFalse(self.skills.exists())
 
-    def test_removed_and_replaced_files_rollback_after_late_write_failure(self):
-        previous = self.seed_legacy()
-        original_agents = b'user AGENTS\r\nexact previous bytes'
-        self.agents.write_bytes(original_agents)
-        # Fault injection at the actual final replacement exercises transaction rollback,
-        # including retired discovery files, without relying on host permission behavior.
+    def fail_agents_install(self):
+        # Inject failure at final replacement, independent of host permissions.
         program = (ROOT / 'install.sh').read_text(encoding='utf-8').split("<<'PY'\n", 1)[1].rsplit('\nPY', 1)[0]
         harness = '''import os, sys
 original_replace = os.replace
@@ -437,6 +439,17 @@ exec(compile(program, 'install.sh heredoc', 'exec'))
                                  capture_output=True, text=True, cwd=self.root)
         self.assertEqual(process.returncode, 2, process.stdout + process.stderr)
         self.assertIn('injected AGENTS replacement failure', process.stderr)
+        return process
+
+    def test_removed_and_replaced_files_rollback_after_late_write_failure(self):
+        previous = self.seed_legacy()
+        original_agents = b'user AGENTS\r\nexact previous bytes'
+        self.agents.write_bytes(original_agents)
+        state = self.project / '.caldea'
+        state.mkdir()
+        (state / 'opaque.bin').write_bytes(b'\x00\xff\r\n.calidea must stay literal')
+        original_state = (state / 'opaque.bin').read_bytes()
+        self.fail_agents_install()
         for path, content in previous.items():
             self.assertEqual(path.read_bytes(), content)
             backups = [p for p in path.parent.glob(path.name + '.bak-*')
@@ -446,6 +459,10 @@ exec(compile(program, 'install.sh heredoc', 'exec'))
         self.assertFalse(self.skill.exists())
         self.assertFalse(self.respond.exists())
         self.assertFalse((self.project / '.caldea-install.lock').exists())
+        self.assertFalse((self.project / '.chaldea-install.lock').exists())
+        self.assertFalse((self.project / '.chaldea').exists())
+        self.assertEqual((state / 'opaque.bin').read_bytes(), original_state)
+        self.assertEqual((self.project / '.caldea-backup/opaque.bin').read_bytes(), original_state)
 
     def test_rollback_continues_after_concurrent_unsafe_path(self):
         previous = self.seed_legacy()
@@ -498,7 +515,12 @@ def fail_final(source, destination):
                                 '--project', other_project, '--skills-dir', skills],
                                capture_output=True, text=True, timeout=20)
         Path(receipt).write_text(json.dumps({'exit': other.returncode,
-                                           'stdout': other.stdout, 'stderr': other.stderr}))
+                                           'stdout': other.stdout, 'stderr': other.stderr,
+                                           'locks': [str(Path(root) / name)
+                                                     for root in (project, skills)
+                                                     for name in ('.caldea-install.lock',
+                                                                  '.chaldea-install.lock')
+                                                     if (Path(root) / name).is_dir()]}))
         raise OSError('first project final write failure')
     return original_replace(source, destination)
 os.replace = fail_final
@@ -511,11 +533,526 @@ exec(compile(program, 'install.sh heredoc', 'exec'))
         self.assertEqual(process.returncode, 2, process.stdout + process.stderr)
         other = json.loads(receipt.read_text())
         self.assertEqual(other['exit'], 2, other)
-        self.assertIn('.caldea-install.lock', other['stderr'])
+        self.assertEqual(set(other['locks']),
+                         {str(root / name) for root in (self.project, self.skills)
+                          for name in ('.caldea-install.lock', '.chaldea-install.lock')})
         self.assertFalse((other_project / 'AGENTS.md').exists())
         self.assertFalse((self.skills / '.caldea-install.lock').exists())
         self.run_install(project=other_project)
         self.run_install('--check', project=other_project)
+
+    def test_newer_declared_or_installed_versions_never_downgrade(self):
+        for first, last, label in ((START, END, b'Chaldea version:'),
+                                   (OLD_START, OLD_END, b'Caldea version:'),
+                                   (OLD_START, OLD_END, 'Caldea 버전:'.encode())):
+            with self.subTest(label=label):
+                self.agents.write_bytes(first + b'\n' + label + b' 0.10.0\n' + last + b'\n')
+                self.assert_preflight_refused()
+                self.assertFalse(self.skills.exists())
+        self.agents.unlink()
+        for name, marker in (('chal-run', OWNER), ('caldea-run', OLD_OWNER),
+                             ('milestone-loop', OLD_OWNER)):
+            with self.subTest(name=name):
+                path = self.skills / name / 'SKILL.md'
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(legacy_skill(name, '0.10.0', marker))
+                self.assert_preflight_refused()
+                self.assertFalse(self.agents.exists())
+                path.unlink()
+
+    def test_newer_skill_metadata_is_not_overridden_by_unversioned_agents(self):
+        self.run_install()
+        self.skill.write_bytes(legacy_skill('chal-run', '1.0.0', OWNER))
+        self.agents.write_bytes(START + b'\nunversioned\n' + END + b'\n')
+        self.assert_preflight_refused()
+
+    def test_ambiguous_or_invalid_declared_versions_conflict(self):
+        for declaration in (b'Chaldea version: latest\n',
+                            b'Chaldea version: 0.4.0\nChaldea version: 0.4.0\n',
+                            b'Chaldea version: 0.4.0\nCaldea version: 0.4.0\n'):
+            with self.subTest(declaration=declaration):
+                self.agents.write_bytes(START + b'\n' + declaration + END + b'\n')
+                self.assert_preflight_refused()
+
+    def test_unrelated_version_text_outside_managed_block_is_preserved(self):
+        original = b'Chaldea version: 99.0.0\nuser-owned example, not a declaration\n'
+        self.agents.write_bytes(original)
+        self.run_install()
+        self.assertTrue(self.agents.read_bytes().startswith(original))
+        self.run_install('--check')
+
+    def test_project_state_files_and_directories_preserve_exact_backups(self):
+        for legacy in ('.caldea', '.calidea'):
+            for directory in (False, True):
+                with self.subTest(legacy=legacy, directory=directory):
+                    project = self.root / (legacy[1:] + str(directory))
+                    project.mkdir()
+                    source = project / legacy
+                    payload = b'\x00\xff\r\nopaque .caldea/.calidea user bytes\n'
+                    if directory:
+                        source.mkdir()
+                        (source / 'nested').mkdir()
+                        content = source / 'nested/state.bin'
+                        content.write_bytes(payload)
+                        (source / 'empty').mkdir()
+                    else:
+                        content = source
+                        content.write_bytes(payload)
+                    content.chmod(0o640)
+                    original_mtime = content.stat().st_mtime_ns
+                    original_mode = stat.S_IMODE(content.stat().st_mode)
+                    occupied = project / (legacy + '-backup')
+                    occupied.write_bytes(b'keep existing backup')
+                    custom = project / 'custom-config.json'
+                    custom.write_bytes(b'{"path": ".caldea/private"}')
+                    before = self.snapshot()
+                    self.run_install('--check', code=1, project=project)
+                    self.assertEqual(before, self.snapshot())
+                    self.run_install(project=project)
+                    destination = project / '.chaldea'
+                    backup = project / (legacy + '-backup.1')
+                    migrated = destination / 'nested/state.bin' if directory else destination
+                    copied = backup / 'nested/state.bin' if directory else backup
+                    self.assertFalse(source.exists())
+                    for path in (migrated, copied):
+                        self.assertEqual(path.read_bytes(), payload)
+                    self.assertEqual(migrated.stat().st_mtime_ns, original_mtime)
+                    self.assertEqual(stat.S_IMODE(migrated.stat().st_mode), original_mode)
+                    if directory:
+                        self.assertTrue((destination / 'empty').is_dir())
+                        self.assertTrue((backup / 'empty').is_dir())
+                    self.assertEqual(occupied.read_bytes(), b'keep existing backup')
+                    self.assertEqual(custom.read_bytes(), b'{"path": ".caldea/private"}')
+                    before = self.snapshot()
+                    self.run_install(project=project)
+                    self.run_install('--check', project=project)
+                    self.assertEqual(before, self.snapshot())
+
+    def test_project_state_conflicts_refused_before_any_writes(self):
+        for source_is_dir in (False, True):
+            for other in ('.chaldea', '.calidea'):
+                with self.subTest(directory=source_is_dir, other=other):
+                    source = self.project / '.caldea'
+                    if source_is_dir:
+                        source.mkdir()
+                    else:
+                        source.write_bytes(b'opaque')
+                    conflict = self.project / other
+                    conflict.mkdir()
+                    self.assert_preflight_refused()
+                    self.assertFalse(self.skills.exists())
+                    self.assertFalse((self.project / '.caldea-backup').exists())
+                    conflict.rmdir()
+                    source.rmdir() if source_is_dir else source.unlink()
+
+    def test_state_symlinks_and_overlapping_skill_roots_are_refused(self):
+        outside = self.root / 'outside'
+        outside.mkdir()
+        payload = outside / 'private'
+        payload.write_bytes(b'private data')
+        source = self.project / '.caldea'
+        source.symlink_to(outside, target_is_directory=True)
+        self.assert_preflight_refused()
+        source.unlink()
+        source.mkdir()
+        nested = source / 'nested'
+        nested.symlink_to(payload)
+        self.assert_preflight_refused()
+        nested.unlink()
+        destination = self.project / '.chaldea'
+        destination.symlink_to(outside, target_is_directory=True)
+        self.assert_preflight_refused()
+        destination.unlink()
+        backup = self.project / '.caldea-backup'
+        backup.symlink_to(outside, target_is_directory=True)
+        self.assert_preflight_refused()
+        backup.unlink()
+        before = self.snapshot()
+        for extra in ((), ('--check',)):
+            self.run_install(*extra, code=2, skills=source / 'skills')
+            self.assertEqual(before, self.snapshot())
+        self.assertEqual(payload.read_bytes(), b'private data')
+
+    def test_special_state_nodes_are_refused(self):
+        if not hasattr(os, 'mkfifo'):
+            self.skipTest('Named pipes are unavailable on this platform')
+        state = self.project / '.caldea'
+        state.mkdir()
+        os.mkfifo(state / 'pipe')
+        # Do not snapshot/read the pipe: preflight itself must reject it without opening.
+        for extra in ((), ('--check',)):
+            self.run_install(*extra, code=2)
+            self.assertFalse(self.skills.exists())
+            self.assertFalse(self.agents.exists())
+            self.assertFalse((self.project / '.caldea-backup').exists())
+
+    def test_legacy_state_backup_names_are_not_discovered(self):
+        files = {}
+        for name in ('.caldea-backup', '.caldea-backup.1', '.calidea-backup', '.caldea.bak-old',
+                     '.caldea.json', '.calidea-state.json'):
+            path = self.project / name
+            path.write_bytes(b'opaque historical state or unrelated metadata')
+            files[path] = path.read_bytes()
+        self.run_install()
+        self.run_install('--check')
+        self.assertFalse((self.project / '.chaldea').exists())
+        for path, content in files.items():
+            self.assertEqual(path.read_bytes(), content)
+
+    def test_regular_state_file_rolls_back_and_retains_exact_backup(self):
+        source = self.project / '.calidea'
+        payload = b'\x00opaque state file\r\n'
+        source.write_bytes(payload)
+        self.fail_agents_install()
+        self.assertEqual(source.read_bytes(), payload)
+        self.assertEqual((self.project / '.calidea-backup').read_bytes(), payload)
+        self.assertFalse((self.project / '.chaldea').exists())
+        self.assertFalse(self.skill.exists())
+
+    def test_old_and_new_install_locks_block_both_selected_roots(self):
+        self.skills.mkdir()
+        for root in (self.project, self.skills):
+            for name in ('.caldea-install.lock', '.chaldea-install.lock'):
+                with self.subTest(root=root, name=name):
+                    lock = root / name
+                    lock.mkdir()
+                    self.assert_preflight_refused()
+                    lock.rmdir()
+
+    def run_state_only(self, *extra, code=0, fail_after_move=False, backup_fault='none',
+                       security_fault='none'):
+        program = (ROOT / 'install.sh').read_text(encoding='utf-8').split("<<'PY'\n", 1)[1].rsplit('\nPY', 1)[0]
+        harness = '''import builtins, ctypes, os, shutil, sys
+from pathlib import Path
+from types import SimpleNamespace
+program, package, project, fail, backup_fault, security_fault, *extra = sys.argv[1:]
+def forbid_home(cls):
+    raise AssertionError('Project-state-only mode must not resolve a home directory')
+Path.home = classmethod(forbid_home)
+original_print = builtins.print
+def fail_after_move(*values, **kwargs):
+    if fail == 'yes' and values and str(values[0]).startswith('MIGRATED:'):
+        raise OSError('injected state-only post-migration failure')
+    return original_print(*values, **kwargs)
+builtins.print = fail_after_move
+original_copystat = shutil.copystat
+def alter_backup(source, destination, *args, **kwargs):
+    result = original_copystat(source, destination, *args, **kwargs)
+    source, destination = Path(source), Path(destination)
+    if not destination.is_file():
+        return result
+    if backup_fault == 'backup-metadata':
+        info = destination.stat()
+        rounded = (info.st_mtime_ns // 2_000_000_000 - 1) * 2_000_000_000
+        os.utime(destination, ns=(info.st_atime_ns, rounded))
+    elif backup_fault == 'backup-bytes':
+        destination.write_bytes(b'corrupted backup bytes')
+    elif backup_fault == 'backup-structure':
+        (destination.parent / 'unexpected-node').write_bytes(b'not present in source')
+    elif backup_fault == 'source-bytes':
+        info = source.stat()
+        source.write_bytes(b'concurrent source bytes')
+        os.utime(source, ns=(info.st_atime_ns, info.st_mtime_ns))
+    elif backup_fault == 'source-metadata':
+        info = source.stat()
+        os.utime(source, ns=(info.st_atime_ns, info.st_mtime_ns - 2_000_000_000))
+    return result
+shutil.copystat = alter_backup
+def occupy_destination(destination):
+    destination = Path(os.fsdecode(destination))
+    expected = '.caldea' if security_fault == 'rollback-destination' else '.chaldea'
+    if security_fault in ('late-destination', 'rollback-destination') and destination.name == expected:
+        destination.write_bytes(b'independent concurrent consumer state')
+original_rename = os.rename
+def racing_rename(source, destination, *args, **kwargs):
+    occupy_destination(destination)
+    return original_rename(source, destination, *args, **kwargs)
+os.rename = racing_rename
+original_cdll = ctypes.CDLL
+class RacingFunction:
+    def __init__(self, function):
+        object.__setattr__(self, 'function', function)
+    def __getattr__(self, name):
+        return getattr(self.function, name)
+    def __setattr__(self, name, value):
+        setattr(self.function, name, value)
+    def __call__(self, *args):
+        occupy_destination(args[-2])
+        return self.function(*args)
+class RacingLibrary:
+    def __init__(self, library):
+        self.library = library
+    def __getattr__(self, name):
+        function = getattr(self.library, name)
+        return RacingFunction(function) if name in ('renameat2', 'renamex_np') else function
+def racing_cdll(*args, **kwargs):
+    return RacingLibrary(original_cdll(*args, **kwargs))
+ctypes.CDLL = racing_cdll
+if security_fault == 'unsupported-platform':
+    sys.platform = 'unsupported-state-move-platform'
+if security_fault.startswith('reparse-'):
+    unsafe = (Path(project) if security_fault == 'reparse-ancestor' else
+              Path(project) / '.caldea/nested' if security_fault == 'reparse-nested' else
+              Path(project) / '.caldea')
+    original_lstat = Path.lstat
+    def reparse_lstat(path, *args, **kwargs):
+        if unsafe in path.parents:
+            raise AssertionError('Descendant inspected before redirecting ancestor was rejected')
+        info = original_lstat(path, *args, **kwargs)
+        if path == unsafe:
+            return SimpleNamespace(st_mode=info.st_mode, st_file_attributes=0x400,
+                                   st_reparse_tag=0 if security_fault == 'reparse-unknown' else 0xa0000003)
+        return info
+    Path.lstat = reparse_lstat
+sys.argv = ['installer', package, '--project', project, '--project-state-only', *extra]
+exec(compile(program, 'install.sh heredoc', 'exec'))
+'''
+        process = subprocess.run([sys.executable, '-c', harness, program, str(ROOT),
+                                  str(self.project), 'yes' if fail_after_move else 'no',
+                                  backup_fault, security_fault, *extra],
+                                 capture_output=True, text=True, cwd=self.root)
+        self.assertEqual(process.returncode, code, process.stdout + process.stderr)
+        return process
+
+    def test_native_state_only_preserves_agents_skills_and_never_resolves_home(self):
+        native_agents = (b'custom prefix\n' + START +
+                         b'\nChaldea version: 0.4.0\nNative /chal:run from approved plugin root.\n' +
+                         END + b'\ncustom suffix\n')
+        self.agents.write_bytes(native_agents)
+        self.skills.mkdir()
+        custom = self.skills / 'user-owned.txt'
+        custom.write_bytes(b'leave every skill root untouched')
+        source = self.project / '.caldea'
+        source.mkdir()
+        (source / 'opaque').write_bytes(b'\x00\xff native state\r\n')
+        before = self.snapshot()
+        self.run_state_only('--check', '--skills-dir', str(self.skills), code=1)
+        self.assertEqual(before, self.snapshot())
+        self.run_state_only('--skills-dir', str(self.skills), '--target', 'claude')
+        self.assertEqual(self.agents.read_bytes(), native_agents)
+        self.assertEqual(custom.read_bytes(), b'leave every skill root untouched')
+        self.assertEqual(list(self.skills.iterdir()), [custom])
+        self.assertEqual((self.project / '.chaldea/opaque').read_bytes(), b'\x00\xff native state\r\n')
+        self.assertEqual((self.project / '.caldea-backup/opaque').read_bytes(), b'\x00\xff native state\r\n')
+        before = self.snapshot()
+        self.run_state_only()
+        self.run_state_only('--check')
+        self.assertEqual(before, self.snapshot())
+        self.assertEqual(list(self.project.glob('AGENTS.md.bak-*')), [])
+
+    def test_state_only_without_agents_or_state_creates_nothing(self):
+        before = self.snapshot()
+        self.run_state_only('--check')
+        self.run_state_only()
+        self.assertEqual(before, self.snapshot())
+        self.assertFalse(self.agents.exists())
+        self.assertFalse(self.skills.exists())
+        # Also exercise the shell entry point with an explicit ignored skill target.
+        self.run_install('--project-state-only')
+        self.assertFalse(self.skills.exists())
+        self.assertFalse(self.agents.exists())
+
+    def test_state_only_migrates_regular_file_without_creating_agents_or_skills(self):
+        source = self.project / '.calidea'
+        source.write_bytes(b'\x00opaque file\r\n')
+        self.run_state_only('--check', code=1)
+        self.run_state_only()
+        self.assertEqual((self.project / '.chaldea').read_bytes(), b'\x00opaque file\r\n')
+        self.assertEqual((self.project / '.calidea-backup').read_bytes(), b'\x00opaque file\r\n')
+        self.assertFalse(self.skills.exists())
+        self.assertFalse(self.agents.exists())
+
+    def test_state_only_conflicts_and_newer_declarations_never_write(self):
+        source = self.project / '.caldea'
+        source.write_bytes(b'original state')
+        declarations = [START + b'\nChaldea version: 0.10.0\n' + END,
+                        OLD_START + b'\nCaldea version: 0.10.0\n' + OLD_END,
+                        START + b'\nChaldea version: invalid\n' + END,
+                        START + b'\n' + OLD_END]
+        for declaration in declarations:
+            self.agents.write_bytes(declaration)
+            before = self.snapshot()
+            for extra in ((), ('--check',)):
+                self.run_state_only(*extra, code=2)
+                self.assertEqual(before, self.snapshot())
+        self.agents.unlink()
+        for name in ('.chaldea', '.calidea'):
+            conflict = self.project / name
+            conflict.mkdir()
+            before = self.snapshot()
+            for extra in ((), ('--check',)):
+                self.run_state_only(*extra, code=2)
+                self.assertEqual(before, self.snapshot())
+            conflict.rmdir()
+        self.assertFalse(self.skills.exists())
+        self.assertFalse((self.project / '.caldea-backup').exists())
+
+    def test_state_only_reuses_rollback_and_preserves_existing_backups(self):
+        source = self.project / '.caldea'
+        source.mkdir()
+        payload = b'\x00\xff rollback state\r\n'
+        (source / 'opaque').write_bytes(payload)
+        occupied = self.project / '.caldea-backup'
+        occupied.write_bytes(b'old backup must remain')
+        original_agents = b'user native instructions; no portable routing'
+        self.agents.write_bytes(original_agents)
+        self.run_state_only(code=2, fail_after_move=True)
+        self.assertEqual((source / 'opaque').read_bytes(), payload)
+        self.assertFalse((self.project / '.chaldea').exists())
+        self.assertEqual((self.project / '.caldea-backup.1/opaque').read_bytes(), payload)
+        self.assertEqual(occupied.read_bytes(), b'old backup must remain')
+        self.assertEqual(self.agents.read_bytes(), original_agents)
+        self.assertFalse(self.skills.exists())
+        for name in ('.caldea-install.lock', '.chaldea-install.lock'):
+            self.assertFalse((self.project / name).exists())
+
+    def test_state_only_obeys_project_locks_but_does_not_inspect_skill_locks(self):
+        for name in ('.caldea-install.lock', '.chaldea-install.lock'):
+            lock = self.project / name
+            lock.mkdir()
+            before = self.snapshot()
+            self.run_state_only(code=2)
+            self.run_state_only('--check', code=2)
+            self.assertEqual(before, self.snapshot())
+            lock.rmdir()
+        self.skills.mkdir()
+        (self.skills / '.caldea-install.lock').mkdir()
+        self.run_state_only('--skills-dir', str(self.skills))
+        self.assertTrue((self.skills / '.caldea-install.lock').is_dir())
+
+    def test_state_backup_metadata_differences_do_not_change_payload_equivalence(self):
+        for directory in (False, True):
+            with self.subTest(directory=directory):
+                source = self.project / '.caldea'
+                if directory:
+                    source.mkdir()
+                    content = source / 'opaque'
+                else:
+                    content = source
+                payload = b'\x00\xff exact backup bytes\r\n'
+                content.write_bytes(payload)
+                original_mtime = content.stat().st_mtime_ns
+                self.run_state_only(backup_fault='backup-metadata')
+                destination = self.project / '.chaldea'
+                backup = self.project / '.caldea-backup'
+                migrated = destination / 'opaque' if directory else destination
+                copied = backup / 'opaque' if directory else backup
+                self.assertEqual(migrated.read_bytes(), payload)
+                self.assertEqual(copied.read_bytes(), payload)
+                self.assertEqual(migrated.stat().st_mtime_ns, original_mtime)
+                self.assertNotEqual(copied.stat().st_mtime_ns, original_mtime)
+                if directory:
+                    shutil.rmtree(destination)
+                    shutil.rmtree(backup)
+                else:
+                    destination.unlink()
+                    backup.unlink()
+
+    def test_state_backup_payload_corruption_or_source_changes_are_refused(self):
+        for fault in ('backup-bytes', 'backup-structure', 'source-bytes', 'source-metadata'):
+            with self.subTest(fault=fault):
+                source = self.project / '.caldea'
+                source.mkdir()
+                content = source / 'opaque'
+                payload = b'original source bytes\r\n'
+                content.write_bytes(payload)
+                original_mtime = content.stat().st_mtime_ns
+                self.run_state_only(code=2, backup_fault=fault)
+                self.assertFalse((self.project / '.chaldea').exists())
+                self.assertFalse(self.skills.exists())
+                self.assertFalse(self.agents.exists())
+                if fault == 'source-bytes':
+                    self.assertEqual(content.read_bytes(), b'concurrent source bytes')
+                else:
+                    self.assertEqual(content.read_bytes(), payload)
+                if fault == 'source-metadata':
+                    self.assertNotEqual(content.stat().st_mtime_ns, original_mtime)
+                backup = self.project / '.caldea-backup'
+                self.assertTrue(backup.exists())
+                for name in ('.caldea-install.lock', '.chaldea-install.lock'):
+                    self.assertFalse((self.project / name).exists())
+                shutil.rmtree(source)
+                shutil.rmtree(backup)
+
+    def test_atomic_state_move_preserves_concurrent_destination_and_legacy_histories(self):
+        source = self.project / '.caldea'
+        payload = b'original legacy state'
+        source.write_bytes(payload)
+        self.run_state_only(code=2, security_fault='late-destination')
+        self.assertEqual(source.read_bytes(), payload)
+        self.assertEqual((self.project / '.caldea-backup').read_bytes(), payload)
+        self.assertEqual((self.project / '.chaldea').read_bytes(),
+                         b'independent concurrent consumer state')
+        self.assertFalse(self.skills.exists())
+        self.assertFalse(self.agents.exists())
+
+    def test_atomic_rollback_preserves_concurrent_original_name_and_migrated_history(self):
+        payload = b'original legacy state'
+        source = self.project / '.caldea'
+        source.write_bytes(payload)
+        self.run_state_only(code=2, fail_after_move=True, security_fault='rollback-destination')
+        self.assertEqual(source.read_bytes(), b'independent concurrent consumer state')
+        self.assertEqual((self.project / '.chaldea').read_bytes(), payload)
+        self.assertEqual((self.project / '.caldea-backup').read_bytes(), payload)
+        for name in ('.caldea-install.lock', '.chaldea-install.lock'):
+            self.assertFalse((self.project / name).exists())
+
+    def test_unsupported_atomic_move_platform_fails_without_overwriting_state(self):
+        if os.name == 'nt':
+            self.skipTest('Native Windows rename already provides no-replace semantics')
+        source = self.project / '.caldea'
+        source.write_bytes(b'legacy source bytes')
+        self.run_state_only(code=2, security_fault='unsupported-platform')
+        self.assertEqual(source.read_bytes(), b'legacy source bytes')
+        self.assertEqual((self.project / '.caldea-backup').read_bytes(), b'legacy source bytes')
+        self.assertFalse((self.project / '.chaldea').exists())
+
+    def test_redirecting_reparse_points_rejected_before_descendant_inspection(self):
+        source = self.project / '.caldea'
+        source.mkdir()
+        (source / 'nested').mkdir()
+        (source / 'nested/opaque').write_bytes(b'private fixture')
+        before = self.snapshot()
+        for fault in ('reparse-root', 'reparse-nested', 'reparse-ancestor', 'reparse-unknown'):
+            for extra in ((), ('--check',)):
+                with self.subTest(fault=fault, extra=extra):
+                    self.run_state_only(*extra, code=2, security_fault=fault)
+                    self.assertEqual(before, self.snapshot())
+                    self.assertFalse((self.project / '.caldea-backup').exists())
+                    self.assertFalse((self.project / '.chaldea').exists())
+
+    @unittest.skipUnless(os.name == 'nt', 'Actual directory junctions require native Windows')
+    def test_actual_windows_root_and_nested_junctions_refused_before_backups(self):
+        outside = self.root / 'outside-fixture'
+        outside.mkdir()
+        marker = outside / 'public-marker.txt'
+        marker.write_bytes(b'outside approved project; do not copy')
+        for nested in (False, True):
+            with self.subTest(nested=nested):
+                source = self.project / '.caldea'
+                if nested:
+                    source.mkdir()
+                    junction = source / 'nested'
+                else:
+                    junction = source
+                result = subprocess.run(['cmd', '/c', 'mklink', '/J', str(junction), str(outside)],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                try:
+                    self.assertFalse(junction.is_symlink())
+                    self.assertTrue(junction.lstat().st_file_attributes & 0x400)
+                    for extra in ((), ('--check',), ('--project-state-only',),
+                                  ('--project-state-only', '--check')):
+                        self.run_install(*extra, code=2)
+                        self.assertFalse((self.project / '.caldea-backup').exists())
+                        self.assertFalse((self.project / '.chaldea').exists())
+                        self.assertFalse(self.skills.exists())
+                        self.assertFalse(self.agents.exists())
+                    self.assertEqual(marker.read_bytes(), b'outside approved project; do not copy')
+                finally:
+                    junction.rmdir()
+                    if nested:
+                        source.rmdir()
 
 
 if __name__ == '__main__':

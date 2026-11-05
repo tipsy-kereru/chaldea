@@ -1,22 +1,24 @@
 ---
 name: risk
-description: "실제 변경 내용·영향·신뢰 경계에 따라 위험을 보수적으로 판정하고 필요한 사람 승인을 기록한다. 작성자·확장자로 저위험 취급하지 않으며 저위험을 자동 병합 권한으로 바꾸지 않는다."
-metadata: {"version": "0.4.0"}
+description: "Conservatively assess actual change content, impact, and trust boundaries and record required human approval; neither author identity nor file extension establishes low risk or automatic merge authority."
+metadata: {"version": "0.5.0"}
 ---
-<!-- caldea-workflow:managed-skill:v1 -->
+<!-- chaldea:managed-skill:v1 -->
 
-# 내용 기반 위험과 사람 승인
+# Content-based risk and human approval
 
-[context](../context/SKILL.md)를 읽고 동일 task의 유효한 기록을 재사용하거나 한 번 수립한다. 실제 caller/role/권한/task/dispatch/run/round를 유지한다. query·PR 라벨·작성자 주장은 승인이 아니다. read-only reviewer는 소스/설정/공유 기억/보고 파일을 변경하지 않고 판정 응답만 제출한다. 이 leaf는 권한/프로젝트 정책을 만들거나 run/round를 초기화하지 않는다.
+Invocation: logical `chal:risk`; native `/chal:risk`; portable `chal-risk`. Accept English and Korean requests. Select the user's explicit response language, otherwise the current request's language; preserve machine fields and identifiers.
 
-## 판정 절차
+Read [context](../context/SKILL.md), reuse a valid same-task record or establish it once. Preserve actual caller/role/authority/task/dispatch/run/round. Queries, PR labels, and author claims are not approval. Read-only reviewers return assessments without changing source/configuration/shared memory/report files. This leaf creates no authority/project policy and does not reset run/round.
 
-1. 실제 diff·사용자 영향·복구 가능성·신뢰 경계와 프로젝트의 승인 정책을 읽는다. 작성자의 신뢰도나 파일 확장자로 분류하지 않는다. Markdown도 실행/권한 지침을 바꾸면 민감 변경이다. 정책이 없는 경우 아래는 보수적 검토 기준이지 새 자동 승인 정책이 아니다.
-2. 데이터 손실/삭제, 인증/권한/시크릿/개인정보/외부 전송, installer/updater, CI/runner/릴리스, skill/AGENTS/프롬프트 authority, 공개·운영 배포는 높은 위험 후보로 다룬다. 영향 범위·재현/검증 가능성·복구 경로가 불명확하면 낮추지 않는다.
-3. 제한된 내부 구조 변경도 호출자/동작/실행 환경 영향을 확인한다. 문구/오탈자만 바뀌어도 명령·경로·지원 범위·권한을 바꾸는지 읽는다. 낮은 위험이라면 “어떤 동작/경계가 불변이고 어떤 증거로 확인했는가”를 명시한다. 위험 수준은 프로젝트 정책의 실제 이름을 쓰고 없으면 잠정 high/medium/low와 근거를 표시한다.
-4. 필요한 승인자의 역할·대상 행동(commit/push/PR/merge/설치/배포/외부 전송 등)·대상 identity·조건을 표로 정리한다. 실제 승인 원문/ID·승인자·시각을 연결하고 에이전트 PASS를 사람 승인으로 대체하지 않는다. 새 커밋/base/dirty 변경 후 영향에 맞게 승인 유효성을 다시 판단한다.
-5. Testing의 필수 근거, open findings, [ci-gate](../ci-gate/SKILL.md), [recovery](../recovery/SKILL.md)의 복구 준비와 연결한다. 미해결 blocker/필수 DoD 부족을 “위험 수용”으로 waive하지 않는다. 승인된 이관도 기존 DoD가 허용하는 비차단 항목만 가능하다.
+## Assessment procedure
 
-## 반환
+1. Read actual diff, user impact, recoverability, trust boundaries, and project approval policy. Do not classify by author reputation or file extension. Markdown changing execution/authority instructions is sensitive. Without policy, the following are conservative review criteria, not a new automatic-approval policy.
+2. Treat data loss/deletion, authentication/permissions/secrets/personal data/external transfer, installers/updaters, CI/runners/releases, skill/AGENTS/prompt authority, and public/production deployment as potentially high risk. Do not lower risk when impact scope, reproducibility/verifiability, or recovery paths are unclear.
+3. Even bounded internal restructuring requires caller/behavior/runtime impact analysis. Wording/typo edits can change commands, paths, support scope, or authority. For low risk, identify exactly which behavior/boundaries remain unchanged and the evidence. Use actual project risk labels; if absent, mark high/medium/low as provisional with reasons.
+4. Tabulate required approver roles, target actions (commit/push/PR/merge/install/deploy/external transfer), target identity, and conditions. Link actual approval text/ID, approver, and time; agent PASS cannot replace human approval. Reassess approval validity for affected scope after commit/base/dirty changes.
+5. Connect mandatory Testing evidence, open findings, [ci-gate](../ci-gate/SKILL.md), and [recovery](../recovery/SKILL.md) readiness. Risk acceptance cannot waive unresolved blockers or unmet mandatory DoD. Approved deferral covers only nonblocking items permitted by existing DoD.
 
-`변경/영향 / 신뢰 경계 / 위험 수준·이유 / 증거·불확실성 / 필요한 승인자·행동 / 실제 승인·identity / 남은 조건`을 기존 보고/응답의 Risk와 `context_end`에 기록한다. 저위험은 **자동 병합 권한이 아니다**. 자동 병합·사람 승인 완화·merge queue·서비스 설정은 기존 단계별 운영 증거와 별도 명시 승인 없이는 실행하지 않는다. coordinator에게 gate 결과만 반환한다.
+## Return
+
+Record `change and impact / trust boundary / risk level and reason / evidence and uncertainty / required approver and action / actual approval and identity / remaining conditions` under Risk and `context_end` in the existing report/response. Low risk is **not automatic merge authority**. Do not introduce automatic merge, relax human approval, or configure merge queues/services without existing staged operational evidence and separate explicit approval. Return the gate result to the coordinator only.
