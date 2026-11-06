@@ -21,7 +21,9 @@ Inside an existing run return to its coordinator and perform only the assigned l
 
 Actually read and execute [context](../context/SKILL.md). Establish `context_start` once for a new task/handoff/resumption; leaves reuse valid same-task records. Reread only affected evidence when criteria, requirements, ownership, or relevant source change. Save `context_end` and a readable report before worker_done. Compare same-task/dispatch start/end records with disk/verification evidence before dependent transitions; missing/conflicting evidence blocks only that transition.
 
-Without ai-memory use the approved brief, repository records, and current source, stating the limitation. Follow context's memory routing, sensitive-data boundaries, and exact-session finalization. Do not hand off/finalize at every leaf. Read and apply [respond](../respond/SKILL.md), respecting normal mode and requested formats.
+ai-memory is the default session/task memory; Mnemosyne is optional, not a second required store. At initialization follow [init](../init/SKILL.md)'s readiness and approved-installation procedure. At session start/resume read supplied handoff/relevant recent activity; at task selection/planning query relevant prior decisions once; during development/review refresh only affected context. At verification/task completion save the report and `context_end`, not a new session handoff. Durable `memory_write_page` saves require the user's storage request and policy; actual session end/harness switch follows context's closure/handoff procedure, without duplicate native handoffs. Execute [context's recall/storage schedule](../context/SKILL.md#recall-and-storage-points) with exact scope and read-only reviewer boundaries.
+
+Without ai-memory use the approved brief, repository records, and current source, stating the limitation; block only dependent required context/DoD. Code navigation defaults to source/search/LSP. Do not install memory services/hooks/MCP, query all memory, manually copy every result, or finalize at every leaf. Read and apply [respond](../respond/SKILL.md), respecting normal mode and requested formats.
 
 ## The sole execution loop
 
