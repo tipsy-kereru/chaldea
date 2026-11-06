@@ -14,6 +14,12 @@
 - Preserve project-local state originals in non-clobbering backups when migrating supported names. Use atomic no-replace state moves and recovery, refuse unsafe path redirects, and keep opaque state bytes and unrelated user files intact.
 - Extend managed-skill and routing migration with explicit ownership, backup, rollback, and old/new installer-lock coordination.
 
+### Memory guidance
+
+- Make ai-memory the default task/session memory and Mnemosyne an optional graph; navigate current code with source/search/LSP without a second mandatory memory store.
+- Add initialization checks and approved, version-matched installation instructions separating binary, server, scope, MCP recall, lifecycle capture, and session closure.
+- Define recall/storage points for session start/resume, planning, ongoing work, task reports, explicit durable notes, and actual next-session handoff; preserve scoped access, read-only roles, sensitive-data boundaries, and no duplicate handoff/finalization.
+
 ### Documentation and language
 
 - Expand the README's product context, autonomy boundaries, coordinated-loop diagram, invocation examples, and upgrade guidance.

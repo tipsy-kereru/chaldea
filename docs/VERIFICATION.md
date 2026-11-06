@@ -426,3 +426,42 @@ Actual key-file mtimes (UTC), recorded alongside the content identity:
 
 - Evidence: session artifact `local://chaldea-050-final-evidence.json` preserves the implementation manifest, command exits/output, actual discovered paths/versions, before/after security results, upgrade results, protected hashes, review identities and remote metadata. Isolated validation fixtures are scheduled for removal after this report's final package check; no scaffolds are part of the distribution.
 - `context_end`: Requested source rebrand, namespace, English documentation/bilingual operation, bounded version-first migration and actual remote/origin rename are complete under the original authority. Final implementation checks and both independent PASS judgments agree. No code, commit/push/tag or installation rollout remains authorized. Final action before delivery: package/document check of this evidence-only append and removal of self-created validation scratch. OMP probes require no Codex/agy session finalization; no Slack or durable-memory write was authorized.
+
+## 2026-11-07 — ai-memory default and explicit recall/storage lifecycle
+
+### Task context and scope
+
+- `context_start`: User requested ai-memory installation checking/instructions and explicit Chaldea recall/storage points, following agreement that Mnemosyne is optional. Task/dispatch/run/issue IDs were absent; the parent acted as source implementation owner with independent read-only reviewers. Read project/hub rules, README, decisions, init/context/run/investigate/respond, installer/templates, workflow and previous verification; global memory search returned no relevant Chaldea record.
+- Selected clean source baseline: `a16d8f47c5eb9fbcf6fa5536e788f24f749bb27c`. Implementation cwd: `/Users/kereru/agent-workspaces/workspaces/chaldea/worktrees/ai-memory-guidance`, branch `agent/ai-memory-guidance`; base/head unchanged, edits uncommitted. Actual source repository remains `/Users/kereru/agent-workspaces/resources/chaldea`; no relocation was performed.
+- Scope: ai-memory default readiness and task/session memory, optional Mnemosyne, source/search/LSP navigation, scoped recall and storage lifecycle, source/generated routing, installation guide and existing reports. No version bump, commit/push/tag/merge, home/other-project rollout, actual memory services/MCP/hooks/providers, bulk ingestion, durable-memory write or handoff mutation was authorized or performed.
+- Final twelve-file implementation manifest SHA-256: `89fd1cde9884cc8029fd0ae5d37f8a94084df8b0b3e0f2c041d437e1c1794c52` (sorted compact JSON path/SHA-256 pairs, excluding this evidence-only append). Two observations more than five seconds apart confirmed stable file hashes/mtimes before final review.
+
+### Executed checks and runtime instruction smoke
+
+All package commands below ran from the implementation cwd. No new permanent tests or probe files were added to the package.
+
+| Command or actual scenario | Result and boundary |
+|---|---|
+| `bash -n install.sh` | Exit 0; only generated routing prose changed, not installer logic |
+| Final-implementation `python3 scripts/verify.py` | Exit 0: 28 deliverables, 231 relative links, nineteen skill/frontmatter/version/portable links, plugin metadata, whitespace and seeded SHA-256 |
+| Final-implementation `python3 scripts/test_install.py` | Exit 0: 52 tests, 51 passed, one native-Windows junction test skipped on macOS |
+| Real isolated baseline install → current precheck → upgrade → check → repeat → check | Exits 0, 1, 0, 0, 0, 0; preserved project authority, nineteen portable skills, exact bytes/mtimes on repeat; final corrected skills separately installed/checked with exits 0, 0 |
+| Actual ai-memory 2.4.0 OMP MCP/hooks previews and `install-instructions --target ... --no-skills --print` | Each exit 0; no target configuration or managed skills created, existing fixture bytes/mtimes unchanged; CLI did create an isolated runtime log, now explicitly documented |
+| Real ephemeral OMP, corrected portable init | Exit 0; read installed AGENTS/init/context/respond, correctly handled three missing/disconnected/healthy-memory states and distinct instruction-preview/apply syntax |
+| Real ephemeral OMP, context lifecycle | Exit 0; six scenarios covered supplied handoff reuse, focused design recall, task-report versus wiki storage, explicit durable writes/read-back, read-only roles, native closure deduplication and unknown-scope fallback |
+| Real ephemeral OMP, canonical scoped closure | Exit 0; emitted unexecuted finalizer with verified workspace/project and exact session ID, rejected worktree/default scope and MCP-bridge assumptions, distinguished stored handoff from actual recipient delivery |
+
+OMP 18.17.0 used existing model `openai-codex/gpt-6.1-sol` with `--no-session --no-extensions --no-pty --no-rules --no-title --no-lsp --no-context-files --tools=read --skills=chal-* --thinking=low --mode=json -p`. Only `read` tool calls were observed. Hypothetical scope/session data exercised instruction decisions, not real MCP capture/finalization or delivery. Existing unrelated TradingView MCP startup returned HTTP 401; no such tool was invoked and no configuration/authentication was changed. All four owned OMP processes exited 0; both self-created fixtures were removed after compact evidence capture.
+
+### Findings, corrections and evidence
+
+- Initial package verification rejected a trailing blank line in the decision record; removing it restored whitespace checks.
+- Initial print-preview smoke exposed runtime log writes; the guide now promises unchanged target configuration, not zero filesystem writes.
+- Initial portable init smoke encountered the unpublished documentation URL's HTTP 404 and invented an unsupported `install-instructions --apply`. Added self-contained portable setup examples, explicit `--target`/`--no-skills`, correct default mutation semantics, logging side effects and no source-doc dependency. The corrected actual OMP scenario used the supported forms.
+- Round-one lifecycle finding **MEM-001**: shortened finalizer examples in context and the installation ladder omitted canonical scope. Both now supply `--workspace`/`--project` and distinguish standalone CLI scoping from a session-aware MCP bridge; the focused actual OMP closure smoke confirmed the corrected decision.
+- Actual implementation diff before this report append: **12 files changed, 158 insertions(+), 75 deletions(-)**. `git diff a16d8f47c5eb9fbcf6fa5536e788f24f749bb27c...HEAD --stat` was empty: no new commits.
+- Final key-file observed UTC mtimes: `install.sh` `2026-11-06T11:04:25.926142+00:00`, `docs/install.md` `2026-11-06T11:13:56.821583+00:00`, `skills/context/SKILL.md` `2026-11-06T11:13:56.820482+00:00`, `skills/init/SKILL.md` `2026-11-06T11:10:03.037311+00:00`. Final per-file hashes/mtimes and actual commands/probe outputs are retained in `local://chaldea-ai-memory-guidance-evidence.json`; file timestamps are host observations, not the authored record's date.
+- Testing: checks and real installed instruction execution above. Risk: natural-language routing is not runtime enforcement; no live memory installation/capture/storage/recipient success or native plugin invocation was established. Performance checks are not applicable to this guidance-only change. Protected seeded references and version 0.5.0 remain unchanged.
+- How to revert: restore only these source-guidance changes from the recorded baseline using an approved source operation; no actual memory installation or DB/wiki state requires rollback. Preserve the unmerged implementation worktree; no branch/worktree removal was authorized.
+- Final independent lifecycle and security reviews both returned **round 2 PASS**, no outstanding findings, against implementation identity `89fd1cde9884cc8029fd0ae5d37f8a94084df8b0b3e0f2c041d437e1c1794c52`. MEM-001 is resolved. Reviews were static and read-only, not external setup verification; no DoD or authority was weakened.
+- `context_end`: Source guidance, generated installation routing, recall/storage schedule and self-contained portable instructions are complete within local authority; actual instruction smoke, package/installer checks and final reviews agree. No source implementation blocker remains. The worktree/branch is retained uncommitted; no installed harness or main checkout was updated. Final transition is the package check of this evidence-only append before delivery; no release/install/merge action is authorized.

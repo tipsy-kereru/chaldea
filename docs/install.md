@@ -123,81 +123,84 @@ chal:init 버전 비교만 해줘. 설치·갱신·AGENTS 수정은 하지 마.
 
 `init` first reads project rules, actual harness and DoD; compares AGENTS declaration (missing means unversioned old installation), discovered metadata and selected source VERSION; then decides initialization/upgrade within the same task. Do not pin future targets permanently to 0.5.0 or automatically downgrade newer installations. Distinguish missing declaration from actual file age/drift in the report.
 
-1. **Observe environment:** OS, package manager, Bash 3.2+/Python 3.9+, relevant Git, harness executable/version/features. Determine whether Orca, ai-memory, Mnemosyne and a browser are actually required. Optional tools are not all mandatory prerequisites.
+1. **Observe environment and memory readiness:** OS, package manager, Bash 3.2+/Python 3.9+, relevant Git and harness executable/version/features. Always inspect ai-memory as the default task/session memory; its absence does not block unrelated work. Mnemosyne is optional for deliberate graph work, not a coding prerequisite. Inspect Orca/browser only when required.
 2. **Fix approved installation scope:** Reuse configuration; install only missing required tools using official instructions and a reviewed fixed version for the platform. Do not ask for observable facts. Batch real authority/cost decisions such as user/system paths, new MCP/hooks, provider transmission, accounts or global settings. Silence is not consent.
 3. **Merge AGENTS:** Portable uses the verified checkout's installer. Native-only follows [init](../skills/init/SKILL.md), routing to actual plugin-root `skills/<name>/SKILL.md` and supported `/chal:<name>` commands; no portable installer/marker. Apply the bounded state migration above only within approved scope. After success, declare the actual source VERSION once. If project policy outside the marker is insufficient, propose the concrete difference and change only approved content; never replace authority/DoD with a template.
-4. **Verify behavior:** Portable checks installation/`--check`; native checks pinned identity, registration/invocation and native AGENTS routing. Both check actual discovery/version of every skill. Validate only selected, approved integrations with CLI status, connection and round trips. Distinguish binary presence, configuration, MCP listing, capture/recall and provider success.
+4. **Verify behavior:** Portable checks installation/`--check`; native checks pinned identity, registration/invocation and native AGENTS routing. Both check actual discovery/version of every skill. Follow the ai-memory readiness ladder below; distinguish binary, server, MCP, lifecycle capture, recall and session closure. Validate only selected, approved integrations.
 5. **Report:** Per tool, record `required? / existing or installed / version / connection / command exit / evidence / blocker`, plus AGENTS scope, backups and remaining decisions. Missing required tools block only dependent work; absent optional tools are limitations.
 
 Git-less projects can receive skills/markers. Commit/PR loops require Git; do not run `git init` without checking project requirements/authority. Preserve/confirm an existing first-line `@AGENTS.md` CLAUDE.md import. The following external integration references apply **only when the user approves that integration**. They are not a default installation list, and Chaldea adds no mandatory lifecycle hooks, services, MCP servers or providers.
 
 <!-- external-integration-reference -->
 
-## 2. ai-memory server — optional integration reference
+## 2. ai-memory readiness and installation
 
-Source: local `ai-memory/docs/install.md` in the [research inventory](00-research.md). Reconfirm current upstream instructions and executable capabilities before applying historical examples. If a required binary is absent, an authorized installation harness can install the platform release. A documented native path in the 2026-09-26 source was:
+At each initialization inspect existing ai-memory readiness for prior decisions, task context and session continuity, using [the context skill](../skills/context/SKILL.md) for **when** to recall and save. This is not a mandate to install external integrations: without a usable connection, continue with current source, repository records and the existing brief/report unless project DoD specifically requires memory. Mnemosyne is **not** required for ordinary coding or code navigation; prefer current source/search/LSP. Consult its optional graph only for deliberately selected entity/relationship questions. Do not send the same question to both systems.
+
+Current upstream references: [installation cookbook](https://github.com/akitaonrails/ai-memory/blob/main/docs/install.md#running-ai-memory-without-docker), [marker and capture policy](https://github.com/akitaonrails/ai-memory/blob/main/docs/marker-file.md), [release artifacts](https://github.com/akitaonrails/ai-memory/releases), and the installed CLI's `--help`. These are reference links, **not pinned download URLs**: select and review a specific official release/tag before installation. Read the selected release's instructions and verify available assets and flags; a source checkout or old field note alone cannot establish today's published artifacts.
+
+### Readiness ladder (inspect without configuration changes)
+
+1. **Executable:** `command -v ai-memory` and `ai-memory --version` if present. Missing binary does not imply missing MCP service (a harness may already expose tools) and is not a reason to install globally. Check the selected harness's *actual* MCP tool listing, not merely a config file.
+2. **Server:** with the existing approved endpoint and injected auth, `ai-memory status --json` checks connection, server version and state; inspect actual output/errors without printing credentials. A healthy existing server is reused: neither `ai-memory init` (creates data files), `serve` (long-running process), a new service nor a duplicate listener is needed. A binary alone is **installed**, not connected. A remote server requires approved TLS/auth; never infer server identity from a successful local CLI version.
+3. **Canonical scope:** read the nearest effective `.ai-memory.toml` and existing server/operator configuration. For static MCP clients pass the **exact `workspace` and `project` together** to each project-scoped call; if either is missing, obtain it from configuration/operator, never from the worktree basename or last active server project. A true session-aware MCP bridge forwarding the lifecycle session ID may omit both. All linked worktrees of one repository must use the same canonical scope; do not register each worktree as a separate project. Upstream's `project_strategy = "repo-root"` / hook `--project-strategy repo-root` can collapse worktrees, but first confirm the resulting workspace/project and any nearer marker; an explicit pair is clearer for static calls.
+4. **Recall:** in the selected, restarted harness, verify the actual ai-memory tools and make an authorized read-only round trip, such as `memory_recent` or `memory_query`, with the resolved pair for a static client. A successful CLI status or MCP registration snippet does not prove harness loading or scoped recall. Read the pending handoff list only when resuming a real session; accepting one consumes it.
+5. **Capture:** independently check whether this harness supports/has loaded lifecycle hooks or a generated extension, and whether project capture policy permits events. `ai-memory doctor --workspace <exact-workspace> --project <exact-project> --json` compares local harness sessions with server capture; it is coverage evidence, not proof that a newly installed hook fired. If permitted, compare scoped session/observation counts before and after a nonsecret real harness turn; inspect the resulting exact-session evidence. A read-only MCP round trip can succeed without any capture. With no approved capture or insufficient evidence, report it unconfirmed rather than manufacturing an event.
+6. **Closure:** at actual session end, inspect summary and handoff for the **exact** session, not every task/leaf. Where required and approved, use `ai-memory finalize-session --agent <codex-or-antigravity-cli> --workspace <exact-workspace> --project <exact-project> --session-id <exact-id> --json`, choosing the real agent and verified canonical scope instead of CLI defaults. A session-aware MCP bridge does not scope this standalone CLI. If native SessionEnd has already finalized, do not duplicate it. Never use `--all` or `--all-owners`. A finalizer exit alone does not prove summary, handoff or later receipt.
+
+The stages are independent: report `binary / server / canonical scope / harness MCP / permitted recall / hook capability / actual capture / doctor coverage / closure` with observed evidence and limitations, not one “installed” flag. Lifecycle capture is automatic observation, **not** a deliberate durable wiki save; explicit page writes require the user's storage request and applicable data policy. Task `context_start`/`context_end` belongs in the existing brief/report; it does not trigger a new session handoff.
+
+### Missing binary or disconnected integration
+
+First check the already-installed executable and healthy endpoint. If the binary is genuinely needed, identify the OS/architecture and approved destination, select a **reviewed fixed official tag** from [GitHub Releases](https://github.com/akitaonrails/ai-memory/releases), read that tag's instructions and check the matching platform archive plus its published `.sha256` sidecar. Download the **tagged** archive and checksum to an approved staging location, compare SHA-256 against the sidecar **before extraction**, then install only in the approved path and verify `--version`. For macOS, upstream documents `ai-memory-macos-aarch64.tar.gz` and `ai-memory-macos-x86_64.tar.gz`; inspect the actual release for other platforms. For example, with a reviewed `v<version>` tag and Apple Silicon archive, replace the placeholders with observed values and run **only in the approved staging directory**:
 
 ```bash
-mise use -g github:akitaonrails/ai-memory
-ai-memory --version
-ai-memory init
-ai-memory serve --transport http --bind 127.0.0.1:49374
+base="https://github.com/akitaonrails/ai-memory/releases/download/v<reviewed-version>"
+asset="ai-memory-macos-aarch64.tar.gz"
+curl -fL "$base/$asset" -o "$asset"
+curl -fL "$base/$asset.sha256" -o "$asset.sha256"
+expected="$(cut -d ' ' -f1 "$asset.sha256")"
+actual="$(shasum -a 256 "$asset" | cut -d ' ' -f1)"
+test -n "$expected" && test "$actual" = "$expected" || { echo "checksum mismatch"; exit 1; }
+# Only after verification, extract and install within the approved destination.
 ```
 
-`serve` is long-running. Use a separate service terminal and inspect `ai-memory status --json` from another terminal. Do not start a duplicate healthy server on an occupied port. Without mise, follow upstream platform release instructions, not the unrelated crates.io package: `cargo install ai-memory` is not this product's installation method.
+Alternatively, if an already-approved mise scope exists, pin `github:akitaonrails/ai-memory@<reviewed-version>` and confirm its checksum verification and resolved artifact before use; do not copy upstream's unpinned `mise use -g` example. Never use `releases/latest`, a curl-to-shell pipeline, `cargo install ai-memory` (unrelated crate), or silent global/user-home writes. Binary absence alone never blocks unrelated Chaldea work.
 
-Start with provider-free capture, rule summaries and FTS if appropriate; LLM consolidation/embedding are separate choices. For an approved remote endpoint, set `AI_MEMORY_SERVER_URL`, inject auth through the operating environment and never commit credentials. Historical local default: `http://127.0.0.1:49374`; MCP endpoint adds `/mcp`. Follow upstream TLS/auth requirements for remote access.
+When the binary exists but status cannot reach the configured endpoint, inspect URL, auth and approved service ownership first. `ai-memory init` does not start a server. Starting `ai-memory serve --transport http --bind 127.0.0.1:49374`, setting up a persistent service, creating a data directory, adding a remote endpoint or credentials are separate approved changes, **not** automatic repairs. Prefer an existing healthy server. No LLM provider, embeddings, bootstrap or historical backfill is needed for provider-free scoped recall and lifecycle capture.
 
-### Historical field notes — degaza-v2, 2026-09-26
+### Selected harness registration and routing
 
-The original execution observed ai-memory 2.4.0 installation with `brew tap akitaonrails/tap && brew install akitaonrails/tap/ai-memory` taking seconds and being quicker than mise in that environment; this is not a current benchmark. Verify `ai-memory --version`.
+Inspect actual `ai-memory install-mcp --help`, `install-hooks --help` and the harness's own config/schema first. For a selected harness, the following forms **preview without changing target configuration or installing skills**; keep endpoint and auth out of shared output. The CLI may still create runtime logs under its data directory, even in print mode. Where filesystem writes are prohibited, use an approved isolated data/config directory or do not execute the CLI; preview is not a zero-write guarantee.
 
-For the approved macOS persistent-server setup, the source used `packaging/launchd/com.github.akitaonrails.ai-memory.plist` with `__AI_MEMORY_BIN__`/`__HOME__` substituted, installed under `~/Library/LaunchAgents/` and registered with `launchctl bootstrap gui/$(id -u) <plist>`. Logs were under `~/Library/Logs/ai-memory/`. Historical evidence was a running state from `launchctl print gui/$(id -u)/com.github.akitaonrails.ai-memory` and HTTP 405 from `/mcp`. A shell-hosted server died on shell exit and silently stopped capture. Where persistent capture is part of the approved integration DoD, a temporary running shell is insufficient completion evidence.
+```bash
+ai-memory install-mcp --client <supported-client> [--config-file <approved-mcp-config>]
+ai-memory install-hooks --agent <supported-agent> [--config-file <approved-hook-config>]
+ai-memory install-instructions --target <approved-AGENTS-or-CLAUDE-file> --no-skills --print
+```
 
-## 3. ai-memory MCP and hooks — selected harnesses only
+Inspect each destination and the existing Orca/third-party handlers before any change. **Only with separate authorization** for the exact selected harness, destinations, server/auth and capture policy, add `--apply` to its `install-mcp` and/or `install-hooks` preview; these are independent operations. OMP generated hooks may target a profile (`--profile <actual-profile>`), not necessarily the default home; `--config-file` overrides the target. For Claude Code only, `install-mcp --session-aware` may forward lifecycle IDs when configured with server per-session routing; static clients still require explicit scope. Reload that harness and verify MCP and hook capability separately. Installing Chaldea never authorizes either registration, a service, global config or provider transmission.
 
-These are historical upstream CLI examples, not actions performed by the Chaldea installer. Inspect configuration targets with the non-`--apply` form first, without exposing auth. Only after approval, apply the selected MCP/lifecycle registrations separately and restart the harness:
+`install-instructions` is **different**: without `--print` it mutates the target **and installs managed Agent Skills by default**. If the routing snippet is authorized, apply it with `--target <approved-file> --no-skills` to preserve existing skill roots and Chaldea/project blocks. Installing ai-memory's project skills is an additional decision: set `--skills-scope project --skills-agent <selected-agent> --skills-target-dir <approved-root>` for an explicitly approved skill root; preview payloads and destination with `ai-memory install-skills --target-dir <approved-root> --print` first. Only then allow `install-instructions` to install those skills without `--no-skills`; inspect conflicts and never `--skills-force` over unmanaged skills. Scope the target explicitly rather than relying on auto-detection that can write both AGENTS.md and CLAUDE.md. Capture exclusions use the actual marker's `[capture] ignore_paths = [...]` syntax; they match recognized file-tool paths, **not** shell/free-form patches, prompts, assistant text or all secrets. Current native hooks/generated extensions and legacy scripts can differ; check policy capability and effective exclusions before capture, not just file presence.
 
-| Harness | MCP registration | Lifecycle registration | Boundary |
-|---|---|---|---|
-| OMP | `ai-memory install-mcp --client omp --apply` | `ai-memory install-hooks --agent omp --apply` | `.omp` MCP and TypeScript extension; do not share Pi's home; inspect actual profile path |
-| Codex | `ai-memory install-mcp --client codex --apply` | `ai-memory install-hooks --agent codex --apply` | Verify MCP/hooks independently; exact-session closure below |
-| agy | `ai-memory install-mcp --client antigravity-cli --apply` | `ai-memory install-hooks --agent antigravity-cli --apply` | MCP `serverUrl`; separate hooks.json; invocation 0 is the start boundary |
-| Claude Code | `ai-memory install-mcp --client claude-code --apply` | `ai-memory install-hooks --agent claude-code --apply` | Inspect CLAUDE_CONFIG_DIR overrides; session-aware bridge if needed |
-
-Historical concurrent-Claude guidance combined server `[auto_scope] mode = "per_session"` with `ai-memory install-mcp --client claude-code --session-aware --apply`. This bridge is Claude-specific. Static MCP clients such as OMP/Codex/agy must pass **exact workspace and project** on project-scoped calls; do not guess from the last active project or folder basename. Declare scope and capture exclusions in `.ai-memory.toml` using upstream marker syntax. Scope does not replace authentication/authorization.
-
-Preserve existing Orca/Mnemosyne handlers when changing hooks. Native/generated extensions and legacy scripts do not necessarily implement identical exclusion support. `[capture] ignore_paths` is not comprehensive secret removal from every prompt/output.
+Bootstrap ingests project sources and requires provider/data approval; `ai-memory bootstrap --dry-run` only previews a separately chosen adoption. Backfill historical sessions only with explicit authorization for that history and destination. Provider/embedding setup, service persistence and changes to server-side data are separate choices, not readiness prerequisites.
 
 ### Exact-session closure for approved Codex/agy integration
 
-The 2026-09-26 support matrix documented Codex CLI 0.145.0+ SessionEnd; the seeded strategy's older absence claim is version-specific. When using this integration, verify closure of the exact session after its final turn:
+At actual session end only, resolve the exact native session ID and canonical scope; inspect whether native SessionEnd has already created its summary/handoff. If already closed, record that evidence instead of finalizing twice. When manual closure is required and approved, use only the applicable command from the target project:
 
 ```bash
-ai-memory finalize-session --agent codex --session-id <exact-session-id>
-ai-memory finalize-session --agent antigravity-cli --session-id <exact-session-id>
+ai-memory finalize-session --agent codex --workspace <exact-workspace> --project <exact-project> --session-id <exact-id> --json
+ai-memory finalize-session --agent antigravity-cli --workspace <exact-workspace> --project <exact-project> --session-id <exact-id> --json
 ```
 
-Run only the applicable command with the real ID. If Codex already ended natively, record closure/handoff evidence rather than finalize twice. Never use `--all`, which can close other workers. Stop is a turn boundary. A successful finalizer alone does not prove session summary/handoff creation; inspect both. Lifecycle-only sessions can lack these artifacts, so an approved verification session needs real, nonsecret work. This conditional external contract does not impose hooks on projects that have not selected ai-memory.
+Never use `--all` or `--all-owners`, guess a session ID, or treat a turn-level Stop/task-end as session termination. Verify that exact session's closure, summary, and handoff separately; a command exit is not proof of all three or of next-session receipt. Lifecycle-only sessions can lack summary/handoff, so a permitted verification session must contain real nonsecret work. Use [context's schedule](../skills/context/SKILL.md#recall-and-storage-points) for manual handoff only when needed/permitted or explicitly requested, without duplicating the automatic one.
 
-### Adopting an existing project and instruction routing
+### Historical field evidence — degaza-v2, 2026-09-26 (not installation instructions)
 
-From the intended project root, after approving source/provider scope:
+That execution observed ai-memory 2.4.0 via a Homebrew tap, a macOS LaunchAgent, and status/log evidence for its approved persistent server; it also recorded 22 sessions/5,782 events after backfill, with codex 16/16 and omp 6/6 captured. Those measurements do not establish current release availability, speed, connection or capture here. The run found a missing `.ai-memory.toml` prevented its configured capture, and a Codex hook trust prompt needed user review. Current default denylist and optional allowlist behavior differ: inspect this install's effective policy and doctor output, do not generalize that absence always drops capture. Preserve the original evidence in the [research inventory](00-research.md), not as a reusable install command.
 
-```bash
-ai-memory bootstrap --dry-run
-# Only when selected sources/transmission are approved and the provider is ready:
-ai-memory bootstrap
-ai-memory install-instructions --target AGENTS.md
-```
-
-Bootstrap is one-time initial ingestion requiring an LLM provider. If unconfigured, report it not run and continue approved provider-free capture checks. Do not overwrite an existing manifest with `--force`. `install-instructions` owns ai-memory's own markers; preserve Chaldea's block and project rules. Apply generic proactive-query guidance within Chaldea's question-specific routing boundaries.
-
-Historical adoption notes (2026-09-26): when adopting after existing harness work, `ai-memory backfill` ingested local sessions before bootstrap; `ai-memory doctor` checked capture coverage. The recorded run ingested 22 sessions/5,782 events, with codex 16/16 and omp 6/6 captured. These are historical results, not this package's execution.
-
-The same execution found that missing `.ai-memory.toml` caused lifecycle events to be dropped before spool/transmission. For approved capture, declare `workspace`, `project` when required, and `[capture] ignore_paths` such as `**/*.env*` and `**/secrets/**`; check coverage with doctor. Codex's first-run “Hooks need review” prompt required user trust before capture. Record such pending user actions, never approve trust for the user.
-
-## 4. Mnemosyne — optional installation, ingestion, hooks, MCP and skills
+## 3. Mnemosyne — optional installation, ingestion, hooks, MCP and skills
 
 Historical source instructions required a Python 3.11+ virtual environment, distinct from Chaldea installer's Python 3.9 requirement. For reproducible operations, pin a reviewed external release/commit; the original unpinned example is not a production pin:
 
@@ -242,7 +245,7 @@ mnemosyne mcp serve
 
 `mcp install` printed a configuration fragment; it was not completed client registration. Merge an absolute executable `command` and `args: ["mcp", "serve"]` into the actual harness stdio MCP schema. Let the harness launch the stdio child; do not register it as an HTTP URL. A Codex-specific installer was not documented: register manually or query through CLI. Inspect current OMP/agy MCP schemas before connecting the same stdio command.
 
-## 5. Orca registration and managed runs — historical 1.4.212 examples
+## 4. Orca registration and managed runs — historical 1.4.212 examples
 
 **All Orca syntax in this section describes the 2026-09-26 Orca 1.4.212 observations, not the current runtime.** Resolve the installed executable using its environment/platform instructions and read its version-matched `orca-cli` guide and command help before operation. On Linux outside an Orca-managed terminal, bare `orca` may be the unrelated screen reader; use the executable prescribed by the installed guide. Replace all IDs with actual returned identities.
 
@@ -265,13 +268,13 @@ Historical documented alternatives included `ai-memory run omp`, `agy` and `clau
 
 Historical field evidence: an Orca-managed codex-accounts home produced a first-request 401 from a stale broker key ([analysis](knowledge/KN-2026-09-26-codex-401-stale-key.md)). The observed workaround launched the tab with `env CODEX_HOME="$HOME/.codex" codex ...` to reuse existing healthy system-home ChatGPT auth. This is not a blanket current configuration change. The same run required waiting for Codex's idle prompt `› Ask Codex to do anything` before sending the brief; input sent immediately after trust approval was consumed by zsh instead.
 
-## 6. Post-installation acceptance
+## 5. Post-installation acceptance
 
 Apply only the selected integration's checks; optional tools are not universal package requirements:
 
 - **Portable:** same-argument `bash install.sh ... --check` confirms 19 skill bytes, `chal-respond/LICENSE`, AGENTS block and managed legacy migration. Separately confirm actual discovered paths/versions after reload. **Native-only:** pinned plugin identity, registration/invocation, native routing and bundled license; no portable install/check requirement.
-- **Approved ai-memory:** doctor coverage at the target root; backfill first if approved historical ingestion is needed. Check `ai-memory status --json`, selected scope/server and actual restarted-harness `memory_status`. Compare sessions/observations around a nonsecret test turn, verify exact-session closure and next-harness handoff receipt. Static MCP calls specify workspace/project.
+- **Default ai-memory readiness:** record binary/version, existing server or disconnection, exact canonical scope, selected harness MCP listing and permitted scoped `memory_recent`/`memory_query` read round trip. When capture is separately approved, inspect hook support/policy, `ai-memory doctor --workspace <exact-workspace> --project <exact-project> --json` coverage and nonsecret exact-session observation evidence. At actual session end only, inspect finalization/summary/handoff and next-harness receipt where applicable. Static MCP calls specify both workspace and project. Missing binary is not a blocker to unrelated work; no bootstrap/backfill/provider is implied.
 - **Approved Mnemosyne:** selected hook status, a permitted test-source edit followed by CLI/MCP entity/source queries and recorded wiki-doctor warnings.
 - **Approved Orca:** actual cwd, harness and input-readiness evidence, then the [operating manual](workflow.md)'s dispatch receipt/completion contract using current version-matched syntax.
 
-Report configuration presence, MCP listing, capture, recall and live provider success separately. Do not group failed/unrun items under “installation complete.” Restore only affected changes from timestamped/original-state backups; never erase ai-memory DB/wiki or Mnemosyne originals/graph as installation recovery. Record Testing, Risk, How to revert and remaining evidence limits.
+Report configuration presence, MCP listing, capture, recall, closure and live provider success separately. Do not group failed/unrun items under “installation complete.” Restore only affected changes from timestamped/original-state backups; never erase ai-memory DB/wiki or Mnemosyne originals/graph as installation recovery. Record Testing, Risk, How to revert and remaining evidence limits.
