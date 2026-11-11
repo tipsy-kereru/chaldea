@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.1 - 2026-11-11 (source, not yet published)
+
+### Installer
+
+- Accept 0.3.0 managed blocks whose `패키지 버전:` or `패키지 소스 버전:` declaration line continues with prose after `X.Y.Z.` (for example `패키지 버전: 0.3.0. Caldea ...`). Those projects previously failed preflight with "Ambiguous or malformed managed version declaration" and could not upgrade directly.
+- The relaxation applies only to those two legacy labels. Current `Chaldea version:` declarations, a bare trailing period, non-space suffixes, and multiple declarations are still refused before any write.
+
 ## 0.6.0 - 2026-11-11 (source, not yet published)
 
 ### Discovery interview

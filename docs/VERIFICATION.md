@@ -473,3 +473,12 @@ OMP 18.17.0 used existing model `openai-codex/gpt-6.1-sol` with `--no-session --
 - Isolated upgrade from the `8675626` (0.5.0) package to current source with `--skills-dir`: old install 0 (19 skills); precheck 1 (drift); upgrade 0; postcheck 0 with 20 `chal-*` skills, all `metadata.version` 0.6.0; user AGENTS content preserved; managed block declares `Chaldea version: 0.6.0` and routes `chal:discover`.
 - Independent read-only review: round 1 PASS with minor findings DISC-001 (non-interactive callers, designated question channel), DISC-002 (unapproved-brief status), DISC-003 (stated authority versus grants), DISC-004 (duplicated post-legacy set, missing regression tests). All four were fixed and re-verified; round 2 PASS with no outstanding findings.
 - Testing / Risk / How to revert: checks above; natural-language interview behavior and native `/chal:discover` invocation were not exercised in a live harness. Revert by restoring the changed source files to `8675626` and removing `skills/discover/`.
+
+## 2026-11-11 — 0.6.1 installer fix for 0.3.0 prose declarations
+
+- Trigger: approved 0.6.0 installs into `E:\development\patrick-bateman` and `E:\development\trader-skill` exited 2 before any write because their 0.3.0 blocks read `패키지 버전: 0.3.0. Caldea …` on one line ([D015](DECISIONS.md#d015--upgrade-path-for-030-prose-declarations)).
+- Isolated Linux copy: `bash -n install.sh` 0; `python3 scripts/verify.py` 0; `python3 scripts/test_install.py` 53 tests OK, 1 skipped, including new prose acceptance, prose refusal variants and prose downgrade refusal.
+- Rehearsal on temporary copies of both real projects' AGENTS.md and skill roots: precheck 1, install 0, postcheck 0, twenty `chal-*` skills each.
+- Independent review round 1: CHANGES_REQUESTED with INST-001 (a tab byte corrupted a path in D015), INST-002 (no downgrade test for the prose branch), INST-003 (missing verification entry). All fixed and re-verified with the results above.
+- Independent review round 2: PASS, no outstanding findings.
+- Testing / Risk / How to revert: checks above. The relaxation is limited to two legacy labels and still fails closed otherwise; live harness discovery after installation is verified separately. Revert by restoring `install.sh`, `scripts/test_install.py` and docs to `47916de`.

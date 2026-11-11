@@ -156,8 +156,15 @@ def managed_block(original):
         raise ValueError('Managed markers must occupy separate lines in start/end order.')
     block = b''.join(lines[first[0] + 1:last[0]]).decode('utf-8')
     labels = ('Chaldea version:', 'Caldea version:', 'Caldea 버전:', '패키지 버전:', '패키지 소스 버전:')
-    declarations = [line.strip()[len(label):].strip() for line in block.splitlines()
-                    for label in labels if line.strip().startswith(label)]
+    # 0.3.0 blocks continue the declaration line with prose: "패키지 버전: 0.3.0. Caldea ...".
+    prose_labels = ('패키지 버전:', '패키지 소스 버전:')
+    declarations = []
+    for line in block.splitlines():
+        for label in labels:
+            if line.strip().startswith(label):
+                value = line.strip()[len(label):].strip()
+                prose = re.fullmatch(rf'({semver})\.\s+\S.*', value) if label in prose_labels else None
+                declarations.append(prose[1] if prose else value)
     if len(declarations) > 1 or any(not re.fullmatch(semver, value) for value in declarations):
         raise ValueError('Ambiguous or malformed managed version declaration.')
     if declarations:

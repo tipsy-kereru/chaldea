@@ -138,6 +138,7 @@ class InstallContract(unittest.TestCase):
     def test_unversioned_and_old_agents_gain_current_declared_version(self):
         expected = b'Chaldea version: ' + (ROOT / 'VERSION').read_text().strip().encode()
         for declaration in (b'', '패키지 버전: 0.3.0\n'.encode(),
+                            '패키지 버전: 0.3.0. Caldea 설치 갱신 요청이면 caldea-update를 읽는다.\n'.encode(),
                             '패키지 소스 버전: 0.4.0\n'.encode(),
                             'Caldea 버전: 0.4.0\n'.encode(), b'Caldea version: 0.4.0\n'):
             with self.subTest(declaration=declaration):
@@ -561,6 +562,13 @@ exec(compile(program, 'install.sh heredoc', 'exec'))
                 self.agents.write_bytes(first + b'\n' + label + b' 0.10.0\n' + last + b'\n')
                 self.assert_preflight_refused()
                 self.assertFalse(self.skills.exists())
+        # The 0.3.0 prose form must not bypass downgrade refusal.
+        for label in ('패키지 버전:', '패키지 소스 버전:'):
+            with self.subTest(prose_label=label):
+                self.agents.write_bytes(OLD_START + b'\n' + label.encode() +
+                                        ' 0.10.0. 설명 문장\n'.encode() + OLD_END + b'\n')
+                self.assert_preflight_refused()
+                self.assertFalse(self.skills.exists())
         self.agents.unlink()
         for name, marker in (('chal-run', OWNER), ('caldea-run', OLD_OWNER),
                              ('milestone-loop', OLD_OWNER)):
@@ -581,7 +589,11 @@ exec(compile(program, 'install.sh heredoc', 'exec'))
     def test_ambiguous_or_invalid_declared_versions_conflict(self):
         for declaration in (b'Chaldea version: latest\n',
                             b'Chaldea version: 0.4.0\nChaldea version: 0.4.0\n',
-                            b'Chaldea version: 0.4.0\nCaldea version: 0.4.0\n'):
+                            b'Chaldea version: 0.4.0\nCaldea version: 0.4.0\n',
+                            b'Chaldea version: 0.6.0. trailing prose\n',
+                            '패키지 버전: 0.3.0.\n'.encode(),
+                            '패키지 버전: 0.3.0.extra\n'.encode(),
+                            '패키지 버전: 0.3.0. 설명\nCaldea 버전: 0.4.0\n'.encode()):
             with self.subTest(declaration=declaration):
                 self.agents.write_bytes(START + b'\n' + declaration + END + b'\n')
                 self.assert_preflight_refused()

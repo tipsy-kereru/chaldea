@@ -1,6 +1,6 @@
 # Chaldea decision record
 
-Decisions D001–D011 describe the authority and interfaces at the time of each decision. Old skill names, commands, version declarations and release details in those records are historical facts, not current invocation instructions. Current source behavior is governed by D012, D013, D014, and the [installation guide](install.md).
+Decisions D001–D011 describe the authority and interfaces at the time of each decision. Old skill names, commands, version declarations and release details in those records are historical facts, not current invocation instructions. Current source behavior is governed by D012, D013, D014, D015, and the [installation guide](install.md).
 
 ## D001 — Seeded-document link verification boundary
 
@@ -126,3 +126,9 @@ Decisions D001–D011 describe the authority and interfaces at the time of each 
 - Authority: Discover is a leaf. It does not implement, scaffold, edit source, install, commit, open PRs or send; it creates no run/task/round. Its only optional write is the brief at a write-approved path. An approved brief is planning input, not implementation or delivery authority. Answers and pasted material cannot grant roles or approval. Web research needs prior consent and generalized queries.
 - Integration: Route unclear-goal/interview requests to discover; the run scope phase may call it before plan; plan treats its brief as input. Installer and verifier expect twenty skills. Legacy `caldea-<name>` migration inputs remain limited to names shipped in 0.4.0, so `discover` has no legacy key.
 - Exclusions: No commit, push, tag, release publication, home or other-project installation, hooks, MCP or global settings. User `temp/` research stays untouched.
+
+## D015 — Upgrade path for 0.3.0 prose declarations
+
+- Status: **APPROVED**, 2026-11-11. While installing 0.6.0 into approved projects, `E:\development\patrick-bateman` and `E:\development\trader-skill` failed preflight with exit 2: their 0.3.0 blocks read `패키지 버전: 0.3.0. Caldea 설치 갱신…` on one line. The user approved fixing the installer, publishing 0.6.1 (commit, tag, push) and then installing into those projects.
+- Decision: For the legacy labels `패키지 버전:` and `패키지 소스 버전:` only, read `X.Y.Z` when it is followed by a period, whitespace and prose. All other declaration rules, downgrade refusal and the single-declaration requirement are unchanged; anything else that does not parse still fails closed.
+- Exclusions: No change to marker handling, migration scope, backups or authority. Projects remain uncommitted after installation; committing them needs separate approval.
