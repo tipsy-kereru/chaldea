@@ -207,6 +207,17 @@ class InstallContract(unittest.TestCase):
         self.run_install('--check')
         self.assertEqual(before, self.snapshot())
 
+    def test_post_legacy_name_directory_is_never_migrated(self):
+        # discover never shipped as caldea-discover, so even a managed-looking copy stays untouched.
+        path = self.skills / 'caldea-discover' / 'SKILL.md'
+        path.parent.mkdir(parents=True)
+        path.write_bytes(legacy_skill('caldea-discover'))
+        original = path.read_bytes()
+        self.run_install()
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(list(path.parent.glob('SKILL.md.bak-*')), [])
+        self.run_install('--check')
+
     def test_unmanaged_legacy_files_and_license_are_preserved(self):
         previous = {}
         for name in ('milestone-loop', 'i-have-adhd'):
@@ -404,7 +415,8 @@ class InstallContract(unittest.TestCase):
                     dict(CATALOG, skills=NAMES[:-1] + [NAMES[0]]),
                     dict(CATALOG, skills=NAMES[:-1] + ['../escape']),
                     dict(CATALOG, skills=NAMES[:-1]),
-                    dict(CATALOG, legacy={'milestone-loop': '../escape'})]
+                    dict(CATALOG, legacy={'milestone-loop': '../escape'}),
+                    dict(CATALOG, legacy=dict(CATALOG['legacy'], **{'caldea-discover': 'discover'}))]
         for data in variants:
             with self.subTest(data=data):
                 (package / 'skills/catalog.json').write_text(json.dumps(data), encoding='utf-8')

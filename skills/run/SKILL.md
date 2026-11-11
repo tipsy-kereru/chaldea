@@ -1,7 +1,7 @@
 ---
 name: run
 description: "Coordinate approved Chaldea work through context, planning, implementation, verification, authorized commit/PR, at most three independent-review rounds, CI/risk/recovery gates, and the next approved dependency node under one coordinator."
-metadata: {"version": "0.5.0"}
+metadata: {"version": "0.6.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -31,7 +31,7 @@ These are coordinator state transitions. Leaves return results; they own neither
 
 | Phase | Execution and gate | Next transition |
 |---|---|---|
-| Scope/select | context → [plan](../plan/SKILL.md); approved goals/dependencies/DoD/evidence/authority | Develop only executable approved nodes. |
+| Scope/select | context → [discover](../discover/SKILL.md) when the goal, user, scope, or DoD is unclear → [plan](../plan/SKILL.md); approved goals/dependencies/DoD/evidence/authority | Develop only executable approved nodes. |
 | Develop | [implement](../implement/SKILL.md), [debug](../debug/SKILL.md), or [refactor](../refactor/SKILL.md); [investigate](../investigate/SKILL.md) first for unknown causes | Saved result/context_end → verification. |
 | Verification gate | Disk gate below and [verify](../verify/SKILL.md); all mandatory DoD | Failure → development; success → authorized commit/PR or local review. |
 | Commit/PR | Stage relevant files only; commit/push/PR only if approved; fix base/head/dirty identity | First independent review, round=1. |

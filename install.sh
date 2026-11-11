@@ -48,6 +48,7 @@ owner = b'<!-- chaldea:managed-skill:v1 -->'
 legacy_start = b'<!-- caldea-workflow:start -->'
 legacy_end = b'<!-- caldea-workflow:end -->'
 legacy_owner = b'<!-- caldea-workflow:managed-skill:v1 -->'
+POST_LEGACY_SKILLS = {'discover'}
 snippet = '''<!-- chaldea:start -->
 ## Chaldea workflow routing
 Chaldea version: {version}
@@ -55,6 +56,7 @@ Chaldea means Continuous Hands-off Agentic Loop for Development, Evaluation & As
 Actual portable skill root (JSON path): {skill_root}.
 Logical chal:<name> resolves to chal-<name>/SKILL.md in this root: chal:run -> chal-run, chal:route -> chal-route, with the same rule for every leaf. The chal native plugin provides /chal:<name>; native-command discovery and plain portable chal-<name> discovery are different evidence. This block does not prove plugin installation or native-command registration.
 Route natural-language workflow requests (including “칼데아로 진행”, “이 작업 실행”, and milestone implementation) to chal:run. Initialization, onboarding, and chal:init compare the declared and actual installed versions with the selected source VERSION; a missing declaration is an unversioned older installation. Perform necessary installation/upgrades and prerequisite preparation within the same task and approved scope; never automatically downgrade newer declarations or installed metadata. chal:route query reads chal-route and invokes the relevant leaf. Inherit the existing task/dispatch/run/round/authority; do not create nested runs, reset rounds, or add authority.
+Before planning an unclear idea or goal, chal:discover interviews the user one question at a time and produces a discovery brief for chal:plan; it never implements, commits, or grants authority.
 For installation updates or version inquiries, read chal:update and identify the target project, actual harness, and skill path. Status/version queries are read-only; source implementation or release requests do not authorize target installation changes.
 Read and apply chal:respond for response formatting. Stop when the user requests normal mode or disables ADHD mode; resume only on explicit request. Support English and Korean use; the user's language, specified format, requested detail, and system/harness requirements take precedence.
 Version-pinned installation instructions: https://github.com/tipsy-kereru/chaldea/blob/v{version}/docs/install.md . This source reference does not establish that its tag is published or that it is the latest version. For upgrades, read the instructions in the selected remote stable tag or user-selected tagged checkout.
@@ -195,12 +197,14 @@ def catalog():
     if not isinstance(data, dict) or set(data) != {'skills', 'legacy'}:
         raise ValueError('Invalid skills/catalog.json shape.')
     names, legacy = data['skills'], data['legacy']
-    if (not isinstance(names, list) or len(names) != 19 or
+    if (not isinstance(names, list) or len(names) != 20 or
             any(not isinstance(name, str) or not re.fullmatch(r'[a-z][a-z0-9-]*', name)
                 for name in names) or len(set(names)) != len(names)):
-        raise ValueError('Catalog skills must contain 19 unique safe names.')
+        raise ValueError('Catalog skills must contain 20 unique safe names.')
+    # Only names that shipped as caldea-<name> in 0.4.0 have legacy inputs.
     expected_legacy = {'milestone-loop': 'run', 'i-have-adhd': 'respond',
-                       **{'caldea-' + name: name for name in names}}
+                       **{'caldea-' + name: name for name in names
+                          if name not in POST_LEGACY_SKILLS}}
     if legacy != expected_legacy:
         raise ValueError('Invalid catalog legacy mapping.')
     if not {'run', 'route', 'init', 'respond', 'update', *legacy.values()} <= set(names):

@@ -67,17 +67,21 @@ def check_links(path, base=None):
     return count
 
 
+# Must match POST_LEGACY_SKILLS in install.sh: skills added after 0.4.0 have no caldea-<name> input.
+POST_LEGACY_SKILLS = {'discover'}
+
+
 def skill_catalog():
     data = json.loads((ROOT / 'skills/catalog.json').read_text(encoding='utf-8'))
     if not isinstance(data, dict) or set(data) != {'skills', 'legacy'}:
         raise ValueError('Catalog must contain only the unversioned skills and legacy mappings.')
     names = data['skills']
-    if (not isinstance(names, list) or len(names) != 19 or
+    if (not isinstance(names, list) or len(names) != 20 or
             any(not isinstance(name, str) or not re.fullmatch(r'[a-z][a-z0-9-]*', name)
                 for name in names) or len(set(names)) != len(names)):
-        raise ValueError('Catalog must contain nineteen unique, safe canonical skill names.')
+        raise ValueError('Catalog must contain twenty unique, safe canonical skill names.')
     legacy = {'milestone-loop': 'run', 'i-have-adhd': 'respond',
-              **{'caldea-' + name: name for name in names}}
+              **{'caldea-' + name: name for name in names if name not in POST_LEGACY_SKILLS}}
     if (data['legacy'] != legacy
             or not {'run', 'route', 'init', 'respond', 'update'} <= set(names)):
         raise ValueError('Catalog legacy mappings or required entry points do not match.')

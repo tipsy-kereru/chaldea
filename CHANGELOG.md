@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.0 - 2026-11-11 (source, not yet published)
+
+### Discovery interview
+
+- Add `chal:discover`, an early-stage interview skill. It researches the project first, asks one question at a time, pushes vague answers toward specific evidence, takes a position on each answer, confirms numbered premises, compares a minimal and a target approach, and records an approved discovery brief for `chal:plan`.
+- Combine product questions (demand, status quo, first user, narrowest version, observation, durability), selected by product stage, with technical questions (outcome and non-goals, constraints, reuse, DoD, authority, risk and revert). Build mode replaces product diagnosis with generative exploration for prototypes, learning, and infrastructure.
+- Keep the hard gate: discover never implements, scaffolds, commits, installs, or sends; it creates no run or round, and an approved brief is planning input, not authority. The brief is saved only with write approval.
+- Route unclear-goal and "interview me" requests to discover, let the `chal:run` scope phase and `chal:plan` consume its brief, and expand the package, installer, and verifier inventory to twenty skills. `discover` has no `caldea-` legacy input because it never shipped under that name.
+- Adapt ideas from gstack `office-hours` at revision `f0cd9f8c4b453c1eadd714e4149174ee01179eae` (MIT) in original wording, without upstream text, scripts, telemetry, or state stores.
+
 ## 0.5.0 - 2026-11-05 (source, not yet published)
 
 ### Product and invocation
