@@ -1,7 +1,7 @@
 ---
 name: update
 description: "Inspect installed Chaldea versions read-only or upgrade explicitly approved targets from pinned source, comparing versions before same-scope migration and separating portable checks, native discovery, and new-session loading without automatic downgrade."
-metadata: {"version": "0.6.2"}
+metadata: {"version": "0.7.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -9,7 +9,7 @@ metadata: {"version": "0.6.2"}
 
 Invocation: logical `chal:update`; native `/chal:update`; portable `chal-update`. Accept English and Korean requests. Select the user's explicit response language, otherwise the current request's language; preserve machine fields and identifiers.
 
-This skill is not an update daemon, hook, or new CLI. Installed `metadata.version` and the [0.6.2 installation reference](https://github.com/tipsy-kereru/chaldea/blob/v0.6.2/docs/install.md#0-version-pinned-installation-and-upgrades) prove neither the latest release nor publication of v0.6.2. Use actual selected remote-tag/checkout instructions. Approved local development source is not a published release.
+This skill is not an update daemon, hook, or new CLI. Installed `metadata.version` and the [0.7.0 installation reference](https://github.com/tipsy-kereru/chaldea/blob/v0.7.0/docs/install.md#0-version-pinned-installation-and-upgrades) prove neither the latest release nor publication of v0.7.0. Use actual selected remote-tag/checkout instructions. Approved local development source is not a published release.
 
 ## Request and authority
 
@@ -21,7 +21,7 @@ Before changing names or paths, compare the managed AGENTS declaration, all actu
 
 Approval does not include new MCP/hooks/servers, switching plugin/portable mode, global authentication/external settings, provider transfer, or automatic merge. Reuse existing approved SSH/HTTPS GitHub authentication without inspecting/outputting keys/tokens.
 
-At a version check, follow the [optional Ponytail companion check](https://github.com/tipsy-kereru/chaldea/blob/v0.6.2/docs/install.md#ponytail-companion-check) (or the same section in the selected checkout), reusing comparisons less than a week old. Report per harness; do not install or upgrade Ponytail on Chaldea authority.
+At a version check, follow the [optional Ponytail companion check](https://github.com/tipsy-kereru/chaldea/blob/v0.7.0/docs/install.md#ponytail-companion-check) and, for an installed pstack, the [pstack companion check](https://github.com/tipsy-kereru/chaldea/blob/v0.7.0/docs/install.md#pstack-companion-check) (or the same sections in the selected checkout). Reuse unchanged comparisons less than a week old. Report the installed and candidate versions per harness; offer an update only for a confirmed older copy. Neither companion is installed or upgraded on Chaldea authority.
 
 ## 1. Select an actual release
 
@@ -46,7 +46,7 @@ git describe --tags --exact-match
 bash install.sh --version
 ```
 
-Compare the selected tag's peeled commit with HEAD; `describe` alone is insufficient when multiple tags share a commit. Confirm VERSION, selected tag, installer version, and every catalog skill's metadata; disagreement blocks writes. Read selected-checkout installation section 0, change record, VERSION, and actual installer/environment contract. Source metadata 0.6.2 does not create an unpublished tag. For an explicitly approved local source, record actual path/revision/dirty identity and apply the same checks without claiming a release. If private web docs cannot be read, use approved local checkout materials.
+Compare the selected tag's peeled commit with HEAD; `describe` alone is insufficient when multiple tags share a commit. Confirm VERSION, selected tag, installer version, and every catalog skill's metadata; disagreement blocks writes. Read selected-checkout installation section 0, change record, VERSION, and actual installer/environment contract. Source metadata 0.7.0 does not create an unpublished tag. For an explicitly approved local source, record actual path/revision/dirty identity and apply the same checks without claiming a release. If private web docs cannot be read, use approved local checkout materials.
 
 ## 3. Upgrade only the selected mode and scope
 
