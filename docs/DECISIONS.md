@@ -1,6 +1,6 @@
 # Chaldea decision record
 
-Decisions D001–D011 describe the authority and interfaces at the time of each decision. Old skill names, commands, version declarations and release details in those records are historical facts, not current invocation instructions. Current source behavior is governed by D012, D013, D014, D015, and the [installation guide](install.md).
+Decisions D001–D011 describe the authority and interfaces at the time of each decision. Old skill names, commands, version declarations and release details in those records are historical facts, not current invocation instructions. For current source behavior, see D012–D017 and the [installation guide](install.md).
 
 ## D001 — Seeded-document link verification boundary
 
@@ -138,3 +138,10 @@ Decisions D001–D011 describe the authority and interfaces at the time of each 
 - Status: **APPROVED**, 2026-11-26. The user requested periodic Ponytail version guidance for omp, Codex and Claude Code.
 - Decision: Use the existing version-check workflow, at most weekly, to compare installed versions with the upstream release. Document targeted marketplace commands in the [installation guide](install.md#ponytail-companion-check); apply them only within explicit Ponytail maintenance approval. Never downgrade a newer installation.
 - Boundary: No scheduler, new dependency or change to Chaldea authority, DoD or review. Codex hook trust remains a human decision.
+
+## D017 — Optional pstack installation and helper lookup
+
+- Status: **APPROVED**, 2026-11-27. The user requested an opt-in companion at init and access to installed helpers from route and run leaves, without a second coordinator.
+- Evidence: `cursor/plugins` pstack `0.15.48`, MIT; [standalone mirror `backnotprop/pstack` at `c81f1bf`](https://github.com/backnotprop/pstack/tree/c81f1bf680803f9e3f0cade6adb62593f43fb61f). The mirror README, manifests, `poteto-mode/SKILL.md`, `worker.md`, playbooks and helper files distinguish full-set dependencies, standalone skills, role defaults and delivery steps.
+- Decision: Extend D009 from adapting routing ideas to consulting a separately installed index and executing a bounded helper step. Its ban on importing model settings, automation or authority stands. [Init](../skills/init/SKILL.md#optional-pstack-companion) records a decline for the selected harness in `<project>/CHALDEA-INIT.md`, outside installer-managed files. A later setup asks once if it cannot read a matching decline. [Route](../skills/route/SKILL.md#optional-pstack-helper-lookup) and run keep Chaldea's roles, dispatch contract, rounds, review and DoD. Follow D016's dated comparison and separate update approval.
+- Verification boundary: `0.7.0` changes instructions, not the installer, catalog or required checks. Package and isolated Chaldea installation checks require no pstack. Reading pinned source and CLI help is not evidence that pstack was installed, loaded or exercised in any live harness.

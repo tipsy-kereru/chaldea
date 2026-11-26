@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0 - 2026-11-27 (source, not tagged)
+
+- `chal:init` detects pstack in the selected harness, offers a scoped installation, remembers declines and reports the installed version. Updates follow the optional Ponytail cadence and require pstack-specific approval. See the [installation choices](docs/install.md#pstack-companion-check).
+- `chal:route` and run leaves may use installed `poteto-mode` as a [helper index](skills/route/SKILL.md#optional-pstack-helper-lookup). Chaldea retains the only coordinator, authority gates, review rounds and DoD. No new packaged skill, installer action or pstack dependency.
+
 ## 0.6.2 - 2026-11-26 (source, not tagged)
 
 ### Optional companion

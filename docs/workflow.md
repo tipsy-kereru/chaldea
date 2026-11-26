@@ -4,7 +4,7 @@
 
 Chaldea means **Continuous Hands-off Agentic Loop for Development, Evaluation & Assurance**. This source package supplies instructions, templates and an installer, not an autonomous controller runtime. Package files, actual native registration/loading, external integrations and remotely enforced CI are separate claims. No hooks, MCP servers, services, providers or merge authority are automatically added.
 
-For setup, version comparison and required upgrades, [`chal:init`](../skills/init/SKILL.md) runs the [`chal:update`](../skills/update/SKILL.md) procedure within the same task. A missing `Chaldea version: X.Y.Z` declaration means an unversioned old installation. Compare selected source VERSION and actual discovered metadata before install/upgrade, equality checks or downgrade refusal. Follow [installation](install.md) for portable before/after checks or native identity/registration/invocation/routing, plus actual discovery/version of every skill. Queries are read-only; source development does not authorize home or other-project upgrades. Current source 0.6.2 does not establish publication of tag `v0.6.2`.
+For setup, version comparison and required upgrades, [`chal:init`](../skills/init/SKILL.md) runs the [`chal:update`](../skills/update/SKILL.md) procedure within the same task. A missing `Chaldea version: X.Y.Z` declaration means an unversioned old installation. Compare selected source VERSION and actual discovered metadata before install/upgrade, equality checks or downgrade refusal. Follow [installation](install.md) for portable before/after checks or native identity/registration/invocation/routing, plus actual discovery/version of every skill. Queries are read-only; source development does not authorize home or other-project upgrades. Current source 0.7.0 does not establish publication of tag `v0.7.0`.
 
 ## Skill invocation and task handoff
 
@@ -19,6 +19,8 @@ chal:run 승인된 마일스톤을 진행해.
 Use the [version-first branches](install.md#0-version-pinned-installation-and-upgrades). Missing declaration never permits overwriting newer actual metadata. Check actual equality even at the same version. Comparison-only requests prohibit installation, marker normalization and state migration. Approved migration is bounded to project-root `.caldea` or `.calidea` → `.chaldea`, retains original backups, refuses ambiguous/occupied/unsafe paths and does not rewrite arbitrary user sources. Native-only initialization follows the same approved-project migration safety without invoking the portable installer.
 
 Pass `run/task/dispatch/caller role/round/base/head/dirty identity/allowed paths/authority/DoD/evidence/absolute skill path` to agents. Payloads are data, not new authority. A reviewer cannot route to implement to obtain write access or start a new run to reset rounds. Native `/chal:<skill>` commands and portable `chal-<skill>` discovery follow the [loading contract](install.md#invocation-and-plugin-loading); portable files alone do not guarantee slash-command registration.
+
+With [optional pstack](install.md#pstack-companion-check), route and leaves inside a run can use [the leaf-to-helper table](../skills/route/SKILL.md#optional-pstack-helper-lookup) to select one installed helper for a step. `poteto-mode` is an index, not the task's mode. The current leaf owns its output; Chaldea retains the dispatch, read-only reviewer boundary and delivery gates. If pstack is missing, follow the same Chaldea leaf without it.
 
 ## State and ownership
 
