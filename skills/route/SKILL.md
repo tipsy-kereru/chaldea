@@ -55,7 +55,7 @@ Select the Chaldea leaf **first**. Route or the assigned leaf may then read the 
 |---|---|
 | Discover, plan | `in-your-own-words`, `sharpen`, `reframe` for requested framing; `architect` for interface choices; `figure-it-out` for planning steps only, never its execution loop. No prototypes, worktrees or implementation in discovery. |
 | Investigate | `how` for mechanics, `why` for rationale, `recall` for approved project history. For `blast-radius`, a worker/verifier supplies any executable proof; investigation remains read-only. |
-| Implement, refactor | Read the relevant `principle-*` leaf on demand; `typescript-best-practices` for TS/TSX. |
+| Implement, refactor | Read the relevant `principle-*` leaf on demand; `typescript-best-practices` for TS/TSX. No principle, including `principle-never-block-on-the-human`, overrides a Chaldea approval gate. |
 | Debug | `tdd` for a requested or cheap local regression test. Use `bug-fix` for reproduction, `runtime-forensics` for a live symptom or `trace-forensics` for an existing capture, as recipes, not end-to-end playbooks. |
 | Verify | `benchmark-checklist` for measured results; `statechart` for a TLA+ model. `create-verification-skill`, `maintain-verification-skill`, `create-formal-verification-skill` and `maintain-formal-verification-skill` author or change verification artifacts: use only with that write scope. |
 | Review, review-triage | Assess existing `interrogate` repro evidence read-only. An authorized worker/verifier produces repros or arena worktrees; `no-comments` edits belong to a write-authorized worker before review. Neither helper returns Chaldea's independent verdict. |
