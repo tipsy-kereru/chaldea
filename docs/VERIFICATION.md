@@ -482,3 +482,10 @@ OMP 18.17.0 used existing model `openai-codex/gpt-6.1-sol` with `--no-session --
 - Independent review round 1: CHANGES_REQUESTED with INST-001 (a tab byte corrupted a path in D015), INST-002 (no downgrade test for the prose branch), INST-003 (missing verification entry). All fixed and re-verified with the results above.
 - Independent review round 2: PASS, no outstanding findings.
 - Testing / Risk / How to revert: checks above. The relaxation is limited to two legacy labels and still fails closed otherwise; live harness discovery after installation is verified separately. Revert by restoring `install.sh`, `scripts/test_install.py` and docs to `47916de`.
+
+## 2026-11-26 — 0.6.2 optional Ponytail companion guidance
+
+- Scope: [D016](DECISIONS.md#d016--optional-ponytail-companion-checks). Add read-only comparison and separately approved install/upgrade instructions; no Chaldea installer or catalog change.
+- Read-only evidence: `gh release view -R DietrichGebert/ponytail --json tagName` returned `v5.3.3`. `omp plugin list`, `codex plugin list --marketplace ponytail --json` and `claude plugin list` each returned installed version 5.3.3 (all exit 0). The unfiltered Codex list timed out; the scoped JSON query returned the installed entry and source. omp's targeted upgrade dry-run reported 5.3.3 → 5.3.3 without applying it.
+- Testing: In WSL Ubuntu 24.04, `python3 scripts/verify.py` exited 0 (29 deliverables, 246 package links, 20 skills, manifests and seeded hashes). `python3 scripts/test_install.py` exited 0 (53 tests run, one native-Windows junction test skipped), including isolated installs and upgrades with `--skills-dir`.
+- Risk / How to revert: The live inventory does not exercise installation, hook trust or new-session activation. Revert the 0.6.2 source commit to remove the guidance and restore the preceding version; no home installation was changed.

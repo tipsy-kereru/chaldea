@@ -132,3 +132,9 @@ Decisions D001–D011 describe the authority and interfaces at the time of each 
 - Status: **APPROVED**, 2026-11-11. While installing 0.6.0 into approved projects, `E:\development\patrick-bateman` and `E:\development\trader-skill` failed preflight with exit 2: their 0.3.0 blocks read `패키지 버전: 0.3.0. Caldea 설치 갱신…` on one line. The user approved fixing the installer, publishing 0.6.1 (commit, tag, push) and then installing into those projects.
 - Decision: For the legacy labels `패키지 버전:` and `패키지 소스 버전:` only, read `X.Y.Z` when it is followed by a period, whitespace and prose. All other declaration rules, downgrade refusal and the single-declaration requirement are unchanged; anything else that does not parse still fails closed.
 - Exclusions: No change to marker handling, migration scope, backups or authority. Projects remain uncommitted after installation; committing them needs separate approval.
+
+## D016 — Optional Ponytail companion checks
+
+- Status: **APPROVED**, 2026-11-26. The user requested periodic Ponytail version guidance for omp, Codex and Claude Code.
+- Decision: Use the existing version-check workflow, at most weekly, to compare installed versions with the upstream release. Document targeted marketplace commands in the [installation guide](install.md#ponytail-companion-check); apply them only within explicit Ponytail maintenance approval. Never downgrade a newer installation.
+- Boundary: No scheduler, new dependency or change to Chaldea authority, DoD or review. Codex hook trust remains a human decision.

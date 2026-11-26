@@ -1,14 +1,14 @@
 # Installation instructions for the harness
 
-Use [`chal:init`](../skills/init/SKILL.md) for project setup, version comparison and any needed upgrade in the same task. [`chal:update`](../skills/update/SKILL.md) performs the upgrade step or a standalone version lookup. **Current source version is 0.6.1; this does not establish that remote tag `v0.6.1` is published or that a target installation has been loaded.** Preserve project authority, DoD, user files and external integrations. Chaldea expands to **Continuous Hands-off Agentic Loop for Development, Evaluation & Assurance**.
+Use [`chal:init`](../skills/init/SKILL.md) for project setup, version comparison and any needed upgrade in the same task. [`chal:update`](../skills/update/SKILL.md) performs the upgrade step or a standalone version lookup. **Current source version is 0.6.2; this does not establish that remote tag `v0.6.2` is published or that a target installation has been loaded.** Preserve project authority, DoD, user files and external integrations. Chaldea expands to **Continuous Hands-off Agentic Loop for Development, Evaluation & Assurance**.
 
 ## 0. Version-pinned installation and upgrades
 
 [VERSION](../VERSION) is canonical. The release-tag convention is `v<VERSION>`; read [CHANGELOG](../CHANGELOG.md) too. Compare installer output, all skill metadata, plugin metadata and target AGENTS declaration. Instructions in the selected checkout take precedence. Never substitute `main` for a stable release.
 
-The version-pinned repository documentation address is `https://github.com/tipsy-kereru/chaldea/blob/v0.6.1/docs/install.md`. It identifies the intended source version, **not a claim that the tag is already available**. Confirm publication before selecting a remote tag; use an explicitly approved local checkout for unpublished source.
+The version-pinned repository documentation address is `https://github.com/tipsy-kereru/chaldea/blob/v0.6.2/docs/install.md`. It identifies the intended source version, **not a claim that the tag is already available**. Confirm publication before selecting a remote tag; use an explicitly approved local checkout for unpublished source.
 
-Inside the **Chaldea-managed block** of AGENTS, put exactly one standalone `Chaldea version: X.Y.Z` line. This source declares `Chaldea version: 0.6.1`; future installs use the selected source's actual VERSION. The delimiters are `<!-- chaldea:start -->` and `<!-- chaldea:end -->`. Old `caldea-workflow` delimiters/ownership and `Caldea 버전:`, `패키지 버전:` or `패키지 소스 버전:` declarations are migration inputs only. Do not interpret unrelated application versions or numbers in URLs/examples as package versions. A missing declaration means **old installation, version unrecorded**; malformed markers and invalid/duplicate declarations are conflicts, not ordinary absence.
+Inside the **Chaldea-managed block** of AGENTS, put exactly one standalone `Chaldea version: X.Y.Z` line. This source declares `Chaldea version: 0.6.2`; future installs use the selected source's actual VERSION. The delimiters are `<!-- chaldea:start -->` and `<!-- chaldea:end -->`. Old `caldea-workflow` delimiters/ownership and `Caldea 버전:`, `패키지 버전:` or `패키지 소스 버전:` declarations are migration inputs only. Do not interpret unrelated application versions or numbers in URLs/examples as package versions. A missing declaration means **old installation, version unrecorded**; malformed markers and invalid/duplicate declarations are conflicts, not ordinary absence.
 
 `chal:init` prefers an explicit tag or approved local source. Otherwise it chooses a remote stable tag by numeric SemVer and fixes the target VERSION. If upgrade is needed, execute the update procedure in the same task rather than asking the user to invoke it again.
 
@@ -75,6 +75,21 @@ Serialize changes using **both** `.chaldea-install.lock` and the legacy interope
 
 The installer itself does not fetch remotes, install tools, register MCP/hooks/plugins/Orca, or change REVIEW, CI, CODEOWNERS or branch protection. `init` is an agent procedure that may install required tools only within separately approved scope; it is not equivalent to those installer features.
 
+### Ponytail companion check
+
+Ponytail is optional. It does not change Chaldea's authority, definition of done, or independent review requirements. Approval to update either package does not authorize changing the other.
+
+1. At a `chal:update` or version check, reuse the last dated Ponytail comparison if it is less than a week old; otherwise check once. This is a read-only check, not a scheduled job. Get the latest GitHub release tag with `gh release view -R DietrichGebert/ponytail --json tagName`. Use the inventory column below for each in-scope harness. Report harness, installed version, release tag and result (missing, older, current, newer or unknown). Compare semantic versions, not strings. Leave newer and matching installations alone; if the source or a version is unconfirmed, report unknown and do not write.
+2. Only a request to install, upgrade or keep Ponytail current authorizes the corresponding change in the named harness and scope. For its Node.js lifecycle hooks, confirm `node` is on the non-interactive shell's PATH. Verify the marketplace named `ponytail` comes from `DietrichGebert/ponytail`; add it only if missing. The examples below assume an approved user installation. Use only the named marketplace, and stop if its candidate differs from the selected release.
+
+| Harness | Read-only installed inventory | First install (add marketplace only if missing) | Upgrade an older installation |
+|---|---|---|---|
+| omp | `omp plugin list` | `omp plugin marketplace add DietrichGebert/ponytail`, then `omp plugin install ponytail@ponytail` | `omp plugin marketplace update ponytail`, then `omp plugin upgrade ponytail@ponytail --dry-run`; if the target matches, repeat without `--dry-run`. |
+| Codex | `codex plugin list --marketplace ponytail --json` (use the `installed` entry, not the catalog version) | `codex plugin marketplace add DietrichGebert/ponytail`, then `codex plugin add ponytail@ponytail` | `codex plugin marketplace upgrade ponytail` refreshes the snapshot; if the installed version is still older, run `codex plugin add ponytail@ponytail` from the refreshed marketplace. |
+| Claude Code | `claude plugin list` | `claude plugin marketplace add DietrichGebert/ponytail`, then `claude plugin install ponytail@ponytail` | `claude plugin marketplace update ponytail`, then `claude plugin update ponytail@ponytail`. |
+
+After a change, repeat the inventory and verify Ponytail loads in a new session. In Codex, the **human** must open `/hooks`, review and trust the two Ponytail lifecycle hooks, then start a new thread (restart the desktop app if used). An installed version is not proof that hooks are trusted or active. See the [upstream installation guide](https://github.com/DietrichGebert/ponytail/blob/main/INSTALL.md).
+
 ## Invocation and plugin loading
 
 | Mode | Files and invocation |
@@ -121,7 +136,7 @@ chal:route Prepare this project for first use of Chaldea.
 chal:init 버전 비교만 해줘. 설치·갱신·AGENTS 수정은 하지 마.
 ```
 
-`init` first reads project rules, actual harness and DoD; compares AGENTS declaration (missing means unversioned old installation), discovered metadata and selected source VERSION; then decides initialization/upgrade within the same task. Do not pin future targets permanently to 0.6.1 or automatically downgrade newer installations. Distinguish missing declaration from actual file age/drift in the report.
+`init` first reads project rules, actual harness and DoD; compares AGENTS declaration (missing means unversioned old installation), discovered metadata and selected source VERSION; then decides initialization/upgrade within the same task. Do not pin future targets permanently to 0.6.2 or automatically downgrade newer installations. Distinguish missing declaration from actual file age/drift in the report.
 
 1. **Observe environment and memory readiness:** OS, package manager, Bash 3.2+/Python 3.9+, relevant Git and harness executable/version/features. Always inspect ai-memory as the default task/session memory; its absence does not block unrelated work. Mnemosyne is optional for deliberate graph work, not a coding prerequisite. Inspect Orca/browser only when required.
 2. **Fix approved installation scope:** Reuse configuration; install only missing required tools using official instructions and a reviewed fixed version for the platform. Do not ask for observable facts. Batch real authority/cost decisions such as user/system paths, new MCP/hooks, provider transmission, accounts or global settings. Silence is not consent.

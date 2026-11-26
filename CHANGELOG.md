@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.2 - 2026-11-26 (source, not tagged)
+
+### Optional companion
+
+- Document how to check Ponytail across omp, Codex and Claude Code during version checks, at most weekly. Installation and upgrades require separate Ponytail approval; Codex hook trust remains a human step. See the [companion procedure](docs/install.md#ponytail-companion-check).
+
 ## 0.6.1 - 2026-11-11 (source, not yet published)
 
 ### Installer
