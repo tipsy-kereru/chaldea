@@ -6,7 +6,22 @@ Chaldea is a workflow skill package for coding agents. It connects an approved g
 
 The goal is fewer repeated instructions such as “continue,” not fewer quality checks. **Hands-off means working autonomously within an agreed scope:** the agent proceeds through ready work, while new permissions, unresolved risks, and decisions outside that scope remain explicit gates.
 
-**Source package: 0.7.0.** [VERSION](VERSION) is authoritative. A source version and a version-pinned URL do not prove that the corresponding release tag has been published or that an installed harness has loaded it. See the [changelog](CHANGELOG.md) and [installation guide](docs/install.md#0-version-pinned-installation-and-upgrades).
+**Source package: 0.8.0.** [VERSION](VERSION) is authoritative. A source version and a version-pinned URL do not prove that the corresponding release tag has been published or that an installed harness has loaded it. See the [changelog](CHANGELOG.md) and [installation guide](docs/install.md#0-version-pinned-installation-and-upgrades).
+
+## Index for agents
+
+| If you need | Read |
+|---|---|
+| Rules for working on this repository, or to install or upgrade Chaldea | [AGENTS.md](AGENTS.md) |
+| A one-page orientation for an agent or bot using Chaldea | [agent guide](docs/agent-guide.md) |
+| The skill inventory | [catalog](skills/catalog.json) |
+| The whole approved loop, or one skill chosen for a request | [run](skills/run/SKILL.md), [route](skills/route/SKILL.md) |
+| Roles, states, review rounds and report fields | [workflow](docs/workflow.md) |
+| Installation, version checks and upgrades | [installation guide](docs/install.md) |
+| Why a rule exists, and what was not adopted | [decisions](docs/DECISIONS.md) |
+| The order in which automation is trusted | [roadmap](docs/ROADMAP.md) |
+| What changed in each version | [changelog](CHANGELOG.md) |
+| Project AGENTS.md, PR and review templates | [templates](templates/AGENTS.md) |
 
 ## Why Chaldea
 
@@ -134,7 +149,7 @@ The default portable root is `~/.agents/skills/`; `--target claude` selects `~/.
 `chal:init` compares the selected source VERSION with both the managed project declaration and actual installed metadata. Successful setup records one line:
 
 ```text
-Chaldea version: 0.7.0
+Chaldea version: 0.8.0
 ```
 
 | Existing declaration | Init behavior |

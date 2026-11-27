@@ -494,3 +494,10 @@ OMP 18.17.0 used existing model `openai-codex/gpt-6.1-sol` with `--no-session --
 
 - [D017](DECISIONS.md#d017--optional-pstack-installation-and-helper-lookup) uses the mirror at `c81f1bf680803f9e3f0cade6adb62593f43fb61f`; `plugin.json` identifies pstack `0.15.48`. Inspected its install table, router, worker brief, playbooks and helper contracts, not a target installation.
 - `npx skills --help` (skills CLI `1.9.0`) confirmed `add <package>`, skill and agent selection, and that `--all` also selects all agents and skips confirmation. The guide uses interactive selection without that flag. Claude Code `2.1.318` plugin subcommand help confirmed marketplace source, `plugin@marketplace` and scope; the two slash forms come from the mirror README. No interactive installer prompt, plugin load, model setup or live helper execution was tested.
+
+## 2026-11-27 — Correction ladder, agent guide and LF checkout
+
+- Reproduction on this Windows PC (global `core.autocrlf=true`): a fresh clone of `d593758` with `-c core.autocrlf=true` checked out all 53 files as CRLF. In Git Bash, `./install.sh --check` exited 2 (`Source frontmatter/ownership/VERSION mismatch: run`) and `python3 scripts/verify.py` exited 1 (seeded hashes, frontmatter and `bash -n`). In WSL Ubuntu 24.04 on the same clone, `verify.py` also exited 1.
+- After adding `.gitattributes` (`* text=auto eol=lf`), a fresh `-c core.autocrlf=true` clone of the 0.8.0 commit checked out all files as LF. In Git Bash, `install.sh` into an empty skill root exited 0 and the following `--check` exited 0. `verify.py` there still exits 1 for one reason, `bash -n failed`: native-Windows Python hands bash a backslash path. That is a separate Windows-host limitation; in WSL `verify.py` and `test_install.py` exit 0.
+- A temporary edit removing the ROADMAP link from the README index made `verify.py` fail with `README agent index is missing a link to docs/ROADMAP.md`; it was reverted.
+- Risk / How to revert: the `.gitattributes` rule changes only checkout line endings; the repository already stored LF. Revert the 0.8.0 source commit to remove it. No installation in any harness or project was changed.

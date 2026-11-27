@@ -1,7 +1,7 @@
 ---
 name: review-eval
 description: "Design review evaluations from real missed defects, false positives, intended behavior, and clean changes; execute only within approved budgets with blinded inputs separated from labels, reporting harmful fix suggestions and limits."
-metadata: {"version": "0.7.0"}
+metadata: {"version": "0.8.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 

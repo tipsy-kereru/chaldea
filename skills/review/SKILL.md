@@ -1,7 +1,7 @@
 ---
 name: review
 description: "Independently review intent, diff, and related code read-only at the same base/head/dirty identity; report evidence-backed defects findings-first while preserving project criteria and re-review scope."
-metadata: {"version": "0.7.0"}
+metadata: {"version": "0.8.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 

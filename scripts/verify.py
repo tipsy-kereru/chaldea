@@ -13,7 +13,13 @@ ROOT = Path(__file__).resolve().parents[1]
 DELIVERABLES = [
     'README.md', 'docs/00-research.md', 'docs/ROADMAP.md',
     'docs/install.md', 'docs/workflow.md', 'templates/AGENTS.md',
-    'skills/catalog.json', 'skills/respond/LICENSE', 'install.sh',
+    'skills/catalog.json', 'skills/respond/LICENSE', 'install.sh', 'docs/agent-guide.md',
+]
+# README's agent index must link each of these; link existence is checked below.
+README_INDEX = [
+    'AGENTS.md', 'docs/agent-guide.md', 'skills/catalog.json', 'skills/run/SKILL.md',
+    'skills/route/SKILL.md', 'docs/workflow.md', 'docs/install.md', 'docs/DECISIONS.md',
+    'docs/ROADMAP.md', 'CHANGELOG.md', 'templates/AGENTS.md',
 ]
 
 
@@ -143,6 +149,8 @@ def main():
         path = ROOT / name
         if not path.is_file() or len(path.read_text(encoding='utf-8').strip()) < 100:
             errors.append(f'Missing deliverable or fewer than 100 characters: {name}')
+    indexed = {urlsplit(target).path for target in links((ROOT / 'README.md').read_text(encoding='utf-8'))}
+    errors += [f'README agent index is missing a link to {name}' for name in README_INDEX if name not in indexed]
     manifest = json.loads((ROOT / 'scripts/source-manifest.json').read_text())
     for item in manifest['seeded']:
         path = ROOT / item['path']
