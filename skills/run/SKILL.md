@@ -1,7 +1,7 @@
 ---
 name: run
 description: "Coordinate approved Chaldea work through context, planning, implementation, verification, authorized commit/PR, at most three independent-review rounds, CI/risk/recovery gates, and the next approved dependency node under one coordinator."
-metadata: {"version": "0.7.0"}
+metadata: {"version": "0.8.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -70,7 +70,7 @@ Workers save the following at the approved absolute report path; reviewers retur
 - Issue/milestone/task_id/dispatch_id/run/round, cwd, branch/base/head SHA, relevant dirty hash.
 - Change summary/file list/save completion/report time; actual `git diff --stat`. If empty after commit, say so and add `git diff <base>...HEAD --stat`.
 - Key-file mtimes: macOS `stat -f '%Sm %N' <files>`, Linux `stat -c '%y %n' <files>`, or actual supported-tool output on other systems; content hashes and observed revision.
-- Mandatory verification commands/cwd/exits/actual results/log paths/non-execution; Testing, Risk, How to revert.
+- Mandatory verification commands/cwd/exits/actual results/log paths/non-execution; Testing, Risk, How to revert, Promotions.
 - Reviewer verdict/observation time/reviewed identity or non-execution, finding disposition, residual risks/blockers/next action.
 - context_start/context_end/report paths, exact session-finalization/handoff state, and approved Slack receipt or unsent status.
 
@@ -104,7 +104,7 @@ For stale handles, find the new handle for the same pane/leafId via terminal lis
 
 With sending approval, a channel, and connection, send phase completions, blockers/recovery, termination, and five-minute active-work heartbeats. Include only milestone/phase/elapsed/check summary/commit or PR/blocker/next action. Deduplicate by `run/task/phase/revision/round`, heartbeat window, and receipt; after timeout inspect receipts before resending. If unconfigured/failed, retain a local unsent draft; mandatory reporting DoD blocks completion.
 
-At completion distinguish approved results from unfinished PR/merge/loading. Update docs/handoff state/PASS identity/queue and start only the next approved dependency node. Repeated findings may inform regression/lint/skill improvements. [review-eval](../review-eval/SKILL.md) requires separate approval/cases/budget; do not automatically run large evaluations inside this loop.
+At completion distinguish approved results from unfinished PR/merge/loading. Update docs/handoff state/PASS identity/queue and start only the next approved dependency node. Close with a Promotions record in the existing completion report: each [review-triage](../review-triage/SKILL.md) promotion as `done`, `proposed` or `none` with its reason; state an empty list rather than omitting it. [review-eval](../review-eval/SKILL.md) requires separate approval/cases/budget; do not automatically run large evaluations inside this loop.
 
 ## Provenance
 

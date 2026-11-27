@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0 - 2026-11-27 (source, not tagged)
+
+- Correction ladder: `chal:review-triage` records a promotion (architecture/API, type, lint/static check, test, prose rule, or `none` with a reason) for blocking and repeated findings; `chal:run` closes with a Promotions record. The workflow, PR template and project AGENTS template align; `chal:implement` rejects a justifying comment in place of a root-cause fix. See [D018](docs/DECISIONS.md#d018--correction-ladder-and-mechanical-checks).
+- New [agent guide](docs/agent-guide.md) and an agent index in the README, checked by `scripts/verify.py`.
+- `.gitattributes` keeps LF on checkout, so Windows `core.autocrlf=true` no longer breaks `install.sh` or `scripts/verify.py`.
+
 ## 0.7.0 - 2026-11-27 (source, not tagged)
 
 - `chal:init` detects pstack in the selected harness, offers a scoped installation, remembers declines and reports the installed version. Updates follow the optional Ponytail cadence and require pstack-specific approval. See the [installation choices](docs/install.md#pstack-companion-check).

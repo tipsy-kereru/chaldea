@@ -26,6 +26,10 @@ Low risk or AI PASS does not grant commit, push, deployment or merge authority.
 
 For installation/upgrades, include actual files, original-state backups, selected skill root and harness-loaded state. Reverting source alone does not restore an installed package. Do not downgrade or perform destructive rollback without explicit approval. Project state migration is bounded to approved `.caldea`/`.calidea` → `.chaldea` inputs; do not rewrite arbitrary user source or configuration.
 
+## Promotions
+
+<Per blocking or repeated finding: ladder rung (architecture/API, type, lint/static check, test, prose rule), `done`/`proposed`/`none`, evidence or reason. Lint messages name the root-cause fix. Out-of-scope checks are proposed follow-ups.>
+
 ## Review
 
 <Reviewed head/base/dirty identity, round, verdict, disposition evidence for each finding ID and unresolved items>

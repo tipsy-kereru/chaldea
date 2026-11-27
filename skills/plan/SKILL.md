@@ -1,7 +1,7 @@
 ---
 name: plan
 description: "Break an approved goal into source-grounded work nodes, dependencies, executable DoD, and authority boundaries before implementation, debugging, refactoring, review, security, and recovery."
-metadata: {"version": "0.7.0"}
+metadata: {"version": "0.8.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 

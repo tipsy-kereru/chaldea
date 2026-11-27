@@ -1,6 +1,6 @@
 # Chaldea decision record
 
-Decisions D001–D011 describe the authority and interfaces at the time of each decision. Old skill names, commands, version declarations and release details in those records are historical facts, not current invocation instructions. For current source behavior, see D012–D017 and the [installation guide](install.md).
+Decisions D001–D011 describe the authority and interfaces at the time of each decision. Old skill names, commands, version declarations and release details in those records are historical facts, not current invocation instructions. For current source behavior, see D012–D018 and the [installation guide](install.md).
 
 ## D001 — Seeded-document link verification boundary
 
@@ -145,3 +145,12 @@ Decisions D001–D011 describe the authority and interfaces at the time of each 
 - Evidence: `cursor/plugins` pstack `0.15.48`, MIT; [standalone mirror `backnotprop/pstack` at `c81f1bf`](https://github.com/backnotprop/pstack/tree/c81f1bf680803f9e3f0cade6adb62593f43fb61f). The mirror README, manifests, `poteto-mode/SKILL.md`, `worker.md`, playbooks and helper files distinguish full-set dependencies, standalone skills, role defaults and delivery steps.
 - Decision: Extend D009 from adapting routing ideas to consulting a separately installed index and executing a bounded helper step. Its ban on importing model settings, automation or authority stands. [Init](../skills/init/SKILL.md#optional-pstack-companion) records a decline for the selected harness in `<project>/CHALDEA-INIT.md`, outside installer-managed files. A later setup asks once if it cannot read a matching decline. [Route](../skills/route/SKILL.md#optional-pstack-helper-lookup) and run keep Chaldea's roles, dispatch contract, rounds, review and DoD. Follow D016's dated comparison and separate update approval.
 - Verification boundary: `0.7.0` changes instructions, not the installer, catalog or required checks. Package and isolated Chaldea installation checks require no pstack. Reading pinned source and CLI help is not evidence that pstack was installed, loaded or exercised in any live harness.
+
+## D018 — Correction ladder and mechanical checks
+
+- Status: **APPROVED**, 2026-11-27. The owner asked for the talk's main idea to be reflected in Chaldea, with an agent guide, a README index and a version bump.
+- Source: Lauren Tan, "All Code Is Slop (Except Mine)", AI Engineer, 2026-11-14, <https://www.youtube.com/watch?v=O_zcc6Xl12g>. The ordered ladder (architecture, types, lint, test, docs) comes from pstack's `correct` skill (local mirror, plugin `0.15.48`), not from the talk. Ideas are restated in original wording; no upstream text is copied, the same boundary as D009 and D017.
+- Taken: Turn a correction into a deterministic check or an architecture/API change rather than another prose rule. Promotion records for blocking or repeated findings in [review-triage](../skills/review-triage/SKILL.md), closed out in the [run](../skills/run/SKILL.md) completion report. A lint message names the root-cause fix. Add the check against new occurrences before cleaning old ones. A comment is not a substitute for the root-cause fix. The project template prefers mechanical checks over rule lines or memory entries. The [agent guide](agent-guide.md) records the codebase-as-input, verification-artifact, Feature Map, optional property-testing/model-checking and inner-before-outer-loop points; the last follows the [ROADMAP](ROADMAP.md) stage order.
+- Not taken: The blanket ban on comments; auto-merge without the stage-3 conditions; a custom framework or runtime; PR volume as a quality measure. Formal methods stay optional and experimental.
+- Boundary: No new skill, hook, runtime or role authority. A promotion outside approved scope is a proposed follow-up. Single coordinator, read-only independent review, the three-round cap and same-revision evidence are unchanged.
+- Applied to this repository: `.gitattributes` (`* text=auto eol=lf`) replaces a note about Windows `core.autocrlf=true` checkouts failing `install.sh` and `scripts/verify.py`; evidence is in [VERIFICATION](VERIFICATION.md).

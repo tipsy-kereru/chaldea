@@ -1,7 +1,7 @@
 ---
 name: discover
 description: "Interview the user before planning: challenge the problem, demand, constraints, and completion criteria one question at a time, compare approaches, and produce an approved discovery brief for plan without implementing anything."
-metadata: {"version": "0.7.0"}
+metadata: {"version": "0.8.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
