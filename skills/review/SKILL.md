@@ -1,7 +1,7 @@
 ---
 name: review
 description: "Independently review intent, diff, and related code read-only at the same base/head/dirty identity; report evidence-backed defects findings-first while preserving project criteria and re-review scope."
-metadata: {"version": "0.8.0"}
+metadata: {"version": "0.8.1"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -17,6 +17,7 @@ Read [context](../context/SKILL.md), reuse a valid same-task record or establish
 
 1. Read approved goals/non-goals/DoD, baseline revision, relevant tests, and project defect criteria. If optional REVIEW.md exists, explicitly read the **actually applicable criteria copy/path/revision** and attach it to the brief. Do not assume every harness loads it automatically. A managed service using the base/default copy does not automatically apply a PR's new criteria to that same PR. Criteria documents grant neither execution nor merge authority.
 2. Record observation time, base/head SHA, relevant dirty-diff hash, and supplied verification identity. Read intent and related existing code/callers/contracts as well as the same-snapshot diff. Unclear save stability or identity requires a deferred verdict/BLOCKED reason.
+   Apply [verify’s per-condition evidence rule](../verify/SKILL.md#verdict-and-return) to the supplied results before issuing a verdict.
 3. Define defects by **actual triggering conditions, user/operational impact, and source evidence**. Do not extend rounds for taste, naming, or unsupported inference. In Chaldea-like packages inspect documentation/implementation command mismatches, incorrect skill/AGENTS routing, VERSION/metadata/install-link mismatches, unowned-file/authority violations, weakened checks, and unauthorized installation/transfer/merge instructions. Markdown can change execution and authority; `.md` is not inherently low-risk.
 4. Protect verification criteria for every change: removed/skipped checks, weaker assertions, lower thresholds, suppressions, empty catches/stubs. Compare legitimate requirements changes or removal of unnecessary checks with approval and replacement evidence. Relaxation that hides failure requires REQUEST CHANGES. Attach [security-review](../security-review/SKILL.md) in the same round for trust-boundary changes; compare performance claims with same-condition measurements.
 5. First review covers complete intent/diff/related code. Re-review focuses on **fix diff, changed impact, and existing open findings**, including callers/contracts rather than mechanically reading only the diff. Do not repeat evidence-resolved findings without a new condition/impact; link new evidence to the existing ID. State the class and affected scope when the same defect appears in multiple places.

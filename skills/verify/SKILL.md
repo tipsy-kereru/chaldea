@@ -1,7 +1,7 @@
 ---
 name: verify
 description: "Collect mandatory project DoD and actual functional, visual, security, and performance evidence at a fixed base/head/dirty identity; distinguish observed PASS from failures, non-execution, and environment limits."
-metadata: {"version": "0.8.0"}
+metadata: {"version": "0.8.1"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -16,7 +16,7 @@ Read [context](../context/SKILL.md), reusing a valid same-task record or establi
 1. Read mandatory project AGENTS/brief DoD, baseline-revision check configuration, and impact scope. Pin each command's cwd/expected exit/required environment/evidence location and base/head/relevant dirty hash. Do not reconfirm user-reported failures; collect post-fix regression evidence.
 2. The authorized verifier checks file existence, required changes, diff/stat, `git diff --check`, and key-file mtime/hash. The coordinator's independent disk gate requires two stable observations five seconds apart before assigning review. Do not mix logs from changing files or different heads.
 3. Actually execute required typecheck/test/build and affected regressions. Record command, cwd, start/end identity, exit, actual summary, and log path. Zero tests, success without logs, mandatory SKIP, or an unobserved exit is not PASS. Missing required environment/device/service means BLOCKED. Fixture success does not prove actual application/installation/service behavior.
-4. Exercise behavior/UI through the Feature Map's entry route, prerequisite state, related code, reproduction commands, and expected results. Visual requirements need actual rendered/screen evidence. Graphs, static code, and DOM text alone do not establish screen/layout/E2E completion.
+4. For applicable behavior/UI requirements, exercise the Feature Map's entry route, prerequisite state, related code, reproduction commands, and expected results. Visual requirements need actual rendered/screen evidence. Graphs, static code, and DOM text alone do not establish screen/layout/E2E completion.
 5. Protect criteria for every change: compare baseline/current check configuration for lower thresholds, removed mandatory checks, skipped/deleted tests, weaker assertions, new `type: ignore`/`eslint-disable`/`istanbul ignore`/`nosemgrep`/`gitleaks:allow`, and empty catches/stubs. Explain legitimate requirements changes with approval and replacement evidence; block relaxation that conceals failure. Do not lower criteria after execution to obtain PASS for the same task.
 6. For trust-boundary changes, execute worker-prepared misuse/permissions/input-size/resource-limit regressions and attach [security-review](../security-review/SKILL.md). Only for performance requirements/regressions, measure baseline/after under the same environment/data/cache/repetition budget, retaining per-run results and variation. Different conditions or differences within variation do not prove improvement. Sacrificing functionality/security/mandatory DoD is not a pass.
 7. When content/head/base/relevant dirty state changes, rerun affected checks and mandatory project DoD at the new identity. Never attach old success to a new revision. After three repetitions of the same failure or the agreed time budget, investigate/escalate rather than retry forever.
@@ -33,5 +33,7 @@ Higher-priority instructions, user selection, and required project browsers take
 - Report chosen tool/version/mode, connection/capability evidence, selection/switch reason, actual results, and unverified limits. Claim no speed/memory improvement without measurement. Reference: [Aside](https://docs.aside.com/help/developers), [Lightpanda](https://github.com/lightpanda-io/browser); installed help determines actual syntax.
 
 ## Verdict and return
+
+For each acceptance condition, record the expected outcome and the same-revision observation or artifact that directly tests it. Mark the condition verified only if they match, failed only if the evidence contradicts it, and **unverified** if direct evidence is missing. An unverified required condition blocks completion; it is not a demonstrated defect. Mark non-applicable conditions with the scope reason. A successful build verifies the build, not a required user-visible result; a docs-only correction with no visual requirement needs no UI evidence.
 
 Record `PASS | FAIL | BLOCKED`, verification identity, each actual command/cwd/exit/log, unexecuted work/failures/risks, `check / applicability and reason / evidence / residual risk`, Testing/Risk/How to revert, and `context_end` in the existing report. Verification PASS is not independent review, CI, human approval, PR/merge, or actual harness-load success. The run coordinator decides the next transition.

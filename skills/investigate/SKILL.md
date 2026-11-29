@@ -1,7 +1,7 @@
 ---
 name: investigate
 description: "Research code structure, callers, state, failure causes, and alternatives read-only, reporting current source evidence and uncertainty for explanation-only, no-edit, and cause-analysis requests."
-metadata: {"version": "0.8.0"}
+metadata: {"version": "0.8.1"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 

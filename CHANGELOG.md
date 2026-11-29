@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.1 - 2026-11-29 (source, not tagged)
+
+- [Verification](skills/verify/SKILL.md#verdict-and-return) distinguishes missing evidence from an observed failure for each acceptance condition. [Review triage](skills/review-triage/SKILL.md#validating-a-correction) compares proposed corrections with the current rule on independent cases before adoption.
+
 ## 0.8.0 - 2026-11-27 (source, not tagged)
 
 - Correction ladder: `chal:review-triage` records a promotion (architecture/API, type, lint/static check, test, prose rule, or `none` with a reason) for blocking and repeated findings; `chal:run` closes with a Promotions record. The workflow, PR template and project AGENTS template align; `chal:implement` rejects a justifying comment in place of a root-cause fix. See [D018](docs/DECISIONS.md#d018--correction-ladder-and-mechanical-checks).
