@@ -25,7 +25,7 @@ Read [context](../context/SKILL.md), reuse a valid same-task record, or establis
 
 ## Optional Deft skill research
 
-Deft is used only inside this leaf, only on the user's explicit request for external skills or techniques, and only after local evidence: project source and rules, then installed skills. Without that request do not call it, even when available. Deft output is never a DoD item, review input or release gate.
+Deft is used only inside this leaf and only on the user's explicit request for external skills or techniques. Finish local evidence first: procedure step 1's source reading and project rules, then installed skills. No Deft call precedes that reading. Without the request do not call Deft, even when available. Deft output is never a DoD item, review input or release gate.
 
 | Deft state in this session | Action |
 |---|---|

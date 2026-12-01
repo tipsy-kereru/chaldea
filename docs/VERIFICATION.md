@@ -501,3 +501,17 @@ OMP 18.17.0 used existing model `openai-codex/gpt-6.1-sol` with `--no-session --
 - After adding `.gitattributes` (`* text=auto eol=lf`), a fresh `-c core.autocrlf=true` clone of the 0.8.0 commit checked out all files as LF. In Git Bash, `install.sh` into an empty skill root exited 0 and the following `--check` exited 0. `verify.py` there still exits 1 for one reason, `bash -n failed`: native-Windows Python hands bash a backslash path. That is a separate Windows-host limitation; in WSL `verify.py` and `test_install.py` exit 0.
 - A temporary edit removing the ROADMAP link from the README index made `verify.py` fail with `README agent index is missing a link to docs/ROADMAP.md`; it was reverted.
 - Risk / How to revert: the `.gitattributes` rule changes only checkout line endings; the repository already stored LF. Revert the 0.8.0 source commit to remove it. No installation in any harness or project was changed.
+
+## 2026-12-01 — 0.9.0 optional Deft skill research
+
+- Scope: [D019](DECISIONS.md#d019--optional-deft-skill-research-in-plan). Base `origin/main` `cadd048` (0.8.0); open PR #4 claims 0.8.1, so this source takes 0.9.0. No installer, catalog or test change.
+- WSL Ubuntu 24.04 (Python 3.12.3, Bash 5.2.21), fresh clone of the branch: `bash -n install.sh` 0; `python3 scripts/verify.py` 0 (30 deliverables, 304 package links, 20 skills); `python3 scripts/test_install.py` 0 (53 tests, 1 skipped). Isolated upgrade with `--skills-dir`: 0.8.0 install 0, precheck 1, upgrade 0, postcheck 0; 20 `chal-*` skills at `metadata.version` 0.9.0; user AGENTS line preserved; block declares `Chaldea version: 0.9.0`; installed plan and init link each other's Deft sections as `chal-*` siblings.
+- Live scenarios: the portable install into a throwaway project's `.claude/skills`, run with `claude -p --model sonnet` (Claude Code 2.1.332) and no configuration change. Absent and offline used `--strict-mcp-config` with an empty config or a `deft` URL on a closed local port; denied omitted the Deft tools from `--allowedTools`.
+  - Init, Deft absent: reported not present from the tool list and emitted the one-line hint; no Deft call, question or write.
+  - Plan, present with explicit research request (6 runs): `search_skills` `accessible form validation`, then `get_skill`; cited `addyosmani/web-quality-skills` and `kemiljk/skills` as untrusted, mapped adopted patterns to DoD checks, installed nothing. In 4 runs Claude issued `search_skills` in the same turn as loading the skill and reading `index.html`, before the skill text was visible. The local-first sentence was tightened after the first 3 runs without changing that; a harness acting on the user's request before loading a skill is outside the skill's control.
+  - Plan, present without request: no Deft call.
+  - Plan, absent with request: `deft: absent`, gave the Claude Code row, finished the plan; no web search call.
+  - Plan, denied: one denied `search_skills`, `deft: denied`, asked for interactive approval, no retry or reinstall, finished the plan.
+  - Plan, offline: server status `failed`; `deft: disconnected`, suggested a reload, finished the plan.
+- Not exercised here: Codex, agy and OMP plan runs; their setup rows rest on the 2026-12-01 client-setup evidence cited in D019. This OMP session's own `list_topics` call returned the Deft topic list.
+- Risk / How to revert: instruction-only change; agent compliance is probabilistic. Revert the 0.9.0 commits. No harness configuration, profile or installation outside temporary directories was changed.
