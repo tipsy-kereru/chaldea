@@ -1,6 +1,6 @@
 ---
 name: investigate
-description: "First, load this skill and the context skill together; no source or artifact read before. Research code structure, callers, state, failure causes, and alternatives read-only, reporting current source evidence and uncertainty for explanation-only, no-edit, and cause-analysis requests."
+description: "First load this skill and the context skill together; no other read before. Read-only code research."
 metadata: {"version": "0.9.1"}
 ---
 <!-- chaldea:managed-skill:v1 -->

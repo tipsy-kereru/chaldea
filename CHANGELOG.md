@@ -3,7 +3,7 @@
 ## 0.9.1 - 2026-12-01 (source, not tagged)
 
 - `chal:investigate` may consult an already available `leanrea-static` skill, read-only, for questions about a provided local distributed artifact: file format, embedded versions, dependencies, provided license metadata or differences between builds. Source questions still use source/search/LSP. Without the skill, existing local read-only metadata tools or an `unknown` answer apply; inspection stays local and offline, with no installation, execution, modification or extraction of the artifact and nothing about it sent to an external service. Source and artifact evidence are cited separately, and missing metadata is never inferred from a filename or dependency declaration.
-- `chal:investigate` loads its context prerequisite together with the skill, before any source, artifact or helper-skill read. The instruction opens the skill `description`, because a harness can act before the skill body loads and omp shows only about the first 90 characters. See [D020](docs/DECISIONS.md#d020--optional-leanrea-static-artifact-metadata-in-investigate).
+- `chal:investigate` loads its context prerequisite together with the skill, before any source, artifact or helper-skill read. Its `description` is now that instruction plus "Read-only code research", within 100 characters: a harness can act before the skill body loads, and omp replaces longer descriptions with a model-written summary that dropped the order. See [D020](docs/DECISIONS.md#d020--optional-leanrea-static-artifact-metadata-in-investigate).
 
 ## 0.9.0 - 2026-12-01 (source, not tagged)
 
