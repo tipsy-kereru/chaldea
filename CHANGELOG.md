@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.0 - 2026-12-01 (source, not tagged)
+
+- Optional [Deft MCP](https://usedeft.dev/docs/mcp) skill research in `chal:plan`, used only when you ask for external skills and after local evidence, with generic queries; results are cited and validated in the project, never installed or executed. When Deft is absent, plan gives the setup commands for your harness once and continues; when it is disconnected or denied, plan suggests a reload or interactive approval. See [D019](docs/DECISIONS.md#d019--optional-deft-skill-research-in-plan).
+- `chal:init` adds one setup hint to its report when the session lacks Deft and holds the shared [setup reference](skills/init/SKILL.md#deft-setup-reference) for Claude Code, Codex, agy and OMP, including profile caveats and a `list_topics` smoke test. Nothing is registered automatically.
+
 ## 0.8.0 - 2026-11-27 (source, not tagged)
 
 - Correction ladder: `chal:review-triage` records a promotion (architecture/API, type, lint/static check, test, prose rule, or `none` with a reason) for blocking and repeated findings; `chal:run` closes with a Promotions record. The workflow, PR template and project AGENTS template align; `chal:implement` rejects a justifying comment in place of a root-cause fix. See [D018](docs/DECISIONS.md#d018--correction-ladder-and-mechanical-checks).

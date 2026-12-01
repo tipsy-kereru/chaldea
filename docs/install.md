@@ -1,14 +1,14 @@
 # Installation instructions for the harness
 
-Use [`chal:init`](../skills/init/SKILL.md) for project setup, version comparison and any needed upgrade in the same task. [`chal:update`](../skills/update/SKILL.md) performs the upgrade step or a standalone version lookup. **Current source version is 0.8.0; this does not establish that remote tag `v0.8.0` is published or that a target installation has been loaded.** Preserve project authority, DoD, user files and external integrations. Chaldea expands to **Continuous Hands-off Agentic Loop for Development, Evaluation & Assurance**.
+Use [`chal:init`](../skills/init/SKILL.md) for project setup, version comparison and any needed upgrade in the same task. [`chal:update`](../skills/update/SKILL.md) performs the upgrade step or a standalone version lookup. **Current source version is 0.9.0; this does not establish that remote tag `v0.9.0` is published or that a target installation has been loaded.** Preserve project authority, DoD, user files and external integrations. Chaldea expands to **Continuous Hands-off Agentic Loop for Development, Evaluation & Assurance**.
 
 ## 0. Version-pinned installation and upgrades
 
 [VERSION](../VERSION) is canonical. The release-tag convention is `v<VERSION>`; read [CHANGELOG](../CHANGELOG.md) too. Compare installer output, all skill metadata, plugin metadata and target AGENTS declaration. Instructions in the selected checkout take precedence. Never substitute `main` for a stable release.
 
-The version-pinned repository documentation address is `https://github.com/tipsy-kereru/chaldea/blob/v0.8.0/docs/install.md`. It identifies the intended source version, **not a claim that the tag is already available**. Confirm publication before selecting a remote tag; use an explicitly approved local checkout for unpublished source.
+The version-pinned repository documentation address is `https://github.com/tipsy-kereru/chaldea/blob/v0.9.0/docs/install.md`. It identifies the intended source version, **not a claim that the tag is already available**. Confirm publication before selecting a remote tag; use an explicitly approved local checkout for unpublished source.
 
-Inside the **Chaldea-managed block** of AGENTS, put exactly one standalone `Chaldea version: X.Y.Z` line. This source declares `Chaldea version: 0.8.0`; future installs use the selected source's actual VERSION. The delimiters are `<!-- chaldea:start -->` and `<!-- chaldea:end -->`. Old `caldea-workflow` delimiters/ownership and `Caldea 버전:`, `패키지 버전:` or `패키지 소스 버전:` declarations are migration inputs only. Do not interpret unrelated application versions or numbers in URLs/examples as package versions. A missing declaration means **old installation, version unrecorded**; malformed markers and invalid/duplicate declarations are conflicts, not ordinary absence.
+Inside the **Chaldea-managed block** of AGENTS, put exactly one standalone `Chaldea version: X.Y.Z` line. This source declares `Chaldea version: 0.9.0`; future installs use the selected source's actual VERSION. The delimiters are `<!-- chaldea:start -->` and `<!-- chaldea:end -->`. Old `caldea-workflow` delimiters/ownership and `Caldea 버전:`, `패키지 버전:` or `패키지 소스 버전:` declarations are migration inputs only. Do not interpret unrelated application versions or numbers in URLs/examples as package versions. A missing declaration means **old installation, version unrecorded**; malformed markers and invalid/duplicate declarations are conflicts, not ordinary absence.
 
 `chal:init` prefers an explicit tag or approved local source. Otherwise it chooses a remote stable tag by numeric SemVer and fixes the target VERSION. If upgrade is needed, execute the update procedure in the same task rather than asking the user to invoke it again.
 
@@ -105,6 +105,10 @@ After installation read the actual files in that harness: `<skill-root>/<name>/S
 
 For an installed copy, use the Ponytail cadence: reuse a dated comparison for the same harness, source and installation less than a week old; otherwise compare once with the candidate manifest from the same distribution. Only offer an update for a confirmed older version. Leave equal, newer and unknown versions alone. Upgrade only with separate pstack approval, in the same scope and route: target `pstack@cursor-plugins` for the plugin, or only the installed pstack skills for a portable install. Inspect current CLI help; never run a bulk update. Repeat the installed-file/version checks afterward. Nothing here schedules maintenance or blocks a Chaldea task.
 
+### Deft MCP companion
+
+Optional and used only by [`chal:plan`](../skills/plan/SKILL.md#optional-deft-skill-research) when the user explicitly asks for external skill research. [`chal:init`](../skills/init/SKILL.md#optional-deft-mcp) mentions it once when the selected harness lacks it. Per-harness user-scope commands, profile caveats and the `list_topics` smoke test are in the [Deft setup reference](../skills/init/SKILL.md#deft-setup-reference). `install.sh` never registers MCP servers.
+
 ## Invocation and plugin loading
 
 | Mode | Files and invocation |
@@ -151,7 +155,7 @@ chal:route Prepare this project for first use of Chaldea.
 chal:init 버전 비교만 해줘. 설치·갱신·AGENTS 수정은 하지 마.
 ```
 
-`init` first reads project rules, actual harness and DoD; compares AGENTS declaration (missing means unversioned old installation), discovered metadata and selected source VERSION; then decides initialization/upgrade within the same task. Do not pin future targets permanently to 0.8.0 or automatically downgrade newer installations. Distinguish missing declaration from actual file age/drift in the report.
+`init` first reads project rules, actual harness and DoD; compares AGENTS declaration (missing means unversioned old installation), discovered metadata and selected source VERSION; then decides initialization/upgrade within the same task. Do not pin future targets permanently to 0.9.0 or automatically downgrade newer installations. Distinguish missing declaration from actual file age/drift in the report.
 
 1. **Observe environment and memory readiness:** OS, package manager, Bash 3.2+/Python 3.9+, relevant Git and harness executable/version/features. Always inspect ai-memory as the default task/session memory; its absence does not block unrelated work. Mnemosyne is optional for deliberate graph work, not a coding prerequisite. Inspect Orca/browser only when required.
 2. **Fix approved installation scope:** Reuse configuration; install only missing required tools using official instructions and a reviewed fixed version for the platform. Do not ask for observable facts. Batch real authority/cost decisions such as user/system paths, new MCP/hooks, provider transmission, accounts or global settings. Silence is not consent.
