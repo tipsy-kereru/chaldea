@@ -90,7 +90,7 @@ ai-memory install-instructions --target <approved-project-file> --no-skills
 [Deft](https://usedeft.dev/docs/mcp) is a free, read-only directory of third-party agent skills at `https://usedeft.dev/mcp`; it needs no account. Only [plan](../plan/SKILL.md#optional-deft-skill-research) uses it, on explicit request. It never affects readiness.
 
 1. Present means the selected harness session already exposes a named tool from server `deft`, such as `mcp__deft__list_topics` in Claude Code or `mcp__deft_list_topics` in OMP. A config entry alone means registered, not present. Inspect the session's tool list only: do not call Deft, probe the network or read other profiles during init.
-2. Report present, or add exactly this one line to the init report: “Optional: Deft MCP lets `chal:plan` search external skills when you ask; see the Deft setup reference in `chal:init`.” Init outputs nothing else about Deft: no setup command, table row or smoke test. Do not ask a question, record a decline, register the server, edit client configuration or repeat the hint in the same task.
+2. If present, the init report says `deft: present`. If not, the init report's entire Deft output is exactly this line, with no heading, status explanation, evidence, caveat or follow-up: “Optional: Deft MCP lets `chal:plan` search external skills when you ask; see the Deft setup reference in `chal:init`.” Never output setup commands, table rows or smoke tests in init. Do not ask a question, record a decline, register the server, edit client configuration or repeat the hint in the same task.
 
 #### Deft setup reference
 
