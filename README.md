@@ -6,7 +6,7 @@ Chaldea is a workflow skill package for coding agents. It connects an approved g
 
 The goal is fewer repeated instructions such as “continue,” not fewer quality checks. **Hands-off means working autonomously within an agreed scope:** the agent proceeds through ready work, while new permissions, unresolved risks, and decisions outside that scope remain explicit gates.
 
-**Source package: 0.9.0.** [VERSION](VERSION) is authoritative. A source version and a version-pinned URL do not prove that the corresponding release tag has been published or that an installed harness has loaded it. See the [changelog](CHANGELOG.md) and [installation guide](docs/install.md#0-version-pinned-installation-and-upgrades).
+**Source package: 0.9.1.** [VERSION](VERSION) is authoritative. A source version and a version-pinned URL do not prove that the corresponding release tag has been published or that an installed harness has loaded it. See the [changelog](CHANGELOG.md) and [installation guide](docs/install.md#0-version-pinned-installation-and-upgrades).
 
 ## Index for agents
 
@@ -149,7 +149,7 @@ The default portable root is `~/.agents/skills/`; `--target claude` selects `~/.
 `chal:init` compares the selected source VERSION with both the managed project declaration and actual installed metadata. Successful setup records one line:
 
 ```text
-Chaldea version: 0.9.0
+Chaldea version: 0.9.1
 ```
 
 | Existing declaration | Init behavior |

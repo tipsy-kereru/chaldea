@@ -1,7 +1,7 @@
 ---
 name: plan
 description: "Break an approved goal into source-grounded work nodes, dependencies, executable DoD, and authority boundaries before implementation, debugging, refactoring, review, security, and recovery. Load this skill before any requested external skill research: Deft calls wait for local reads, and unavailable Deft is noted once, never as a decision or rerun."
-metadata: {"version": "0.9.0"}
+metadata: {"version": "0.9.1"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
