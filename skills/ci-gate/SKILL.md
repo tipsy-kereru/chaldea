@@ -1,7 +1,7 @@
 ---
 name: ci-gate
 description: "Inspect mandatory CI, review, and human approvals at current PR head/base and applicable merge-group identity; block completion or merge for failed, missing, or stale gates without configuring external services."
-metadata: {"version": "0.8.0"}
+metadata: {"version": "0.9.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 

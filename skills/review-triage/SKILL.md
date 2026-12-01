@@ -1,7 +1,7 @@
 ---
 name: review-triage
 description: "Preserve finding IDs, discovery revisions, conditions, impact, source, and evidence while deciding fixed, false-positive, intended, or approved deferral; never waive blockers or mandatory DoD through deferral."
-metadata: {"version": "0.8.0"}
+metadata: {"version": "0.9.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -27,6 +27,12 @@ Read [context](../context/SKILL.md), reuse a valid same-task record or establish
 4. Thread closure, labels, or agreement alone are not resolution. **Unresolved blockers, unmet mandatory DoD, and missing required security evidence cannot be waived through approved-deferral wording.** Deferral approval grants no new commit/merge/install authority.
 5. Give every blocking finding, and every finding that repeats an earlier ID or condition, a **promotion** record. Pick the first rung that works, in this order: an architecture/API change that makes the mistake impossible; a type; a lint/static check; a test (regression or property); a prose rule; or `none` with a reason. A lint/static check's error message names the root-cause fix, not only the violation. Add the check that stops new occurrences first, then clean up existing occurrences or record what remains. Stay inside approved scope: a check outside it is recorded as `proposed` follow-up, never added silently. Prose is for judgment calls that no mechanical rung can express.
 6. Focus re-review on fix diff, changed impact, and existing open findings while including callers/contracts. Do not repeat disposed findings without new conditions/impact. Verify/review the changed base/head/dirty identity; PASS from another identity cannot close it.
+
+## Validating a correction
+
+For a verified failure, record the expected outcome, what happened instead, and the evidence in the finding. Derive a candidate in the form `WHEN <observable condition>, <action or judgment>`; missing evidence alone is not a failure to learn from. Prefer an existing mechanical check on the ladder above when it can express the correction. A candidate belongs in the promotion record, not automatically in project instructions or the owner’s memory.
+
+Before adopting a rule, use [review-eval’s bounded comparison](../review-eval/SKILL.md#execution-and-comparison) within its approval and data limits. Apply the current rule and the candidate to the **same independent cases**, none used to derive or tune the candidate. Include a case where the correction should apply and a counterexample where it should not. Record each expected judgment and both results. Adopt only within approved scope, with more correct judgments, no increase in either false completions or false blocks, and no safety or scope violation. Otherwise, including a tie or insufficient evidence, keep the current rule. This gate adapts the held-out comparison from [ARISE](https://arxiv.org/html/2611.23588v1), not its memory system.
 
 ## Return and transition
 
