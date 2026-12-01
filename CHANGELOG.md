@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `chal:investigate` may consult an already available `leanrea-static` skill, read-only, for questions about a provided local distributed artifact: file format, embedded versions, dependencies, provided license metadata or differences between builds. Source questions still use source/search/LSP. Without the skill, existing read-only metadata tools or an `unknown` answer apply; no installation, execution, modification or extraction of the artifact. Source and artifact evidence are cited separately, and missing metadata is never inferred from a filename or dependency declaration.
+
 ## 0.9.0 - 2026-12-01 (source, not tagged)
 
 - Optional [Deft MCP](https://usedeft.dev/docs/mcp) skill research in `chal:plan`, used only when you ask for external skills and after local evidence, with generic queries; results are cited and validated in the project, never installed or executed. When Deft is absent, plan gives the setup commands for your harness once and continues; when it is disconnected or denied, plan suggests a reload or interactive approval. See [D019](docs/DECISIONS.md#d019--optional-deft-skill-research-in-plan).
