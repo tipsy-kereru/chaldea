@@ -33,7 +33,7 @@ Read [context](../context/SKILL.md), reuse a valid same-task record or establish
 | Regression checks | Commands every kept change must pass, including the affected mandatory DoD |
 | Workload | Fixed input, data size and environment |
 
-Take values from the request, the approved brief and the source first. Ask for every missing input in **one** question, once; inside a run, ask through the coordinator. Never guess a metric, target, budget or regression check. Wording such as "until it is fast" is a missing budget, not a budget. If inputs are still missing, stop with `NEEDS_CONTEXT` and list them.
+Every input in the table is required; none is optional. Take values from the request, the approved brief and the source first. Ask for **all** missing inputs in **one** question, once, and list each of them; inside a run, ask through the coordinator. Never guess a metric, target, budget or regression check. Wording such as "until it is fast" is a missing budget, not a budget. If inputs are still missing, stop with `NEEDS_CONTEXT` and list them.
 
 ## 2. Sensitivity, then freeze
 
@@ -45,7 +45,7 @@ Then freeze the procedure and record it: command, cwd, environment, workload and
 
 ## 3. Baseline
 
-Measure the unchanged candidate N times under the frozen procedure. Record its revision identity, every run value, the median, the spread, the workload size and every error; a failed run is recorded, never dropped or silently replaced. The baseline needs N error-free readings: if any run errors or yields no metric, stop `BLOCKED` with the record, unless an approved procedure fix and a complete new baseline fit within the budget. Run the regression checks once; if they already fail, stop `BLOCKED`, because a regression could not be told apart. Only a complete baseline becomes the first current best.
+Measure the unchanged candidate N times under the frozen procedure. Record its revision identity, every run value, the median, the spread, the workload size and every error; a failed run is recorded, never dropped or silently replaced. The baseline needs N error-free readings from one uninterrupted series: if any run errors or yields no metric, stop `BLOCKED` with the record. The only recovery is an approved fix followed by a complete new baseline of N runs within the budget; a replacement or extra run never repairs a broken series, so never offer one. Run the regression checks once; if they already fail, stop `BLOCKED`, because a regression could not be told apart. Only a complete baseline becomes the first current best.
 
 ## 4. One hypothesis per attempt
 
