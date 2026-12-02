@@ -1,7 +1,7 @@
 ---
 name: security-review
 description: "Conditionally review trust-boundary changes in installers, updaters, auth, CI, sensitive data, external transfers, untrusted input, and prompt instructions read-only within the existing review round."
-metadata: {"version": "0.9.1"}
+metadata: {"version": "0.10.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -13,7 +13,7 @@ Read [context](../context/SKILL.md), reuse the same task's context or establish 
 
 ## Applicability
 
-Do not attach a separate security loop to every change. Apply when changing installer/updater behavior, file deletion/movement/overwriting, authentication/permissions, secrets/personal data, external providers/integrations, untrusted inputs, CI/runners/releases, or executable/authority instructions in skills/AGENTS/prompts. Markdown authority changes are included. Otherwise report the examined diff/contracts and why not applicable. Use the same round as general review; do not extend/reset the coordinator's three-round cap.
+Do not attach a separate security loop to every change. Apply when changing installer/updater behavior, file deletion/movement/overwriting, authentication/permissions, secrets/personal data, external providers/integrations, untrusted inputs, CI/runners/releases, or executable/authority instructions in skills/AGENTS/prompts. Markdown authority changes are included. Otherwise report the examined diff/contracts and why not applicable. Use the same round as general review; do not extend/reset the coordinator's [round limit](../run/SKILL.md#review-round-limit-and-convergence).
 
 ## Procedure
 

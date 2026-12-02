@@ -4,7 +4,7 @@
 
 Chaldea means **Continuous Hands-off Agentic Loop for Development, Evaluation & Assurance**. This source package supplies instructions, templates and an installer, not an autonomous controller runtime. Package files, actual native registration/loading, external integrations and remotely enforced CI are separate claims. No hooks, MCP servers, services, providers or merge authority are automatically added.
 
-For setup, version comparison and required upgrades, [`chal:init`](../skills/init/SKILL.md) runs the [`chal:update`](../skills/update/SKILL.md) procedure within the same task. A missing `Chaldea version: X.Y.Z` declaration means an unversioned old installation. Compare selected source VERSION and actual discovered metadata before install/upgrade, equality checks or downgrade refusal. Follow [installation](install.md) for portable before/after checks or native identity/registration/invocation/routing, plus actual discovery/version of every skill. Queries are read-only; source development does not authorize home or other-project upgrades. Current source 0.9.1 does not establish publication of tag `v0.9.1`.
+For setup, version comparison and required upgrades, [`chal:init`](../skills/init/SKILL.md) runs the [`chal:update`](../skills/update/SKILL.md) procedure within the same task. A missing `Chaldea version: X.Y.Z` declaration means an unversioned old installation. Compare selected source VERSION and actual discovered metadata before install/upgrade, equality checks or downgrade refusal. Follow [installation](install.md) for portable before/after checks or native identity/registration/invocation/routing, plus actual discovery/version of every skill. Queries are read-only; source development does not authorize home or other-project upgrades. Current source 0.10.0 does not establish publication of tag `v0.10.0`.
 
 ## Skill invocation and task handoff
 
@@ -36,12 +36,12 @@ stateDiagram-v2
     VerificationGate --> Commit: all required checks passed
     Commit --> PR: preparation commit fixed
     PR --> ReviewCycle: target head fixed
-    ReviewCycle --> Repair: changes needed and round < 3
+    ReviewCycle --> Repair: changes needed and a round remains
     Repair --> Revalidation: repairs saved
     Revalidation --> Repair: check failed
     Revalidation --> Commit: all required checks passed
     ReviewCycle --> CompletionDecision: final PASS on same head
-    ReviewCycle --> Escalation: no convergence in three rounds
+    ReviewCycle --> Escalation: no convergence at the round limit or a fixed defect recurs
     CompletionDecision --> NextMilestone: three-party evidence and authority confirmed
     NextMilestone --> MilestoneSelection: approved queue remains
     NextMilestone --> [*]: requested scope complete
@@ -76,7 +76,7 @@ Revision identity includes head SHA and relevant dirty-diff hash; without Git us
 | Commit | Valid gate result for identical content | Stage allowed files only. Use `feat(<milestone>): <summary>` or `docs(...)` in the project's approved language. Record branch/commit/base SHA |
 | PR | Preparation commit and push/PR permission | Create/update the same PR. Fix head SHA, CI, scope and check results |
 | Review cycle | Stable saves, CI and review head fixed | Read-only reviewer submits findings/verdict. First verdict is round 1; each repaired re-review increments the same round |
-| Repair | REQUEST CHANGES or CONDITIONAL PASS, round < 3 | Address only remaining items in BLOCKER → MAJOR → MINOR order; no unrelated changes |
+| Repair | REQUEST CHANGES or CONDITIONAL PASS, a round remains under the limit | Address only remaining items in BLOCKER → MAJOR → MINOR order; no unrelated changes |
 | Revalidation | Repairs saved with new disk evidence | Rerun affected checks and all mandatory DoD; then repair commit, same PR update and narrowed re-review |
 | Completion decision | Final PASS on the same head | Confirm three-party evidence, CI, documentation/handoff and authority. Merge only in approved stage 3; if merge is DoD, confirm merge SHA |
 | Next milestone | Completion record fixed | Update handoff/report/queue and proceed to the next authorized dependency node or finish |
@@ -156,7 +156,7 @@ Apply [`chal:run`](../skills/run/SKILL.md)'s checks inside the existing loop. Sp
 
 Add `check / applicability and reason / evidence / findings and residual risk` to worker reports and reviewer verdicts. Explain nonapplicability without unnecessary checks/questions. Missing mandatory evidence follows existing BLOCKED/repair handling. Unmeasured speed claims are static estimates (`not measured`) and do not satisfy mandatory performance DoD.
 
-Test deletion/suppression alone is not automatically a defect: obsolete-test removal or changed requirements can be justified. Do not lower criteria after failure just to pass. Worker repairs/removes ineffective optimization within authority and revalidates; reviewer never mutates, repairs or reverts. Same-head final PASS, maximum three rounds and external-operation permissions remain intact.
+Test deletion/suppression alone is not automatically a defect: obsolete-test removal or changed requirements can be justified. Do not lower criteria after failure just to pass. Worker repairs/removes ineffective optimization within authority and revalidates; reviewer never mutates, repairs or reverts. Same-head final PASS, the review round limit and external-operation permissions remain intact.
 
 These are natural-language checks, not installed automatic checkers or measured quality gains. Promote each blocking or repeated finding up the [correction ladder](agent-guide.md#where-a-correction-goes) (architecture, type, lint, test, then prose) and through the trust curve; a recorded `none` needs a reason. Adoption boundaries are recorded in [D003](DECISIONS.md).
 
@@ -166,9 +166,9 @@ These are natural-language checks, not installed automatic checkers or measured 
 
 Finding format: `ID / discovery revision / severity / file:line / trigger and impact / suggested repair / disposition / evidence`. [`chal:review-triage`](../skills/review-triage/SKILL.md) distinguishes repaired revision plus revalidation, concrete false-positive rebuttal, intent matching approved requirements and an accepted transfer with approver/reason/follow-up. Closed threads alone are not resolution. Transferring blockers/required DoD cannot create PASS.
 
-Verdicts: `PASS | CONDITIONAL PASS | REQUEST CHANGES`. Maximum **three rounds including the first verdict**. CONDITIONAL PASS requires repair, revalidation and final PASS. Re-review the changed diff, affected callers and unresolved findings. Integrate security findings in the same round; do not repeat disproved/resolved findings without evidence. Changed head, base or relevant dirty content requires fresh revision evidence but never resets the same milestone's round.
+Verdicts: `PASS | CONDITIONAL PASS | REQUEST CHANGES`. The [round limit](../skills/run/SKILL.md#review-round-limit-and-convergence) is **three rounds including the first verdict** by default; only a trusted request, an approved brief or the baseline project policy sets 1–5, the lowest wins, and the reviewed artifact never sets its own. Convergence means PASS on the unchanged candidate with no unresolved blocker or major. CONDITIONAL PASS requires repair, revalidation and final PASS. Re-review the changed diff, affected callers and unresolved findings. Integrate security findings in the same round; do not repeat disproved/resolved findings without evidence. Changed head, base or relevant dirty content requires fresh revision evidence but never resets the same milestone's round.
 
-After the third nonconverging round, escalate cause, attempts, last valid revision and required decision. Investigate/escalate the same repeated machine-gate failure after three occurrences or the pre-agreed investigation budget, and record the promotion that would stop it. Reviewer must not edit files, tests, memory or commits.
+In the final allowed round, complete only on PASS of the unchanged candidate with every remaining minor an approved deferral; CONDITIONAL PASS, an unresolved blocker or major, or a minor fix that changes the candidate escalates. Escalate cause, attempts, last valid revision and required decision at the limit, when a fixed defect recurs, or when the agreed time/cost budget runs out. Investigate/escalate the same repeated machine-gate failure after three occurrences or the pre-agreed investigation budget, and record the promotion that would stop it. Reviewer must not edit files, tests, memory or commits.
 
 ### Testing · Risk · How to revert
 

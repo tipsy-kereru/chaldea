@@ -209,14 +209,16 @@ class InstallContract(unittest.TestCase):
         self.assertEqual(before, self.snapshot())
 
     def test_post_legacy_name_directory_is_never_migrated(self):
-        # discover never shipped as caldea-discover, so even a managed-looking copy stays untouched.
-        path = self.skills / 'caldea-discover' / 'SKILL.md'
-        path.parent.mkdir(parents=True)
-        path.write_bytes(legacy_skill('caldea-discover'))
-        original = path.read_bytes()
+        # discover and hillclimb never shipped as caldea-<name>, so even a managed-looking copy stays untouched.
+        paths = [self.skills / f'caldea-{name}' / 'SKILL.md' for name in ('discover', 'hillclimb')]
+        for path in paths:
+            path.parent.mkdir(parents=True)
+            path.write_bytes(legacy_skill(path.parent.name))
+        originals = [path.read_bytes() for path in paths]
         self.run_install()
-        self.assertEqual(path.read_bytes(), original)
-        self.assertEqual(list(path.parent.glob('SKILL.md.bak-*')), [])
+        for path, original in zip(paths, originals):
+            self.assertEqual(path.read_bytes(), original)
+            self.assertEqual(list(path.parent.glob('SKILL.md.bak-*')), [])
         self.run_install('--check')
 
     def test_unmanaged_legacy_files_and_license_are_preserved(self):
@@ -417,7 +419,8 @@ class InstallContract(unittest.TestCase):
                     dict(CATALOG, skills=NAMES[:-1] + ['../escape']),
                     dict(CATALOG, skills=NAMES[:-1]),
                     dict(CATALOG, legacy={'milestone-loop': '../escape'}),
-                    dict(CATALOG, legacy=dict(CATALOG['legacy'], **{'caldea-discover': 'discover'}))]
+                    dict(CATALOG, legacy=dict(CATALOG['legacy'], **{'caldea-discover': 'discover'})),
+                    dict(CATALOG, legacy=dict(CATALOG['legacy'], **{'caldea-hillclimb': 'hillclimb'}))]
         for data in variants:
             with self.subTest(data=data):
                 (package / 'skills/catalog.json').write_text(json.dumps(data), encoding='utf-8')

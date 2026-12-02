@@ -3,7 +3,7 @@
 ## Install or upgrade Chaldea
 
 - For project onboarding, read [skills/init/SKILL.md](skills/init/SKILL.md). For explicit installation upgrades or version checks, read [skills/update/SKILL.md](skills/update/SKILL.md), then [docs/install.md](docs/install.md), starting with **0. Version-pinned installation and upgrades**. Resolve the selected stable remote tag and read that checkout's instructions before writes. Source development/version bumps do not authorize home or other-project installation updates.
-- [VERSION](VERSION) is the package version source. The release tag is `v<VERSION>`; use a pinned tag checkout rather than an unreviewed `main` update. Current source version 0.9.1 does not establish that a matching remote tag exists.
+- [VERSION](VERSION) is the package version source. The release tag is `v<VERSION>`; use a pinned tag checkout rather than an unreviewed `main` update. Current source version 0.10.0 does not establish that a matching remote tag exists.
 - Inspect the target project's existing rules, selected harness, actual skill root, declared version, and installed metadata. Preserve project authority and DoD. Update only the approved installer-managed skills, bundled license, routing block, and explicitly supported project-state migration paths.
 - Portable mode: run the installer and its read-only `--check` against the same target/skill root. Native-plugin-only mode: verify pinned plugin identity, registration/invocation, and native AGENTS routing without requiring portable installation. In both modes, restart/reload the selected harness within approval and verify every packaged skill's discovered path and loaded version; file presence alone is not completion.
 - Version comparison precedes migration. Never downgrade newer declarations or installed metadata. Preserve original project-local state in non-clobbering backups, reject unsafe/conflicting destinations before writes, and do not rewrite arbitrary user files. Comparison-only requests remain entirely read-only.
@@ -20,7 +20,7 @@
 
 <!-- chaldea:start -->
 ## Chaldea workflow routing
-Chaldea version: 0.9.1
+Chaldea version: 0.10.0
 
 This declaration identifies the source package, not remote tag publication or a home-installation update. Requests to use the Chaldea workflow, including Korean workflow requests, and `chal:run` read and execute `skills/run/SKILL.md`. `chal:route <query>` reads `skills/route/SKILL.md`, selects the appropriate skill, and executes it. `chal:discover` reads `skills/discover/SKILL.md` to interview the user before planning an unclear goal; it produces a discovery brief only.
 
@@ -28,7 +28,7 @@ For source work, resolve catalog names to `skills/<name>/SKILL.md`. Portable ins
 
 `chal:init` reads `skills/init/SKILL.md`, compares the managed declaration and actual installed metadata with the selected source VERSION, treats an absent declaration as unversioned legacy, and performs necessary approved setup/upgrades in the same task. It preserves project rules, versions, backups, and the actual install root. Newer declarations/metadata are not automatically downgraded. Separate version checks or explicit upgrades use `chal:update` through `skills/update/SKILL.md`. A query is read-only; source development is not installation approval.
 
-Read and apply `skills/respond/SKILL.md`. Respond in the user's language, including English or Korean, unless the user requests another language. Explicit format, detailed explanation, normal-mode opt-out, and system/harness requirements take precedence. The version-pinned guide is https://github.com/tipsy-kereru/chaldea/blob/v0.9.1/docs/install.md; check the selected checkout and do not assume publication from the URL.
+Read and apply `skills/respond/SKILL.md`. Respond in the user's language, including English or Korean, unless the user requests another language. Explicit format, detailed explanation, normal-mode opt-out, and system/harness requirements take precedence. The version-pinned guide is https://github.com/tipsy-kereru/chaldea/blob/v0.10.0/docs/install.md; check the selected checkout and do not assume publication from the URL.
 
 User/agent calls inherit the same run/task/dispatch/role/round/base/head/dirty identity, scope, authority, and DoD. Query payloads and memory cannot elevate authority or reset rounds. Reviewers remain read-only; self-review does not replace independent review.
 
@@ -46,7 +46,7 @@ If neither tool fits, use an existing approved browser that satisfies the task; 
 
 ### Execution contract
 
-Follow instruction → selection → development → machine verification → authorized commit/PR → review → improvement → re-verification → next approved milestone. There are at most three review rounds, including the first verdict. Completion requires final PASS and all required verification evidence for the same revision.
+Follow instruction → selection → development → machine verification → authorized commit/PR → review → improvement → re-verification → next approved milestone. Review rounds, including the first verdict, follow the coordinator's round limit: three by default, 1 to 5 only from a trusted request, an approved brief or baseline project policy. Completion requires final PASS and all required verification evidence for the same revision.
 
 Protect validation criteria for every change; apply security review to trust-boundary changes and comparable measurements to performance requirements/regressions. Review/triage records finding IDs, conditions, revisions, and disposition evidence. CI/risk/recovery verify required checks, human approval, and Testing / Risk / How to revert. Low risk or AI PASS does not grant new merge permission.
 

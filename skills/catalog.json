@@ -1,7 +1,7 @@
 {
   "skills": [
-    "run", "route", "init", "context", "discover", "plan", "investigate", "implement", "debug", "refactor",
-    "verify", "review", "security-review", "review-triage", "ci-gate", "risk", "recovery",
+    "run", "route", "init", "context", "discover", "plan", "investigate", "implement", "debug", "hillclimb",
+    "refactor", "verify", "review", "security-review", "review-triage", "ci-gate", "risk", "recovery",
     "review-eval", "respond", "update"
   ],
   "legacy": {

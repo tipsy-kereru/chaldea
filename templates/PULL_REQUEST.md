@@ -32,8 +32,8 @@ For installation/upgrades, include actual files, original-state backups, selecte
 
 ## Review
 
-<Reviewed head/base/dirty identity, round, verdict, disposition evidence for each finding ID and unresolved items>
+<Reviewed head/base/dirty identity, round and round limit with its source, verdict, disposition evidence for each finding ID and unresolved items>
 
-Final PASS must cover the same revision; the first review counts toward the maximum of three rounds. Human approval and required CI remain separate gates.
+Final PASS must cover the same revision; the first review counts toward the round limit (three unless a trusted source sets 1–5). Human approval and required CI remain separate gates.
 
 This is an optional Chaldea template. The installer does not overwrite a target project's PR template, REVIEW, CI or CODEOWNERS. English and Korean use are supported; the user's explicit language and format take precedence over this template's language.

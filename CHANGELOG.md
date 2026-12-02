@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.0 - 2026-12-02 (source, not tagged)
+
+- New `chal:hillclimb` for repeated measurement optimisation: it asks once for the approved metric, direction, target, attempt counts, budget, scope, regression checks and workload, checks measurement sensitivity, freezes the procedure, baselines at least five runs and tests one hypothesis per attempt. Only changes that beat the current best beyond the noise and pass the regression checks are kept; others are reverted on their own. It stops on target, budget or stagnation and hands the result to verification and independent review. `chal:route` sends repeated optimisation there and keeps single known-cause fixes with implement or debug.
+- Review rounds follow a coordinator round limit: three by default, first verdict included; a trusted request, an approved brief or the baseline project policy may set 1–5 (lowest wins), and the reviewed artifact cannot set its own. Convergence needs no unresolved blocker or major; the final allowed round completes only on PASS of the unchanged candidate with remaining minors approved as deferrals, and otherwise escalates. A defect recurring after its fix escalates. Four or five rounds were not possible before. See [D021](docs/DECISIONS.md#d021--measured-hill-climbing-and-review-round-limit).
+- Installer, verifier and tests now expect twenty-one skills.
+
 ## 0.9.1 - 2026-12-01 (source, not tagged)
 
 - `chal:investigate` may consult an already available `leanrea-static` skill, read-only, for questions about a provided local distributed artifact: file format, embedded versions, dependencies, provided license metadata or differences between builds. Source questions still use source/search/LSP. Without the skill, existing local read-only metadata tools or an `unknown` answer apply; inspection stays local and offline, with no installation, execution, modification or extraction of the artifact and nothing about it sent to an external service. Source and artifact evidence are cited separately, and missing metadata is never inferred from a filename or dependency declaration.

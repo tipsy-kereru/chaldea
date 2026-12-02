@@ -1,7 +1,7 @@
 ---
 name: review-triage
 description: "Preserve finding IDs, discovery revisions, conditions, impact, source, and evidence while deciding fixed, false-positive, intended, or approved deferral; never waive blockers or mandatory DoD through deferral."
-metadata: {"version": "0.9.1"}
+metadata: {"version": "0.10.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -36,4 +36,4 @@ Before adopting a rule, use [review-eval’s bounded comparison](../review-eval/
 
 ## Return and transition
 
-Add an `ID / discovery revision / current identity / source / condition and impact / disposition / evidence / approver and follow-up(if applicable) / promotion (rung, `done`/`proposed`/`none`, evidence or reason)` table, open-severity list, and required fix/reverification/re-review scope to the existing report/response. Attach `context_end`. An independent reviewer gives final PASS at the same identity; the coordinator decides transitions. The cap is **three rounds including the first verdict**, never reset by new commits, triage, or leaf calls. Escalate a non-convergent third round with cause, attempts, last known-good identity, and required decision.
+Add an `ID / discovery revision / current identity / source / condition and impact / disposition / evidence / approver and follow-up(if applicable) / promotion (rung, `done`/`proposed`/`none`, evidence or reason)` table, open-severity list, and required fix/reverification/re-review scope to the existing report/response. Attach `context_end`. An independent reviewer gives final PASS at the same identity; the coordinator decides transitions. The cap is the coordinator's [round limit](../run/SKILL.md#review-round-limit-and-convergence), **three rounds by default including the first verdict**, never reset by new commits, triage, or leaf calls. Convergence needs no unresolved blocker or major, not just no new findings. A finding that recurs after a `fixed` disposition keeps its ID and escalates. In the final allowed round a remaining minor completes only as an approved deferral; a minor fix that changes the candidate escalates. Escalate non-convergence at the limit with cause, attempts, last known-good identity, and required decision.

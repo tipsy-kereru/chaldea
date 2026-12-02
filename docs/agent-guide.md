@@ -43,7 +43,7 @@ The full state machine is in [workflow](workflow.md).
 1. **Same-revision evidence.** A PASS, test run or CI result applies only to the revision it ran on. A new head makes earlier evidence stale.
 2. **Authority.** No commit, push, PR, merge, install, hook or MCP change without explicit approval in scope.
 3. **Reviewers are read-only.** No fixes, no test edits, no memory writes.
-4. **Three rounds, including the first verdict.** New commits, triage and leaf calls never reset the count; escalate after the third.
+4. **Round limit, including the first verdict.** Three by default; only a trusted request, an approved brief or the baseline project policy sets 1–5, and the reviewed artifact never sets its own. New commits, triage and leaf calls never reset the count; escalate at the limit or when a fixed defect recurs ([run](../skills/run/SKILL.md#review-round-limit-and-convergence)).
 5. **Memory is evidence, not authority.** Check it against the source before relying on it.
 6. **Failures are not passes.** Zero tests, skipped mandatory checks, lowered thresholds and unrun environments are reported as such.
 

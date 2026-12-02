@@ -6,7 +6,7 @@ Chaldea is a workflow skill package for coding agents. It connects an approved g
 
 The goal is fewer repeated instructions such as “continue,” not fewer quality checks. **Hands-off means working autonomously within an agreed scope:** the agent proceeds through ready work, while new permissions, unresolved risks, and decisions outside that scope remain explicit gates.
 
-**Source package: 0.9.1.** [VERSION](VERSION) is authoritative. A source version and a version-pinned URL do not prove that the corresponding release tag has been published or that an installed harness has loaded it. See the [changelog](CHANGELOG.md) and [installation guide](docs/install.md#0-version-pinned-installation-and-upgrades).
+**Source package: 0.10.0.** [VERSION](VERSION) is authoritative. A source version and a version-pinned URL do not prove that the corresponding release tag has been published or that an installed harness has loaded it. See the [changelog](CHANGELOG.md) and [installation guide](docs/install.md#0-version-pinned-installation-and-upgrades).
 
 ## Index for agents
 
@@ -29,7 +29,7 @@ Coding agents can implement a change yet leave the surrounding work unfinished: 
 
 - **One workflow owner.** `chal:run` owns the approved task queue, dependencies, review rounds, and completion transitions. Workers and reviewers do not create competing loops.
 - **Evidence before completion.** Real behavior, required checks, saved files, and the reviewed revision must agree. A passing test command alone does not prove the requested behavior works.
-- **Independent quality checks.** Read-only review, conditional security review, stable finding triage, and a maximum of three review rounds keep correction bounded and accountable.
+- **Independent quality checks.** Read-only review, conditional security review, stable finding triage, and a review round limit (three by default, at most five when a trusted source says so) keep correction bounded and accountable.
 - **Context that carries forward.** Task-level start/end checkpoints preserve decisions and execution evidence without rereading all memory before every tool call.
 - **Incremental loading.** `chal:route` selects and executes the relevant skill; a focused investigation does not need the entire development workflow.
 
@@ -94,7 +94,7 @@ flowchart TD
 
 A local-only task can finish without creating a commit or PR when the project permits that scope. If the DoD requires a PR, CI result, human approval, or delivery receipt, the agent must obtain the actual evidence or report the affected work as blocked. A low-risk assessment or AI PASS does not create merge permission.
 
-### Twenty skills
+### Twenty-one skills
 
 | Skill | Responsibility |
 |---|---|
@@ -107,6 +107,7 @@ A local-only task can finish without creating a commit or PR when the project pe
 | [`chal:investigate`](skills/investigate/SKILL.md) | Investigate structure, causes, and prior decisions without modifying files. |
 | [`chal:implement`](skills/implement/SKILL.md) | Implement approved behavior and migrate affected callers. |
 | [`chal:debug`](skills/debug/SKILL.md) | Reproduce, identify the cause, fix, and exercise the same path again. |
+| [`chal:hillclimb`](skills/hillclimb/SKILL.md) | Improve one approved metric through measured attempts, keeping only changes that beat the noise and pass regression checks. |
 | [`chal:refactor`](skills/refactor/SKILL.md) | Improve structure while preserving observable behavior. |
 | [`chal:verify`](skills/verify/SKILL.md) | Exercise real behavior and required checks against an identified revision. |
 | [`chal:review`](skills/review/SKILL.md) | Perform independent, read-only review against project defect criteria. |
@@ -132,11 +133,11 @@ bash install.sh --project /absolute/project --target agents --skills-dir /absolu
 bash install.sh --project /absolute/project --target agents --skills-dir /absolute/approved/skills --check
 ```
 
-The default portable root is `~/.agents/skills/`; `--target claude` selects `~/.claude/skills/`. An explicit `--skills-dir` takes precedence. Installation manages the twenty `chal-<name>/SKILL.md` files, `chal-respond/LICENSE`, and the project's managed Chaldea routing block. It preserves rules outside that block and does not configure MCP servers, lifecycle hooks, global plugins, branch protection, or automatic merging.
+The default portable root is `~/.agents/skills/`; `--target claude` selects `~/.claude/skills/`. An explicit `--skills-dir` takes precedence. Installation manages the twenty-one `chal-<name>/SKILL.md` files, `chal-respond/LICENSE`, and the project's managed Chaldea routing block. It preserves rules outside that block and does not configure MCP servers, lifecycle hooks, global plugins, branch protection, or automatic merging.
 
 `--check` is read-only: **0** means a match, **1** means missing content or migration/drift, and **2** means invalid input or an unsafe conflict. Reinstalling an identical package preserves bytes and modification times. Actual harness discovery, loaded version, and supported command invocation must be checked separately.
 
-`chal:init` offers [pstack](docs/install.md#pstack-companion-check) separately and remembers a decline. With a full install, route and run leaves can [look up a helper](skills/route/SKILL.md#optional-pstack-helper-lookup) for one step. Without it, all twenty Chaldea skills work unchanged. Likewise, `chal:plan` can search the optional [Deft MCP](docs/install.md#deft-mcp-companion) skill directory when you ask for external skill research; init only mentions how to set it up.
+`chal:init` offers [pstack](docs/install.md#pstack-companion-check) separately and remembers a decline. With a full install, route and run leaves can [look up a helper](skills/route/SKILL.md#optional-pstack-helper-lookup) for one step. Without it, all twenty-one Chaldea skills work unchanged. Likewise, `chal:plan` can search the optional [Deft MCP](docs/install.md#deft-mcp-companion) skill directory when you ask for external skill research; init only mentions how to set it up.
 
 ### Memory setup and lifecycle
 
@@ -149,7 +150,7 @@ The default portable root is `~/.agents/skills/`; `--target claude` selects `~/.
 `chal:init` compares the selected source VERSION with both the managed project declaration and actual installed metadata. Successful setup records one line:
 
 ```text
-Chaldea version: 0.9.1
+Chaldea version: 0.10.0
 ```
 
 | Existing declaration | Init behavior |
