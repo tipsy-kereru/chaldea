@@ -81,8 +81,8 @@ flowchart TD
     Verify -->|"Three identical failures or blocked"| Stop
     Verify -->|"Yes"| Delivery["Commit / PR only when in scope"]
     Delivery --> Review{"Independent review"}
-    Review -->|"Changes requested, rounds 1-2"| Work
-    Review -->|"No final PASS at round 3"| Stop
+    Review -->|"Changes requested, a round remains"| Work
+    Review -->|"No final PASS at the last allowed round"| Stop
     Review -->|"PASS"| Gates{"Same-revision evidence and required gates satisfied?"}
     Gates -->|"No"| Stop
     Gates -->|"Yes"| Next{"More approved work?"}

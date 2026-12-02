@@ -16,6 +16,10 @@ from verify import links
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = json.loads((ROOT / 'skills/catalog.json').read_text(encoding='utf-8'))
 NAMES = CATALOG['skills']
+VERSION = (ROOT / 'VERSION').read_text(encoding='utf-8').strip()
+_major, _minor, _ = VERSION.split('.')
+# Same major, higher minor: a guard that compared only major versions would accept it.
+NEWER = f'{_major}.{int(_minor) + 1}.0'
 START = b'<!-- chaldea:start -->'
 END = b'<!-- chaldea:end -->'
 OWNER = b'<!-- chaldea:managed-skill:v1 -->'
@@ -58,6 +62,16 @@ class InstallContract(unittest.TestCase):
         shutil.copy2(ROOT / 'install.sh', package / 'install.sh')
         shutil.copy2(ROOT / 'VERSION', package / 'VERSION')
         shutil.copytree(ROOT / 'skills', package / 'skills')
+        return package
+
+    def versioned_package(self, name, version):
+        package = self.package_copy(name)
+        (package / 'VERSION').write_text(version + '\n', encoding='utf-8')
+        for skill in NAMES:
+            source = package / 'skills' / skill / 'SKILL.md'
+            source.write_bytes(source.read_bytes().replace(
+                ('metadata: {"version": "' + VERSION + '"}').encode(),
+                ('metadata: {"version": "' + version + '"}').encode(), 1))
         return package
 
     def snapshot(self):
@@ -162,15 +176,8 @@ class InstallContract(unittest.TestCase):
     def test_upgrade_declares_selected_package_not_previous_version(self):
         self.run_install()
         previous_agents = self.agents.read_bytes()
-        package = self.package_copy('next-version')
-        current = (ROOT / 'VERSION').read_text().strip()
-        selected = '99.0.0'
-        (package / 'VERSION').write_text(selected + '\n', encoding='utf-8')
-        for name in NAMES:
-            source = package / 'skills' / name / 'SKILL.md'
-            source.write_bytes(source.read_bytes().replace(
-                ('metadata: {"version": "' + current + '"}').encode(),
-                ('metadata: {"version": "' + selected + '"}').encode(), 1))
+        selected = NEWER
+        package = self.versioned_package('next-version', selected)
         self.run_install('--check', code=1, package=package)
         self.assertEqual(self.agents.read_bytes(), previous_agents)
         self.run_install(package=package)
@@ -184,6 +191,15 @@ class InstallContract(unittest.TestCase):
         before = self.snapshot()
         self.run_install(package=package)
         self.assertEqual(before, self.snapshot())
+
+    def test_numeric_version_order_upgrades_across_digit_boundary(self):
+        # 0.10.0 sorts before 0.9.99 as text; the installer must compare numbers.
+        self.run_install(package=self.versioned_package('v0-9-99', '0.9.99'))
+        package = self.versioned_package('v0-10-0', '0.10.0')
+        self.run_install('--check', code=1, package=package)
+        self.run_install(package=package)
+        self.run_install('--check', package=package)
+        self.assertIn(b'\nChaldea version: 0.10.0\n', self.agents.read_bytes())
 
     def test_full_04_upgrade_retires_only_owned_legacy_files(self):
         previous = self.seed_legacy()
@@ -562,14 +578,14 @@ exec(compile(program, 'install.sh heredoc', 'exec'))
                                    (OLD_START, OLD_END, b'Caldea version:'),
                                    (OLD_START, OLD_END, 'Caldea 버전:'.encode())):
             with self.subTest(label=label):
-                self.agents.write_bytes(first + b'\n' + label + b' 99.0.0\n' + last + b'\n')
+                self.agents.write_bytes(first + b'\n' + label + f' {NEWER}\n'.encode() + last + b'\n')
                 self.assert_preflight_refused()
                 self.assertFalse(self.skills.exists())
         # The 0.3.0 prose form must not bypass downgrade refusal.
         for label in ('패키지 버전:', '패키지 소스 버전:'):
             with self.subTest(prose_label=label):
                 self.agents.write_bytes(OLD_START + b'\n' + label.encode() +
-                                        ' 99.0.0. 설명 문장\n'.encode() + OLD_END + b'\n')
+                                        f' {NEWER}. 설명 문장\n'.encode() + OLD_END + b'\n')
                 self.assert_preflight_refused()
                 self.assertFalse(self.skills.exists())
         self.agents.unlink()
@@ -578,7 +594,7 @@ exec(compile(program, 'install.sh heredoc', 'exec'))
             with self.subTest(name=name):
                 path = self.skills / name / 'SKILL.md'
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(legacy_skill(name, '99.0.0', marker))
+                path.write_bytes(legacy_skill(name, NEWER, marker))
                 self.assert_preflight_refused()
                 self.assertFalse(self.agents.exists())
                 path.unlink()
@@ -892,8 +908,8 @@ exec(compile(program, 'install.sh heredoc', 'exec'))
     def test_state_only_conflicts_and_newer_declarations_never_write(self):
         source = self.project / '.caldea'
         source.write_bytes(b'original state')
-        declarations = [START + b'\nChaldea version: 99.0.0\n' + END,
-                        OLD_START + b'\nCaldea version: 99.0.0\n' + OLD_END,
+        declarations = [START + f'\nChaldea version: {NEWER}\n'.encode() + END,
+                        OLD_START + f'\nCaldea version: {NEWER}\n'.encode() + OLD_END,
                         START + b'\nChaldea version: invalid\n' + END,
                         START + b'\n' + OLD_END]
         for declaration in declarations:

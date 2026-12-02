@@ -37,13 +37,15 @@ Take values from the request, the approved brief and the source first. Ask for e
 
 ## 2. Sensitivity, then freeze
 
+Account time and cost against the budget from the first sensitivity run, and record them. Bound every measurement and regression command by the remaining time or cost; when another run cannot fit, stop with `budget exhausted`.
+
 Before the baseline, check that the measurement can see a change of the size that matters. Run the unchanged candidate a few times and compare the spread and the metric's resolution with the gap to the target. When noise or resolution would hide that gap, enlarge the workload or repetition count within approved scope; if that is not possible, stop `BLOCKED` rather than optimize noise.
 
 Then freeze the procedure and record it: command, cwd, environment, workload and its size, warm-up, cache state, run count N (at least 5), median as the aggregate, min–max range as the spread, the noise rule from step 4, and the regression commands. Attempts never change the frozen procedure. A procedure change needs approval and a new baseline; results from either side of it are not compared.
 
 ## 3. Baseline
 
-Measure the unchanged candidate N times under the frozen procedure. Record its revision identity, every run value, the median, the spread, the workload size and every error; a failed run is recorded, never dropped or silently replaced. Run the regression checks once; if they already fail, stop `BLOCKED`, because a regression could not be told apart. The baseline is the first current best.
+Measure the unchanged candidate N times under the frozen procedure. Record its revision identity, every run value, the median, the spread, the workload size and every error; a failed run is recorded, never dropped or silently replaced. The baseline needs N error-free readings: if any run errors or yields no metric, stop `BLOCKED` with the record, unless an approved procedure fix and a complete new baseline fit within the budget. Run the regression checks once; if they already fail, stop `BLOCKED`, because a regression could not be told apart. Only a complete baseline becomes the first current best.
 
 ## 4. One hypothesis per attempt
 
@@ -59,7 +61,7 @@ Measure the unchanged candidate N times under the frozen procedure. Record its r
 Stop at the first of these:
 
 - **Target met:** the current best reaches the target and at least the minimum number of attempts has been made.
-- **Budget exhausted:** the maximum attempts are used, or the next attempt would exceed the remaining time or cost at the observed per-attempt cost.
+- **Budget exhausted:** the maximum attempts are used, or the remaining time or cost cannot cover another attempt at the observed cost (before the first attempt, the baseline's run and regression cost), or a run cannot fit what remains. An attempt cut off by the budget is unfinished: revert only its own change and never keep it.
 - **Stagnation:** after the minimum attempts, three consecutive attempts ended without a kept change.
 - **Blocked:** the frozen procedure can no longer be held, for example when the unchanged candidate starts failing or the environment changed.
 

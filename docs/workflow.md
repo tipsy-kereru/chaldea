@@ -1,6 +1,6 @@
 # Chaldea milestone-loop operating manual
 
-**An execution contract for the harness.** [`chal:run`](../skills/run/SKILL.md) owns the milestone loop; [`chal:route`](../skills/route/SKILL.md) classifies a request and executes the appropriate skill. The [catalog](../skills/catalog.json) lists all 20 skills. Actual CI, PR and Slack operations require project authority, tools and environment. Never exceed the approved [trust-curve stage](ROADMAP.md).
+**An execution contract for the harness.** [`chal:run`](../skills/run/SKILL.md) owns the milestone loop; [`chal:route`](../skills/route/SKILL.md) classifies a request and executes the appropriate skill. The [catalog](../skills/catalog.json) lists every skill. Actual CI, PR and Slack operations require project authority, tools and environment. Never exceed the approved [trust-curve stage](ROADMAP.md).
 
 Chaldea means **Continuous Hands-off Agentic Loop for Development, Evaluation & Assurance**. This source package supplies instructions, templates and an installer, not an autonomous controller runtime. Package files, actual native registration/loading, external integrations and remotely enforced CI are separate claims. No hooks, MCP servers, services, providers or merge authority are automatically added.
 

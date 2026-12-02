@@ -17,7 +17,7 @@ The four stages below are **PROPOSAL**, not a claim that they have passed in a l
 
 **Stage 3:** The CI-tested head, reviewed head and head to merge must match. A new commit, base change or conflict resolution invalidates the previous judgment and requires revalidation/review. CONDITIONAL PASS, a missing required check or a manual bypass cannot authorize merging.
 
-**Stage 4:** Keep fixtures separate from answers so agents cannot memorize the ground truth. The minimum corpus includes normal progress, delayed saves, redelivery of an earlier-round message, required-test failure, stale memory, scope confusion, the three-round cap and duplicate Slack delivery. Run evaluation with a separate judge only when that stage's execution is requested.
+**Stage 4:** Keep fixtures separate from answers so agents cannot memorize the ground truth. The minimum corpus includes normal progress, delayed saves, redelivery of an earlier-round message, required-test failure, stale memory, scope confusion, the review round limit (default three, plus a trusted lower or higher limit) and duplicate Slack delivery. Run evaluation with a separate judge only when that stage's execution is requested.
 
 ## Promotion and demotion
 
