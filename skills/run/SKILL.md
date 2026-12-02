@@ -59,7 +59,7 @@ The round limit is a parameter of the current coordinator. Record the limit, its
 
 Convergence means PASS on the exact unchanged candidate (same base/head/dirty) with no unresolved blocker or major; the absence of new findings alone is not convergence. Every remaining minor is either fixed and re-judged at that candidate or an [approved deferral](../review-triage/SKILL.md). CONDITIONAL PASS never becomes success. A changed candidate is verified and reviewed again within the remaining rounds only.
 
-**Final allowed round.** Complete only when the last verdict is PASS on exactly that unchanged candidate, no blocker or major is unresolved, and every remaining minor is an approved deferral. Escalate instead on CONDITIONAL PASS, any unresolved blocker or major, or a minor fix that changes the candidate and would need another verdict. A minor deferral never overrides another failure condition, such as missing mandatory DoD. Never proceed or complete past the limit.
+**Final allowed round.** Complete only when the last verdict is PASS on exactly that unchanged candidate, no blocker or major is unresolved, and every remaining minor is an approved deferral. Escalate instead on CONDITIONAL PASS, any unresolved blocker or major, or a minor fix that changes the candidate and would need another verdict. Evidence or dispositions produced after the last verdict were not judged by it, so they cannot resolve a blocker or major in this round. A minor deferral never overrides another failure condition, such as missing mandatory DoD. Never proceed or complete past the limit.
 
 Escalate before the limit when the same defect (same finding ID or same triggering condition) recurs after a `fixed` disposition, or when the agreed time/cost budget is exhausted.
 
