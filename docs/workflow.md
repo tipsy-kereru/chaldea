@@ -4,7 +4,7 @@
 
 Chaldea means **Continuous Hands-off Agentic Loop for Development, Evaluation & Assurance**. This source package supplies instructions, templates and an installer, not an autonomous controller runtime. Package files, actual native registration/loading, external integrations and remotely enforced CI are separate claims. No hooks, MCP servers, services, providers or merge authority are automatically added.
 
-For setup, version comparison and required upgrades, [`chal:init`](../skills/init/SKILL.md) runs the [`chal:update`](../skills/update/SKILL.md) procedure within the same task. A missing `Chaldea version: X.Y.Z` declaration means an unversioned old installation. Compare selected source VERSION and actual discovered metadata before install/upgrade, equality checks or downgrade refusal. Follow [installation](install.md) for portable before/after checks or native identity/registration/invocation/routing, plus actual discovery/version of every skill. Queries are read-only; source development does not authorize home or other-project upgrades. Current source 0.9.1 does not establish publication of tag `v0.9.1`.
+For setup, version comparison and required upgrades, [`chal:init`](../skills/init/SKILL.md) runs the [`chal:update`](../skills/update/SKILL.md) procedure within the same task. A missing `Chaldea version: X.Y.Z` declaration means an unversioned old installation. Compare selected source VERSION and actual discovered metadata before install/upgrade, equality checks or downgrade refusal. Follow [installation](install.md) for portable before/after checks or native identity/registration/invocation/routing, plus actual discovery/version of every skill. Queries are read-only; source development does not authorize home or other-project upgrades. Current source 0.9.2 does not establish publication of tag `v0.9.2`.
 
 ## Skill invocation and task handoff
 
@@ -158,7 +158,7 @@ Add `check / applicability and reason / evidence / findings and residual risk` t
 
 Test deletion/suppression alone is not automatically a defect: obsolete-test removal or changed requirements can be justified. Do not lower criteria after failure just to pass. Worker repairs/removes ineffective optimization within authority and revalidates; reviewer never mutates, repairs or reverts. Same-head final PASS, maximum three rounds and external-operation permissions remain intact.
 
-These are natural-language checks, not installed automatic checkers or measured quality gains. Promote each blocking or repeated finding up the [correction ladder](agent-guide.md#where-a-correction-goes) (architecture, type, lint, test, then prose) and through the trust curve; a recorded `none` needs a reason. Adoption boundaries are recorded in [D003](DECISIONS.md).
+These are natural-language checks, not installed automatic checkers or measured quality gains. Promote each blocking or repeated finding up the [correction ladder](agent-guide.md#where-a-correction-goes) (architecture, type, lint, test, then prose) and through the trust curve; a recorded `none` needs a reason. Periodically [audit prose backward](agent-guide.md#audit-prose-backward-periodically) as well, so rules do not only accrete. Adoption boundaries are recorded in [D003](DECISIONS.md).
 
 ## Review convergence and cap
 
@@ -185,7 +185,7 @@ Apply [`security-review`](../skills/security-review/SKILL.md) conditionally to t
 
 [`ci-gate`](../skills/ci-gate/SKILL.md) blocks failed/missing required checks, stale head/base and new commits. A CI file, local success or security comment is not an observed required status check or branch protection. The repository supplies CI source for existing checks, not proof of remote enforcement; confirm actual failure/missing-check blocking before claiming it. If a project adopts merge queue, bind PR head/base to merge-group SHA and inspect integration status separately. The installer does not change target CI, REVIEW, CODEOWNERS or protections.
 
-[`review-eval`](../skills/review-eval/SKILL.md) separates verified missed-defect, false-positive and intended/valid-change cases into ground truth and execution inputs. Only an approved evaluation compares detection/harmful-repair rates before/after prompt/model changes. Adoption alone or another team's results are not measured Chaldea improvement.
+[`review-eval`](../skills/review-eval/SKILL.md) separates verified missed-defect, false-positive and intended/valid-change cases into ground truth and execution inputs. Only an approved evaluation compares detection/harmful-repair rates before/after prompt/model changes. Its opt-in [blind ablation](../skills/review-eval/SKILL.md#blind-ablation-and-prose-pruning) prunes instruction text under a pre-registered rule while protecting safety invariants. Adoption alone or another team's results are not measured Chaldea improvement.
 
 Optional [review criteria](../templates/REVIEW.md) and [PR evidence](../templates/PULL_REQUEST.md) templates are provided. Explicitly require the actual criteria in reviewer briefs; do not assume all harnesses auto-load REVIEW.md. Never automatically overwrite existing target files.
 

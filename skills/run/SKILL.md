@@ -1,7 +1,7 @@
 ---
 name: run
 description: "Coordinate approved Chaldea work through context, planning, implementation, verification, authorized commit/PR, at most three independent-review rounds, CI/risk/recovery gates, and the next approved dependency node under one coordinator."
-metadata: {"version": "0.9.1"}
+metadata: {"version": "0.9.2"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 

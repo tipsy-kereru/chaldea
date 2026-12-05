@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.2 - 2026-12-06 (source, not tagged)
+
+- Prose diet: the always-loaded managed block in `AGENTS.md` and the block `install.sh` writes are now short routing bullets plus the hard boundaries, pointing to `respond`, `verify`, `context`, `run` and the install guide for detail (root block 7,787 → 3,024 UTF-8 bytes; installer snippet 8,167 → 2,888 bytes for the representative skill root). Existing installs pick up the shorter block on the next approved upgrade.
+- `scripts/verify.py` enforces prose budgets: managed block ≤ 4,500 UTF-8 bytes (root and installer), skill descriptions ≤ 256 characters (`investigate` ≤ 100 per D020, `plan` ≤ 360), `SKILL.md` ≤ 28,672 bytes for entry skills and ≤ 8,192 for leaves, all skills ≤ 163,840. `scripts/test_install.py` adds defect fixtures proving each check fails, plus fresh-install and oversized-0.9.1-block upgrade checks.
+- `chal:review-eval` adds opt-in [blind ablation and prose pruning](skills/review-eval/SKILL.md#blind-ablation-and-prose-pruning): byte inventory, three-way triage, pre-registered keep rule, A/B/C isolated runs, transcript audit, blind judging, and protection for safety invariants. ROADMAP Stage 4 aligns.
+- Project template, agent guide and workflow add periodic backward prose audits to complement the correction ladder. See [D021](docs/DECISIONS.md#d021--prose-diet-meta-lints-and-blind-ablation-pruning).
+
 ## 0.9.1 - 2026-12-01 (source, not tagged)
 
 - `chal:investigate` may consult an already available `leanrea-static` skill, read-only, for questions about a provided local distributed artifact: file format, embedded versions, dependencies, provided license metadata or differences between builds. Source questions still use source/search/LSP. Without the skill, existing local read-only metadata tools or an `unknown` answer apply; inspection stays local and offline, with no installation, execution, modification or extraction of the artifact and nothing about it sent to an external service. Source and artifact evidence are cited separately, and missing metadata is never inferred from a filename or dependency declaration.

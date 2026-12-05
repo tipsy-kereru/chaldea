@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from urllib.parse import unquote, urlsplit
 
+import verify
 from verify import links
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1077,6 +1078,168 @@ exec(compile(program, 'install.sh heredoc', 'exec'))
                     junction.rmdir()
                     if nested:
                         source.rmdir()
+
+
+class ProseBudgetContract(unittest.TestCase):
+    """D021 meta-lints pass on this package and fail closed on oversized defect fixtures."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(dir=os.path.realpath(tempfile.gettempdir()))
+        self.addCleanup(self.temp.cleanup)
+        self.package = Path(self.temp.name) / 'package'
+        self.package.mkdir()
+        for name in ('AGENTS.md', 'install.sh', 'VERSION'):
+            shutil.copy2(ROOT / name, self.package / name)
+        shutil.copytree(ROOT / 'skills', self.package / 'skills')
+
+    def mutate(self, relative, old, new):
+        path = self.package / relative
+        text = path.read_bytes().decode('utf-8')
+        self.assertIn(old, text)
+        path.write_bytes(text.replace(old, new, 1).encode('utf-8'))
+
+    def test_current_package_is_within_every_budget(self):
+        self.assertEqual(verify.meta_lints(ROOT, NAMES), [])
+        self.assertEqual(verify.meta_lints(self.package, NAMES), [])
+
+    def test_oversized_root_managed_block_fails(self):
+        self.mutate('AGENTS.md', verify.MANAGED_END,
+                    'x' * verify.MANAGED_BLOCK_MAX_BYTES + '\n' + verify.MANAGED_END)
+        errors = verify.meta_lints(self.package, NAMES)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn('AGENTS.md: managed block is', errors[0])
+
+    def test_block_exactly_at_ceiling_passes_and_one_more_byte_fails(self):
+        text = verify.MANAGED_START + verify.MANAGED_END
+        pad = verify.MANAGED_BLOCK_MAX_BYTES - len(text.encode())
+        exact = verify.MANAGED_START + '한' * (pad // 3) + 'x' * (pad % 3) + verify.MANAGED_END
+        self.assertEqual(verify.managed_block_bytes(exact, 'fixture'), verify.MANAGED_BLOCK_MAX_BYTES)
+        with self.assertRaises(ValueError):
+            verify.managed_block_bytes(exact.replace(verify.MANAGED_END, 'x' + verify.MANAGED_END),
+                                       'fixture')
+
+    def test_missing_or_duplicate_managed_markers_fail(self):
+        for text in ('no block', verify.MANAGED_START + verify.MANAGED_END * 2,
+                     verify.MANAGED_END + verify.MANAGED_START):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                verify.managed_block_bytes(text, 'fixture')
+
+    def test_oversized_installer_snippet_fails(self):
+        self.mutate('install.sh', '### Non-negotiables\n',
+                    '### Non-negotiables\n' + 'Padding prose line.\n' * 250)
+        errors = verify.meta_lints(self.package, NAMES)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn('install.sh snippet: managed block is', errors[0])
+
+    def test_long_descriptions_fail_including_investigate_limit(self):
+        cases = {'investigate': 101, 'plan': 361, 'review': verify.DESCRIPTION_MAX_CHARS + 1}
+        for name, length in cases.items():
+            with self.subTest(name=name):
+                path = self.package / 'skills' / name / 'SKILL.md'
+                original = path.read_bytes().decode('utf-8')
+                line = next(item for item in original.splitlines()
+                            if item.startswith('description: '))
+                path.write_bytes(original.replace(
+                    line, 'description: ' + json.dumps('d' * length), 1).encode('utf-8'))
+                errors = verify.meta_lints(self.package, NAMES)
+                self.assertEqual(errors, [f'{name}: description is {length} characters; '
+                                          f'ceiling is {length - 1} (D021)'])
+                path.write_bytes(original.encode('utf-8'))
+        self.assertEqual(verify.meta_lints(self.package, NAMES), [])
+
+    def test_investigate_description_stays_within_omp_verbatim_limit(self):
+        self.assertEqual(verify.DESCRIPTION_LIMITS['investigate'], 100)
+        text = (ROOT / 'skills/investigate/SKILL.md').read_text(encoding='utf-8')
+        line = next(item for item in text.splitlines() if item.startswith('description: '))
+        self.assertLessEqual(len(json.loads(line[len('description: '):])), 100)
+
+    def test_oversized_skill_bodies_and_total_fail(self):
+        for name, limit in (('verify', verify.LEAF_SKILL_MAX_BYTES),
+                            ('init', verify.CORE_SKILL_MAX_BYTES)):
+            with self.subTest(name=name):
+                path = self.package / 'skills' / name / 'SKILL.md'
+                original = path.read_bytes()
+                path.write_bytes(original + b'x' * (limit - len(original) + 1))
+                errors = verify.meta_lints(self.package, NAMES)
+                self.assertIn(f'{name}: SKILL.md is {limit + 1} UTF-8 bytes; '
+                              f'ceiling is {limit} (D021)', errors)
+                path.write_bytes(original)
+        original_limit = verify.SKILLS_TOTAL_MAX_BYTES
+        self.addCleanup(setattr, verify, 'SKILLS_TOTAL_MAX_BYTES', original_limit)
+        verify.SKILLS_TOTAL_MAX_BYTES = 1000
+        self.assertTrue(any(error.startswith('All skills total')
+                            for error in verify.meta_lints(self.package, NAMES)))
+
+    def test_same_skill_size_and_description_failures_are_both_reported(self):
+        path = self.package / 'skills/risk/SKILL.md'
+        original = path.read_bytes().decode('utf-8')
+        line = next(item for item in original.splitlines() if item.startswith('description: '))
+        oversized = original.replace(
+            line, 'description: ' + json.dumps('d' * (verify.DESCRIPTION_MAX_CHARS + 1)), 1
+        )
+        pad = verify.LEAF_SKILL_MAX_BYTES - len(oversized.encode('utf-8')) + 1
+        path.write_bytes((oversized + 'x' * max(1, pad)).encode('utf-8'))
+        errors = verify.meta_lints(self.package, NAMES)
+        self.assertEqual(len(errors), 2, errors)
+        self.assertTrue(any('risk: SKILL.md is' in e for e in errors), errors)
+        self.assertTrue(any('risk: description is' in e for e in errors), errors)
+
+    def test_body_description_line_does_not_satisfy_frontmatter_check(self):
+        path = self.package / 'skills/risk/SKILL.md'
+        original = path.read_bytes().decode('utf-8')
+        line = next(item for item in original.splitlines() if item.startswith('description: '))
+        mutated = original.replace(line + '\n', '', 1) + '\ndescription: "body decoy"\n'
+        path.write_bytes(mutated.encode('utf-8'))
+        self.assertNotIn(b'\r\n', path.read_bytes())
+        errors = verify.meta_lints(self.package, NAMES)
+        self.assertEqual(errors, ['risk: description line is missing'])
+
+
+class EmittedBlockContract(unittest.TestCase):
+    """The block the installer actually writes obeys the D021 budget, including upgrades."""
+
+    setUp = InstallContract.setUp
+    run_install = InstallContract.run_install
+    snapshot = InstallContract.snapshot
+
+    def emitted_block(self):
+        return self.agents.read_bytes().decode('utf-8')
+
+    def test_fresh_install_block_is_within_budget_and_check_is_idempotent(self):
+        self.run_install()
+        size = verify.managed_block_bytes(self.emitted_block(), 'installed AGENTS.md')
+        self.assertLessEqual(size, verify.MANAGED_BLOCK_MAX_BYTES)
+        for route in ('chal:run', 'chal:route', 'chal:init', 'chal:update', 'chal:discover',
+                      'chal:respond', 'Chaldea version: ' + (ROOT / 'VERSION').read_text().strip()):
+            self.assertIn(route, self.emitted_block())
+        before = self.snapshot()
+        self.run_install('--check')
+        self.run_install()
+        self.assertEqual(before, self.snapshot())
+
+    def test_upgrade_from_large_091_block_shrinks_within_budget(self):
+        old_block = (START + b'\n## Chaldea workflow routing\nChaldea version: 0.9.1\n' +
+                     b'Verbose 0.9.1 managed prose line.\n' * 240 + END + b'\n')
+        original = b'# user rules\n\n' + old_block + b'\n## after\nkeep\n'
+        self.agents.write_bytes(original)
+        self.assertGreater(len(old_block), verify.MANAGED_BLOCK_MAX_BYTES)
+        for name in NAMES:
+            path = self.skills / ('chal-' + name) / 'SKILL.md'
+            path.parent.mkdir(parents=True, exist_ok=True)
+            current = (ROOT / 'skills' / name / 'SKILL.md').read_bytes().decode('utf-8')
+            current = current.replace(f'\nname: {name}\n', f'\nname: chal-{name}\n', 1)
+            path.write_bytes(current.replace(
+                'metadata: {"version": "' + (ROOT / 'VERSION').read_text(encoding='utf-8').strip() + '"}',
+                'metadata: {"version": "0.9.1"}', 1).encode('utf-8'))
+        self.run_install('--check', code=1)
+        self.run_install()
+        self.run_install('--check')
+        result = self.agents.read_bytes()
+        self.assertTrue(result.startswith(b'# user rules\n\n'))
+        self.assertTrue(result.endswith(b'\n## after\nkeep\n'))
+        self.assertNotIn(b'Verbose 0.9.1', result)
+        verify.managed_block_bytes(result.decode('utf-8'), 'upgraded AGENTS.md')
+        self.assertIn(original, [path.read_bytes() for path in self.project.glob('AGENTS.md.bak-*')])
 
 
 if __name__ == '__main__':

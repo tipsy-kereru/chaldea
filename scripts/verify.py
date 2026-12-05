@@ -76,6 +76,110 @@ def check_links(path, base=None):
 # Must match POST_LEGACY_SKILLS in install.sh: skills added after 0.4.0 have no caldea-<name> input.
 POST_LEGACY_SKILLS = {'discover'}
 
+# D021 prose budgets. Every always-loaded or harness-listed byte must earn its place; raise a
+# ceiling only with a recorded decision, never to make a growing text pass.
+MANAGED_START, MANAGED_END = '<!-- chaldea:start -->', '<!-- chaldea:end -->'
+# UTF-8 bytes from the start marker through the end marker, inclusive.
+MANAGED_BLOCK_MAX_BYTES = 4500
+# Representative installed skill root for rendering the installer block; the real tests also
+# measure blocks emitted for long temporary paths.
+INSTALL_SKILL_ROOT_SAMPLE = '/home/representative-user/.agents/skills/chaldea-root'
+# Frontmatter description length in characters (harnesses list it before the body loads).
+DESCRIPTION_MAX_CHARS = 256
+DESCRIPTION_LIMITS = {
+    # D020: omp 19.4.0 shows only <= 100 characters verbatim; longer text is replaced by a summary.
+    'investigate': 100,
+    # D019: the Deft ordering clause was tuned through three review rounds; it may not grow.
+    'plan': 360,
+}
+# Skill body budgets in UTF-8 bytes: entry/coordinator skills and focused leaves.
+CORE_SKILLS = {'run', 'route', 'init', 'context', 'discover', 'update'}
+CORE_SKILL_MAX_BYTES = 28672
+LEAF_SKILL_MAX_BYTES = 8192
+SKILLS_TOTAL_MAX_BYTES = 163840
+
+
+def managed_block_bytes(text, label):
+    """Return the UTF-8 size of the single managed block, or raise ValueError."""
+    if text.count(MANAGED_START) != 1 or text.count(MANAGED_END) != 1:
+        raise ValueError(f'{label}: exactly one Chaldea managed block is required')
+    start, end_pos = text.index(MANAGED_START), text.index(MANAGED_END)
+    if end_pos < start:
+        raise ValueError(f'{label}: managed markers are out of order')
+    end = end_pos + len(MANAGED_END)
+    size = len(text[start:end].encode('utf-8'))
+    if size > MANAGED_BLOCK_MAX_BYTES:
+        raise ValueError(f'{label}: managed block is {size} UTF-8 bytes; ceiling is '
+                         f'{MANAGED_BLOCK_MAX_BYTES} (D021). Move detail to the canonical leaf skill.')
+    return size
+
+
+def installer_block(install_text, version, skill_root=INSTALL_SKILL_ROOT_SAMPLE):
+    """Render install.sh's managed snippet the way the installer does."""
+    match = re.search(r"^snippet = '''(.*?)'''$", install_text, re.S | re.M)
+    if not match:
+        raise ValueError('install.sh: managed snippet literal not found')
+    return match[1].replace('{version}', version).replace(
+        '{skill_root}', json.dumps(skill_root, ensure_ascii=False))
+
+
+def check_description(name, description):
+    limit = DESCRIPTION_LIMITS.get(name, DESCRIPTION_MAX_CHARS)
+    if len(description) > limit:
+        raise ValueError(f'{name}: description is {len(description)} characters; ceiling is {limit} (D021)')
+    return len(description)
+
+
+def check_skill_size(name, size):
+    limit = CORE_SKILL_MAX_BYTES if name in CORE_SKILLS else LEAF_SKILL_MAX_BYTES
+    if size > limit:
+        raise ValueError(f'{name}: SKILL.md is {size} UTF-8 bytes; ceiling is {limit} (D021)')
+    return size
+
+
+def meta_lints(root, names):
+    """Return D021 prose-budget errors for a package root; an empty list means PASS."""
+    errors = []
+    try:
+        version = (root / 'VERSION').read_text(encoding='utf-8').strip()
+    except OSError as error:
+        return [f'D021 prose budgets need VERSION: {error}']
+    checks = [
+        lambda: managed_block_bytes((root / 'AGENTS.md').read_text(encoding='utf-8'), 'AGENTS.md'),
+        lambda: managed_block_bytes(installer_block(
+            (root / 'install.sh').read_text(encoding='utf-8'), version), 'install.sh snippet'),
+    ]
+    for check in checks:
+        try:
+            check()
+        except (OSError, ValueError) as error:
+            errors.append(str(error))
+    total = 0
+    for name in names:
+        try:
+            raw = (root / 'skills' / name / 'SKILL.md').read_bytes()
+        except OSError as error:
+            errors.append(str(error))
+            continue
+        total += len(raw)
+        try:
+            check_skill_size(name, len(raw))
+        except ValueError as error:
+            errors.append(str(error))
+        try:
+            front = re.match(
+                r'\A---\nname: [a-z0-9-]+\ndescription: ("[^\n]+")\n',
+                raw.decode('utf-8'),
+            )
+            if not front:
+                raise ValueError(f'{name}: description line is missing')
+            check_description(name, json.loads(front[1]))
+        except ValueError as error:
+            errors.append(str(error))
+    if total > SKILLS_TOTAL_MAX_BYTES:
+        errors.append(f'All skills total {total} UTF-8 bytes; ceiling is {SKILLS_TOTAL_MAX_BYTES} (D021)')
+    return errors
+
 
 def skill_catalog():
     data = json.loads((ROOT / 'skills/catalog.json').read_text(encoding='utf-8'))
@@ -174,6 +278,7 @@ def main():
         check_skills(names, version)
     except (OSError, ValueError, TypeError, AttributeError) as error:
         errors.append(str(error))
+    errors += meta_lints(ROOT, names)
     if subprocess.run(['bash', '-n', str(ROOT / 'install.sh')], cwd=ROOT).returncode:
         errors.append('bash -n failed')
     if subprocess.run(['git', 'diff', '--check'], cwd=ROOT).returncode:
@@ -207,7 +312,7 @@ def main():
         print('FAIL:', error)
     if errors:
         return 1
-    print(f'PASS: {len(deliverables)} required deliverables (at least 100 characters), {count} package relative links, {len(names)} skill inventory/frontmatter/version/portable links, plugin manifests, Bash syntax, diff whitespace, seeded SHA-256')
+    print(f'PASS: {len(deliverables)} required deliverables (at least 100 characters), {count} package relative links, {len(names)} skill inventory/frontmatter/version/portable links, plugin manifests, D021 prose budgets, Bash syntax, diff whitespace, seeded SHA-256')
     print('User-supplied temp/ history is excluded from distribution-link checks; seeded references/ hashes remain mandatory.')
     if args.source_links:
         print(f'PASS: {source_count} links relative to original seeded locations; nine recorded local-source hashes match')

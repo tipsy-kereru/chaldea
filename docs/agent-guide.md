@@ -63,6 +63,17 @@ Source: Lauren Tan, "All Code Is Slop (Except Mine)", AI Engineer, 2026-11-14 ([
 - **Property-based tests and model checking.** Optional project tools where invariants matter. They are experimental, not a silver bullet and not required by Chaldea.
 - **Inner loop before outer loop.** Make the per-task loop produce good code before automating around it: the [ROADMAP](ROADMAP.md) stages run from mechanized gates and the review loop to merge automation and skill evaluation. Automating a loop that produces slop produces more slop.
 
+## Audit prose backward, periodically
+
+The ladder handles each new correction; without a backward pass, prose still only grows. Periodically, and before adding another rule:
+
+1. Inventory agent-read prose (`AGENTS.md`, rules, skills, architecture/spec docs) with UTF-8 byte sizes.
+2. Delete lines that restate code, types or configuration the agent can read directly.
+3. Move mechanically enforceable lines down the ladder (architecture, type, lint, test, CI), then delete the prose.
+4. Keep only concise judgment prose, and check that it earns its bytes with [review-eval](../skills/review-eval/SKILL.md#blind-ablation-and-prose-pruning)'s blind ablation and probes. Safety and authority guardrails stay until a failure-mode probe or a mechanical check covers them.
+
+Chaldea applies this to itself: `scripts/verify.py` caps its always-loaded managed block, skill descriptions and skill sizes ([D021](DECISIONS.md#d021--prose-diet-meta-lints-and-blind-ablation-pruning)).
+
 ## Not adopted, and why
 
 - A blanket ban on comments: comments that record intent or a constraint stay useful. Only comments that justify a workaround are not accepted.
