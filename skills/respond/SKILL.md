@@ -1,7 +1,7 @@
 ---
 name: respond
 description: "Make answers easy to understand and act on: lead with the result, separate steps, evidence, errors, and remaining actions, and honor the user's normal-mode choice and required format."
-metadata: {"version": "0.9.1"}
+metadata: {"version": "0.9.2"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 

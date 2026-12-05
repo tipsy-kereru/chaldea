@@ -1,7 +1,7 @@
 ---
 name: review-eval
-description: "Design review evaluations from real missed defects, false positives, intended behavior, and clean changes; execute only within approved budgets with blinded inputs separated from labels, reporting harmful fix suggestions and limits."
-metadata: {"version": "0.9.1"}
+description: "Design review evaluations and blind instruction-ablation pruning studies from real defects, false positives, intended behavior, and clean changes; run only within approved budgets with blinded inputs separated from labels."
+metadata: {"version": "0.9.2"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -23,6 +23,19 @@ Read [context](../context/SKILL.md), reuse a valid same-task record or establish
 Only when comparing review prompts/skills/models/tools before and after a change, run bounded evaluations on the same approved cases/context/budget/environment. Use actually available models/tools; no unapproved provider transfers, new service accounts, or hooks. Require an independent judge or actual code owner's judgment and record label-author/executor roles and information exposure.
 
 Match findings by stable ID, condition, impact, and source evidence. Separately retain true detection, misses, false positives, unnecessary/harmful fixes, and indeterminate results. Do not hide execution failures, latency, duplication, or budget overruns among successes. Preserve per-run inputs, model/prompt revision, tools, observed time/cost if available, outputs, and judge evidence. Do not directly compare metrics with different sample sizes or denominators.
+
+## Blind ablation and prose pruning
+
+Use only on an explicit request with an approved budget, as a separate evaluation task; never run it automatically inside `chal:run`. It adds no runtime, hook, reviewer, round, or authority, and deletes text only through the normal reviewed change path.
+
+1. **Inventory and triage.** List agent-read unstructured text (`AGENTS.md`, rules, skills, architecture/spec Markdown) with UTF-8 byte sizes. Classify each claim: (a) repeats code or types: delete; (b) mechanically enforceable: convert to architecture, a type, a lint, or a test first, then delete the prose; (c) irreducible judgment: keep as a candidate only if concise.
+2. **Pre-register the pruning rule** in the evaluation record before any run: the objective score, runs per condition, and keep margin (for example, the larger text set's median must beat the smaller set by an agreed margin). Ties and differences inside the observed noise range delete the larger text set. Do not change the rule after seeing results.
+3. **Isolated A / B / C conditions** on clean commits that differ only in the text under test: A full current instructions and skills; B domain-only instructions; C minimal root instructions with zero skills or extra docs. Run fresh, isolated trials per condition (at least three, more when variance demands) on one or two representative real tasks with objective rubrics and stress tests.
+4. **Transcript audit.** Separate files actually opened, files passively injected into the system prompt, and files never opened. Injected text still costs context and can leak answers; record both.
+5. **Blind judging.** A separate judge model plus automated probe tests score stripped diffs (branch names, SHAs, memos removed) and built artifacts only, never the condition label.
+6. **Scorecard and promotion.** Report per-condition scores, never-opened docs and skills, and where extra text helped or hurt. Delete everything that fails the pre-registered rule. Promote recurring failure modes into tests or lints, not new prose.
+
+**Two-track safety invariants.** Same-revision PASS, read-only review, the three-round cap, no unauthorized merge/install/send, and secret boundaries are never deleted merely because one or two happy-path tasks did not trigger them. Verify them with adversarial failure-mode probes from the roadmap's Stage 4 corpus, or move them into mechanical harness/CI checks first; until then they stay.
 
 ## Reporting and limitations
 
