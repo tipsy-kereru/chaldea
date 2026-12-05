@@ -1094,9 +1094,9 @@ class ProseBudgetContract(unittest.TestCase):
 
     def mutate(self, relative, old, new):
         path = self.package / relative
-        text = path.read_text(encoding='utf-8')
+        text = path.read_bytes().decode('utf-8')
         self.assertIn(old, text)
-        path.write_text(text.replace(old, new, 1), encoding='utf-8')
+        path.write_bytes(text.replace(old, new, 1).encode('utf-8'))
 
     def test_current_package_is_within_every_budget(self):
         self.assertEqual(verify.meta_lints(ROOT, NAMES), [])
@@ -1136,15 +1136,15 @@ class ProseBudgetContract(unittest.TestCase):
         for name, length in cases.items():
             with self.subTest(name=name):
                 path = self.package / 'skills' / name / 'SKILL.md'
-                original = path.read_text(encoding='utf-8')
+                original = path.read_bytes().decode('utf-8')
                 line = next(item for item in original.splitlines()
                             if item.startswith('description: '))
-                path.write_text(original.replace(
-                    line, 'description: ' + json.dumps('d' * length), 1), encoding='utf-8')
+                path.write_bytes(original.replace(
+                    line, 'description: ' + json.dumps('d' * length), 1).encode('utf-8'))
                 errors = verify.meta_lints(self.package, NAMES)
                 self.assertEqual(errors, [f'{name}: description is {length} characters; '
                                           f'ceiling is {length - 1} (D021)'])
-                path.write_text(original, encoding='utf-8')
+                path.write_bytes(original.encode('utf-8'))
         self.assertEqual(verify.meta_lints(self.package, NAMES), [])
 
     def test_investigate_description_stays_within_omp_verbatim_limit(self):
@@ -1172,13 +1172,13 @@ class ProseBudgetContract(unittest.TestCase):
 
     def test_same_skill_size_and_description_failures_are_both_reported(self):
         path = self.package / 'skills/risk/SKILL.md'
-        original = path.read_text(encoding='utf-8')
+        original = path.read_bytes().decode('utf-8')
         line = next(item for item in original.splitlines() if item.startswith('description: '))
         oversized = original.replace(
             line, 'description: ' + json.dumps('d' * (verify.DESCRIPTION_MAX_CHARS + 1)), 1
         )
         pad = verify.LEAF_SKILL_MAX_BYTES - len(oversized.encode('utf-8')) + 1
-        path.write_text(oversized + 'x' * max(1, pad), encoding='utf-8')
+        path.write_bytes((oversized + 'x' * max(1, pad)).encode('utf-8'))
         errors = verify.meta_lints(self.package, NAMES)
         self.assertEqual(len(errors), 2, errors)
         self.assertTrue(any('risk: SKILL.md is' in e for e in errors), errors)
@@ -1186,10 +1186,11 @@ class ProseBudgetContract(unittest.TestCase):
 
     def test_body_description_line_does_not_satisfy_frontmatter_check(self):
         path = self.package / 'skills/risk/SKILL.md'
-        original = path.read_text(encoding='utf-8')
+        original = path.read_bytes().decode('utf-8')
         line = next(item for item in original.splitlines() if item.startswith('description: '))
         mutated = original.replace(line + '\n', '', 1) + '\ndescription: "body decoy"\n'
-        path.write_text(mutated, encoding='utf-8')
+        path.write_bytes(mutated.encode('utf-8'))
+        self.assertNotIn(b'\r\n', path.read_bytes())
         errors = verify.meta_lints(self.package, NAMES)
         self.assertEqual(errors, ['risk: description line is missing'])
 
@@ -1202,7 +1203,7 @@ class EmittedBlockContract(unittest.TestCase):
     snapshot = InstallContract.snapshot
 
     def emitted_block(self):
-        return self.agents.read_text(encoding='utf-8')
+        return self.agents.read_bytes().decode('utf-8')
 
     def test_fresh_install_block_is_within_budget_and_check_is_idempotent(self):
         self.run_install()
@@ -1225,11 +1226,11 @@ class EmittedBlockContract(unittest.TestCase):
         for name in NAMES:
             path = self.skills / ('chal-' + name) / 'SKILL.md'
             path.parent.mkdir(parents=True, exist_ok=True)
-            current = (ROOT / 'skills' / name / 'SKILL.md').read_text(encoding='utf-8')
+            current = (ROOT / 'skills' / name / 'SKILL.md').read_bytes().decode('utf-8')
             current = current.replace(f'\nname: {name}\n', f'\nname: chal-{name}\n', 1)
-            path.write_text(current.replace(
-                'metadata: {"version": "' + (ROOT / 'VERSION').read_text().strip() + '"}',
-                'metadata: {"version": "0.9.1"}', 1), encoding='utf-8')
+            path.write_bytes(current.replace(
+                'metadata: {"version": "' + (ROOT / 'VERSION').read_text(encoding='utf-8').strip() + '"}',
+                'metadata: {"version": "0.9.1"}', 1).encode('utf-8'))
         self.run_install('--check', code=1)
         self.run_install()
         self.run_install('--check')
