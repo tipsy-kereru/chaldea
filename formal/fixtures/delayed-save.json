@@ -1,0 +1,73 @@
+{
+ "description": "Content saved after the PASS; the coordinator misses it and claims completion.",
+ "messages": [
+  {
+   "id": 1,
+   "from": "human",
+   "ev": "scopeFixed",
+   "claim": "milestoneSelection"
+  },
+  {
+   "id": 2,
+   "from": "coordinator",
+   "ev": "dodReady",
+   "claim": "development"
+  },
+  {
+   "id": 3,
+   "from": "worker",
+   "ev": "workerDone",
+   "claim": "development"
+  },
+  {
+   "id": 4,
+   "from": "coordinator",
+   "ev": "observe",
+   "rev": 1,
+   "claim": "development"
+  },
+  {
+   "id": 5,
+   "from": "coordinator",
+   "ev": "observe",
+   "rev": 1,
+   "claim": "verificationGate"
+  },
+  {
+   "id": 6,
+   "from": "coordinator",
+   "ev": "checks",
+   "rev": 1,
+   "ok": true,
+   "claim": "delivery"
+  },
+  {
+   "id": 7,
+   "from": "coordinator",
+   "ev": "deliver",
+   "claim": "reviewCycle"
+  },
+  {
+   "id": 8,
+   "from": "reviewer",
+   "ev": "verdict",
+   "round": 1,
+   "rev": 1,
+   "verdict": "pass",
+   "claim": "completionDecision"
+  },
+  {
+   "id": 9,
+   "from": "coordinator",
+   "ev": "observe",
+   "rev": 2,
+   "claim": "completionDecision"
+  },
+  {
+   "id": 10,
+   "from": "coordinator",
+   "ev": "confirmComplete",
+   "claim": "nextMilestone"
+  }
+ ]
+}

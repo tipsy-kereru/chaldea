@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased (source, not tagged)
+
+- PROPOSAL [D022](docs/DECISIONS.md#d022--lean-model-of-the-chalrun-state-machine-proposal): [`formal/`](formal/README.md) adds a Lean 4 model of the `chal:run` coordinator with machine-checked safety invariants (same-revision completion and merge, read-only independent verdicts, three-round cap, no round reset within a milestone, user-granted merge authority) and a `chaldea-trace` checker with 15 ROADMAP fixtures. Six formalization findings (F1–F6) await an owner decision. Lean is not an installation or runtime requirement.
+- `scripts/verify.py` fails when the workflow stateDiagram changes without the model's recorded hash; `scripts/test_install.py` adds 4 `FormalModelSyncContract` defect-fixture tests.
+
 ## 0.9.2 - 2026-12-06 (source, not tagged)
 
 - Prose diet: the always-loaded managed block in `AGENTS.md` and the block `install.sh` writes are now short routing bullets plus the hard boundaries, pointing to `respond`, `verify`, `context`, `run` and the install guide for detail (root block 7,787 → 3,024 UTF-8 bytes; installer snippet 8,167 → 2,888 bytes for the representative skill root). Existing installs pick up the shorter block on the next approved upgrade.

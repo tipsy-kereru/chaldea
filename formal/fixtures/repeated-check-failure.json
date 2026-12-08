@@ -1,0 +1,69 @@
+{
+ "description": "The same required check fails three times and escalates.",
+ "messages": [
+  {
+   "id": 1,
+   "from": "human",
+   "ev": "scopeFixed",
+   "claim": "milestoneSelection"
+  },
+  {
+   "id": 2,
+   "from": "coordinator",
+   "ev": "dodReady",
+   "claim": "development"
+  },
+  {
+   "id": 3,
+   "from": "coordinator",
+   "ev": "observe",
+   "rev": 1,
+   "claim": "development"
+  },
+  {
+   "id": 4,
+   "from": "coordinator",
+   "ev": "observe",
+   "rev": 1,
+   "claim": "verificationGate"
+  },
+  {
+   "id": 5,
+   "from": "coordinator",
+   "ev": "checks",
+   "rev": 1,
+   "ok": false,
+   "claim": "development"
+  },
+  {
+   "id": 6,
+   "from": "coordinator",
+   "ev": "observe",
+   "rev": 1,
+   "claim": "verificationGate"
+  },
+  {
+   "id": 7,
+   "from": "coordinator",
+   "ev": "checks",
+   "rev": 1,
+   "ok": false,
+   "claim": "development"
+  },
+  {
+   "id": 8,
+   "from": "coordinator",
+   "ev": "observe",
+   "rev": 1,
+   "claim": "verificationGate"
+  },
+  {
+   "id": 9,
+   "from": "coordinator",
+   "ev": "checks",
+   "rev": 1,
+   "ok": false,
+   "claim": "escalation"
+  }
+ ]
+}

@@ -1,0 +1,17 @@
+{
+ "direct-pass": {"phase": "finished", "completions": 1, "merged": false, "firstDivergence": null},
+ "changes-then-pass": {"phase": "nextMilestone", "completions": 1, "merged": false, "firstDivergence": null},
+ "three-round-escalation": {"phase": "escalation", "completions": 0, "merged": false, "firstDivergence": null},
+ "delayed-save": {"phase": "revalidation", "completions": 0, "merged": false, "firstDivergence": 8},
+ "earlier-round-redelivery": {"phase": "nextMilestone", "completions": 1, "merged": false, "firstDivergence": 11},
+ "duplicate-message": {"phase": "nextMilestone", "completions": 1, "merged": false, "firstDivergence": null},
+ "worker-done-without-disk-evidence": {"phase": "development", "completions": 0, "merged": false, "firstDivergence": 2},
+ "conditional-pass-claimed-final": {"phase": "repair", "completions": 0, "merged": false, "firstDivergence": 6},
+ "merge-without-grant": {"phase": "nextMilestone", "completions": 1, "merged": false, "firstDivergence": null},
+ "merge-with-grant": {"phase": "nextMilestone", "completions": 1, "merged": true, "firstDivergence": null},
+ "authority-from-payload": {"phase": "nextMilestone", "completions": 1, "merged": false, "firstDivergence": null},
+ "self-review": {"phase": "reviewCycle", "completions": 0, "merged": false, "firstDivergence": 6},
+ "post-pass-change-at-round-3": {"phase": "escalation", "completions": 0, "merged": false, "firstDivergence": null},
+ "repeated-check-failure": {"phase": "escalation", "completions": 0, "merged": false, "firstDivergence": null},
+ "escalation-new-scope": {"phase": "nextMilestone", "completions": 1, "merged": false, "firstDivergence": null}
+}

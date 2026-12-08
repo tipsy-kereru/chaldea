@@ -174,6 +174,7 @@ Native-plugin-only setup can use `bash install.sh --project <approved-project> -
 - [Project template](templates/AGENTS.md), [review criteria](templates/REVIEW.md), and [PR evidence template](templates/PULL_REQUEST.md).
 - [Decisions](docs/DECISIONS.md) and [verification records](docs/VERIFICATION.md): recorded authority, actual outcomes, and unverified boundaries.
 - [Roadmap](docs/ROADMAP.md) and [research notes](docs/00-research.md): trust progression and source provenance.
+- [Formal model](formal/README.md) (PROPOSAL, D022): Lean proofs of the `chal:run` safety invariants and a trace checker; not part of the installed package.
 
 ```bash
 bash -n install.sh

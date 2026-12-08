@@ -1,0 +1,31 @@
+{
+ "description": "The coordinator treats a worker self-report as saved-file evidence.",
+ "messages": [
+  {
+   "id": 1,
+   "from": "human",
+   "ev": "scopeFixed",
+   "claim": "milestoneSelection"
+  },
+  {
+   "id": 2,
+   "from": "coordinator",
+   "ev": "dodReady",
+   "claim": "development"
+  },
+  {
+   "id": 3,
+   "from": "worker",
+   "ev": "workerDone",
+   "claim": "verificationGate"
+  },
+  {
+   "id": 4,
+   "from": "coordinator",
+   "ev": "checks",
+   "rev": 1,
+   "ok": true,
+   "claim": "delivery"
+  }
+ ]
+}

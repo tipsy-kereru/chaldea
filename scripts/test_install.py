@@ -1242,5 +1242,54 @@ class EmittedBlockContract(unittest.TestCase):
         self.assertIn(original, [path.read_bytes() for path in self.project.glob('AGENTS.md.bak-*')])
 
 
+class FormalModelSyncContract(unittest.TestCase):
+    """D022: the Lean model must record the hash of the current workflow stateDiagram."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(dir=os.path.realpath(tempfile.gettempdir()))
+        self.addCleanup(self.temp.cleanup)
+        self.package = Path(self.temp.name) / 'package'
+        for relative in (verify.WORKFLOW_DOC, verify.FORMAL_MODEL):
+            (self.package / relative).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / relative, self.package / relative)
+
+    def mutate(self, relative, old, new):
+        # Bytes, not write_text: native Windows text mode would emit CRLF (D021-001).
+        path = self.package / relative
+        text = path.read_bytes().decode('utf-8')
+        self.assertIn(old, text)
+        path.write_bytes(text.replace(old, new, 1).encode('utf-8'))
+        self.assertNotIn(b'\r\n', path.read_bytes())
+
+    def test_current_package_is_in_sync(self):
+        self.assertEqual(verify.check_formal_sync(ROOT), verify.check_formal_sync(self.package))
+
+    def test_changed_diagram_fails(self):
+        self.mutate(verify.WORKFLOW_DOC, 'Repair --> Revalidation: repairs saved',
+                    'Repair --> CompletionDecision: repairs saved')
+        with self.assertRaisesRegex(ValueError, 'Update the model'):
+            verify.check_formal_sync(self.package)
+
+    def test_missing_or_duplicate_recorded_hash_fails(self):
+        digest = verify.check_formal_sync(self.package)
+        line = f'workflow-diagram-sha256: {digest}'
+        self.mutate(verify.FORMAL_MODEL, line, line + '\n' + line)
+        with self.assertRaisesRegex(ValueError, 'Update the model'):
+            verify.check_formal_sync(self.package)
+        self.mutate(verify.FORMAL_MODEL, line + '\n' + line, 'no recorded hash')
+        with self.assertRaisesRegex(ValueError, 'records no workflow'):
+            verify.check_formal_sync(self.package)
+
+    def test_missing_or_duplicate_diagram_fails(self):
+        self.mutate(verify.WORKFLOW_DOC, '```mermaid\nstateDiagram-v2', '```text\nstateDiagram-v2')
+        with self.assertRaisesRegex(ValueError, 'exactly one mermaid stateDiagram-v2'):
+            verify.check_formal_sync(self.package)
+        path = self.package / verify.WORKFLOW_DOC
+        block = '```mermaid\nstateDiagram-v2\n    [*] --> A\n```\n'
+        path.write_bytes(path.read_bytes() + (block * 2).encode('utf-8'))
+        with self.assertRaisesRegex(ValueError, 'exactly one mermaid stateDiagram-v2'):
+            verify.check_formal_sync(self.package)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

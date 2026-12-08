@@ -1,0 +1,333 @@
+/-
+Chaldea `chal:run` coordinator model.
+
+Sources: `docs/workflow.md` ("State and ownership" stateDiagram, "Disk gate and three-party
+verification", "Review convergence and cap") and `skills/run/SKILL.md`. Deliberate deviations
+from the diagram are listed in `formal/README.md`.
+
+`scripts/verify.py` fails when the workflow diagram no longer has this SHA-256; update the model
+and this line together.
+workflow-diagram-sha256: 3000e274bff2fb8e28af269467c8112373993f03366bb6b53e13565c6c5fc8d8
+-/
+namespace Chaldea
+
+/-- Revision identity: head SHA plus relevant dirty-content hash, abstracted to a number. -/
+abbrev Rev := Nat
+
+inductive Role where
+  | coordinator | worker | reviewer | human
+  deriving DecidableEq, Repr, Inhabited
+
+/-- `delivery` merges the diagram's `Commit` and `PR`: an authorized commit/PR or, under
+local-only authority, the fixed local snapshot that the reviewer reads. -/
+inductive Phase where
+  | instructionReceived | milestoneSelection | development | verificationGate
+  | delivery | reviewCycle | repair | revalidation | completionDecision
+  | nextMilestone | escalation | finished
+  deriving DecidableEq, Repr, Inhabited
+
+inductive Verdict where
+  | pass | conditionalPass | requestChanges
+  deriving DecidableEq, Repr, Inhabited
+
+inductive Ev where
+  /-- Scope and authority fixed by the user. -/
+  | scopeFixed
+  /-- Dependencies and DoD ready. -/
+  | dodReady
+  /-- One coordinator disk inspection of the saved content. -/
+  | observe (r : Rev)
+  /-- Coordinator-confirmed result of every required check at `r`. -/
+  | checks (r : Rev) (ok : Bool)
+  /-- Commit/PR or approved local snapshot fixed for review. -/
+  | deliver
+  /-- Independent reviewer verdict for review round `n` on revision `r`. -/
+  | verdict (n : Nat) (r : Rev) (v : Verdict)
+  /-- Separately granted merge authority. -/
+  | grantMerge
+  | merge
+  /-- Three-party evidence and the remaining final gates confirmed. -/
+  | confirmComplete
+  /-- Whether an approved queue remains. -/
+  | queue (more : Bool)
+  /-- The user's new scope decision after escalation. -/
+  | newScope
+  /-- Worker self-report: a lead, never evidence. -/
+  | workerDone
+  deriving DecidableEq, Repr, Inhabited
+
+structure St where
+  phase : Phase
+  milestone : Nat
+  /-- Independent verdicts received in this milestone. -/
+  round : Nat
+  /-- Last observed revision. -/
+  head : Option Rev
+  /-- Two consecutive observations of `head` matched. -/
+  stable : Bool
+  verifiedAt : Option Rev
+  passAt : Option Rev
+  /-- Consecutive required-check failures. -/
+  failures : Nat
+  mergeAuthority : Bool
+  mergedAt : Option Rev
+  completions : Nat
+  deriving DecidableEq, Repr, Inhabited
+
+def St.init : St :=
+  { phase := .instructionReceived, milestone := 0, round := 0, head := none, stable := false,
+    verifiedAt := none, passAt := none, failures := 0, mergeAuthority := false,
+    mergedAt := none, completions := 0 }
+
+def maxRounds : Nat := 3
+def maxFailures : Nat := 3
+
+/-- Phases whose evidence a content change invalidates. -/
+def Phase.postDelivery : Phase → Bool
+  | .delivery | .reviewCycle | .completionDecision => true
+  | _ => false
+
+/-- Phase reached when saved content becomes stable. -/
+def Phase.onStable : Phase → Phase
+  | .development => .verificationGate
+  | .repair => .revalidation
+  | p => p
+
+/-- A new milestone identity: the only transition that resets the review round. -/
+def St.nextMilestone (s : St) : St :=
+  { s with phase := .milestoneSelection, milestone := s.milestone + 1, round := 0,
+           failures := 0, verifiedAt := none, passAt := none,
+           mergeAuthority := false, mergedAt := none }
+
+/-- The coordinator transition function. An event that is not allowed for this sender in this
+state leaves the state unchanged. -/
+def step (s : St) (who : Role) : Ev → St
+  | .scopeFixed =>
+    if who = .human ∧ s.phase = .instructionReceived then
+      { s with phase := .milestoneSelection } else s
+  | .dodReady =>
+    if who = .coordinator ∧ s.phase = .milestoneSelection then
+      { s with phase := .development } else s
+  | .observe r =>
+    if who ≠ .coordinator then s
+    else if s.head = some r then { s with stable := true, phase := s.phase.onStable }
+    else
+      { s with head := some r, stable := false, verifiedAt := none, passAt := none,
+               phase := if s.phase.postDelivery then .revalidation else s.phase }
+  | .checks r ok =>
+    if who = .coordinator ∧ s.head = some r ∧ s.stable = true ∧
+        (s.phase = .verificationGate ∨ s.phase = .revalidation) then
+      if ok then { s with verifiedAt := some r, failures := 0, phase := .delivery }
+      else if s.failures + 1 ≥ maxFailures then
+        { s with failures := s.failures + 1, phase := .escalation }
+      else
+        { s with failures := s.failures + 1,
+                 phase := if s.phase = .verificationGate then .development else .repair }
+    else s
+  | .deliver =>
+    if who = .coordinator ∧ s.phase = .delivery then
+      { s with phase := if s.round < maxRounds then .reviewCycle else .escalation }
+    else s
+  | .verdict n r v =>
+    if who = .reviewer ∧ s.phase = .reviewCycle ∧ n = s.round + 1 ∧ s.head = some r then
+      if v = .pass then { s with round := n, passAt := some r, phase := .completionDecision }
+      else { s with round := n, phase := if n < maxRounds then .repair else .escalation }
+    else s
+  | .grantMerge =>
+    if who = .human then { s with mergeAuthority := true } else s
+  | .merge =>
+    if who = .coordinator ∧ s.phase = .completionDecision ∧ s.mergeAuthority = true ∧
+        s.mergedAt = none then
+      { s with mergedAt := s.head } else s
+  | .confirmComplete =>
+    if who = .coordinator ∧ s.phase = .completionDecision then
+      { s with phase := .nextMilestone, completions := s.completions + 1 } else s
+  | .queue more =>
+    if who = .coordinator ∧ s.phase = .nextMilestone then
+      (if more then s.nextMilestone else { s with phase := .finished }) else s
+  | .newScope =>
+    if who = .human ∧ s.phase = .escalation then s.nextMilestone else s
+  | .workerDone => s
+
+/-- Run a trace of `(sender, event)` pairs. -/
+def run (s : St) (t : List (Role × Ev)) : St :=
+  t.foldl (fun s p => step s p.1 p.2) s
+
+/-! ## Invariants -/
+
+structure Inv (s : St) : Prop where
+  verified : ∀ r, s.verifiedAt = some r → s.head = some r ∧ s.stable = true
+  passed : ∀ r, s.passAt = some r → s.verifiedAt = some r
+  reviewing : s.phase = .delivery ∨ s.phase = .reviewCycle → ∃ r, s.verifiedAt = some r
+  decision : s.phase = .completionDecision → ∃ r, s.passAt = some r
+  roundCap : s.round ≤ maxRounds
+  reviewRound : s.phase = .reviewCycle → s.round < maxRounds
+  merged : s.mergedAt ≠ none → s.mergeAuthority = true
+
+theorem inv_init : Inv St.init := by
+  constructor <;> simp [St.init, maxRounds]
+
+theorem onStable_ne {p : Phase} (h1 : p ≠ .delivery) (h2 : p ≠ .reviewCycle)
+    (h3 : p ≠ .completionDecision) :
+    p.onStable ≠ .delivery ∧ p.onStable ≠ .reviewCycle ∧ p.onStable ≠ .completionDecision := by
+  cases p <;> simp_all [Phase.onStable]
+
+theorem inv_step {s : St} {who : Role} {e : Ev} (h : Inv s) : Inv (step s who e) := by
+  obtain ⟨hv, hp, hr, hd, hc, hrr, hm⟩ := h
+  cases e with
+  | observe r =>
+    simp only [step]
+    split
+    · exact ⟨hv, hp, hr, hd, hc, hrr, hm⟩
+    split
+    · rename_i _ hh
+      constructor <;> simp_all
+      all_goals (cases hph : s.phase <;> simp_all [Phase.onStable])
+    · constructor <;> simp_all
+      all_goals (cases hph : s.phase <;> simp_all [Phase.postDelivery])
+  | verdict n r v =>
+    simp only [step]
+    split
+    · rename_i hg
+      obtain ⟨_, hph, _, hh⟩ := hg
+      -- the reviewed revision is the verified one, because verification pins `head`
+      obtain ⟨r', hr'⟩ := hr (Or.inr hph)
+      have hrr' : r = r' := by simpa [hh] using (hv r' hr').1
+      subst hrr'
+      have := hrr hph
+      split <;> (constructor <;> simp_all [maxRounds]) <;> first | omega | (split <;> simp_all)
+    · exact ⟨hv, hp, hr, hd, hc, hrr, hm⟩
+  | _ =>
+    simp only [step]
+    repeat' split
+    all_goals
+      first
+      | exact ⟨hv, hp, hr, hd, hc, hrr, hm⟩
+      | (constructor <;> simp_all [St.nextMilestone, maxRounds] <;> omega)
+      | (constructor <;> simp_all [St.nextMilestone, maxRounds])
+
+inductive Reachable : St → Prop where
+  | init : Reachable St.init
+  | step {s : St} (who : Role) (e : Ev) : Reachable s → Reachable (step s who e)
+
+theorem reachable_inv {s : St} (h : Reachable s) : Inv s := by
+  induction h with
+  | init => exact inv_init
+  | step _ _ _ ih => exact inv_step ih
+
+/-! ## Safety theorems -/
+
+/-- Completion happens only through the coordinator, and only when the final PASS and every
+required check refer to the same stable revision. -/
+theorem completion_sound {s : St} {who : Role} {e : Ev} (h : Inv s)
+    (hc : (step s who e).completions ≠ s.completions) :
+    who = .coordinator ∧ s.phase = .completionDecision ∧
+    ∃ r, s.head = some r ∧ s.stable = true ∧ s.verifiedAt = some r ∧ s.passAt = some r := by
+  cases e <;> simp only [step] at hc <;> (repeat' split at hc) <;>
+    simp_all [St.nextMilestone]
+  obtain ⟨r, hr⟩ := h.decision (by simp_all)
+  have hv := h.passed r hr
+  exact ⟨r, (h.verified r hv).1, (h.verified r hv).2, hv, hr⟩
+
+/-- A merge happens only through the coordinator, with separately granted authority, on the
+revision that holds the final PASS and every required check. -/
+theorem merge_sound {s : St} {who : Role} {e : Ev} {m : Rev} (h : Inv s)
+    (hm : (step s who e).mergedAt = some m) (h0 : s.mergedAt = none) :
+    who = .coordinator ∧ s.mergeAuthority = true ∧ s.head = some m ∧ s.stable = true ∧
+    s.verifiedAt = some m ∧ s.passAt = some m := by
+  cases e <;> simp only [step] at hm <;> (repeat' split at hm) <;>
+    simp_all [St.nextMilestone]
+  obtain ⟨r, hr⟩ := h.decision (by simp_all)
+  have hv := h.passed r hr
+  have ⟨hh, hs⟩ := h.verified r hv
+  simp_all
+
+/-- The review round never exceeds three in any reachable state. -/
+theorem round_cap {s : St} (h : Reachable s) : s.round ≤ maxRounds :=
+  (reachable_inv h).roundCap
+
+/-- The round goes down only when a new milestone identity starts. -/
+theorem round_resets_only_with_new_milestone {s : St} {who : Role} {e : Ev}
+    (h : (step s who e).round < s.round) :
+    (step s who e).milestone = s.milestone + 1 := by
+  cases e <;> simp only [step] at h ⊢ <;> (repeat' split at h) <;>
+    simp_all [St.nextMilestone] <;> omega
+
+/-- Only the user grants merge authority; payloads from other roles cannot. -/
+theorem authority_only_from_human {s : St} {who : Role} {e : Ev} (hw : who ≠ .human)
+    (h : s.mergeAuthority = false) : (step s who e).mergeAuthority = false := by
+  cases e <;> simp only [step] <;> (repeat' split) <;> simp_all [St.nextMilestone]
+
+/-- Without a user grant anywhere in the trace, nothing is ever merged. -/
+theorem no_grant_no_merge (t : List (Role × Ev)) {s : St}
+    (ht : (Role.human, Ev.grantMerge) ∉ t)
+    (ha : s.mergeAuthority = false) (hm : s.mergedAt = none) :
+    (run s t).mergedAt = none := by
+  induction t generalizing s with
+  | nil => simpa [run] using hm
+  | cons p t ih =>
+    obtain ⟨who, e⟩ := p
+    simp only [List.mem_cons, not_or] at ht
+    have hstep : (step s who e).mergeAuthority = false ∧ (step s who e).mergedAt = none := by
+      cases e <;> simp only [step] <;> (repeat' split) <;> simp_all [St.nextMilestone]
+    exact ih ht.2 hstep.1 hstep.2
+
+/-- A verdict from anyone but the independent reviewer changes nothing (no self-review). -/
+theorem verdict_needs_reviewer {s : St} {who : Role} {n : Nat} {r : Rev} {v : Verdict}
+    (hw : who ≠ .reviewer) : step s who (.verdict n r v) = s := by
+  simp [step, hw]
+
+/-- A redelivered verdict from another round changes nothing. -/
+theorem stale_round_ignored {s : St} {who : Role} {n : Nat} {r : Rev} {v : Verdict}
+    (hn : n ≠ s.round + 1) : step s who (.verdict n r v) = s := by
+  simp [step, hn]
+
+/-- A verdict for a revision other than the current one changes nothing. -/
+theorem stale_revision_ignored {s : St} {who : Role} {n : Nat} {r : Rev} {v : Verdict}
+    (hr : s.head ≠ some r) : step s who (.verdict n r v) = s := by
+  simp [step, hr]
+
+/-- A worker's self-report is never evidence. -/
+theorem worker_done_inert {s : St} {who : Role} : step s who .workerDone = s := rfl
+
+/-- CONDITIONAL PASS never reaches the completion decision. -/
+theorem conditional_pass_not_final {s : St} {who : Role} {n : Nat} {r : Rev}
+    (h : s.phase ≠ .completionDecision) :
+    (step s who (.verdict n r .conditionalPass)).phase ≠ .completionDecision := by
+  simp only [step]; (repeat' split) <;> simp_all
+
+/-- A new scope decision after escalation opens a new milestone identity with round 0. -/
+theorem escalation_reopens {s : St} (h : s.phase = .escalation) :
+    step s .human .newScope = s.nextMilestone ∧ s.nextMilestone.round = 0 := by
+  simp [step, h, St.nextMilestone]
+
+/-- Without the new-milestone rule, a third non-PASS verdict leaves no path to completion:
+no further verdict is accepted because delivery escalates at the cap. -/
+theorem capped_delivery_escalates {s : St} (h : s.phase = .delivery) (hr : s.round = maxRounds) :
+    (step s .coordinator .deliver).phase = .escalation := by
+  simp [step, h, hr, maxRounds]
+
+/-! ## Non-vacuity: the safety theorems do not hold merely because nothing can happen -/
+
+def happyPath : List (Role × Ev) :=
+  [(.human, .scopeFixed), (.coordinator, .dodReady), (.coordinator, .observe 7),
+   (.coordinator, .observe 7), (.coordinator, .checks 7 true), (.coordinator, .deliver),
+   (.reviewer, .verdict 1 7 .pass), (.coordinator, .confirmComplete)]
+
+example : (run St.init happyPath).completions = 1 := by decide
+
+/-- Merge needs the user's grant; with it, the PASS revision is merged. -/
+example : (run St.init (happyPath.dropLast ++
+    [(.human, .grantMerge), (.coordinator, .merge)])).mergedAt = some 7 := by decide
+
+/-- Three non-PASS verdicts escalate. -/
+example : (run St.init
+    [(.human, .scopeFixed), (.coordinator, .dodReady), (.coordinator, .observe 1),
+     (.coordinator, .observe 1), (.coordinator, .checks 1 true), (.coordinator, .deliver),
+     (.reviewer, .verdict 1 1 .requestChanges), (.coordinator, .observe 2),
+     (.coordinator, .observe 2), (.coordinator, .checks 2 true), (.coordinator, .deliver),
+     (.reviewer, .verdict 2 2 .conditionalPass), (.coordinator, .observe 3),
+     (.coordinator, .observe 3), (.coordinator, .checks 3 true), (.coordinator, .deliver),
+     (.reviewer, .verdict 3 3 .requestChanges)]).phase = .escalation := by decide
+
+end Chaldea
