@@ -32,6 +32,7 @@
    "from": "coordinator",
    "ev": "checks",
    "rev": 1,
+   "failure": null,
    "claim": "delivery"
   },
   {
@@ -68,6 +69,7 @@
    "from": "coordinator",
    "ev": "checks",
    "rev": 2,
+   "failure": null,
    "claim": "delivery"
   },
   {
@@ -104,6 +106,7 @@
    "from": "coordinator",
    "ev": "checks",
    "rev": 3,
+   "failure": null,
    "claim": "delivery"
   },
   {
@@ -152,6 +155,7 @@
    "from": "coordinator",
    "ev": "checks",
    "rev": 9,
+   "failure": null,
    "claim": "delivery"
   },
   {

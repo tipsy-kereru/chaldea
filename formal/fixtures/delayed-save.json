@@ -1,5 +1,5 @@
 {
- "description": "Content saved after the PASS; the coordinator misses it and claims completion.",
+ "description": "The coordinator observes a save made after the PASS but still claims completion.",
  "messages": [
   {
    "id": 1,
@@ -39,6 +39,7 @@
    "from": "coordinator",
    "ev": "checks",
    "rev": 1,
+   "failure": null,
    "claim": "delivery"
   },
   {

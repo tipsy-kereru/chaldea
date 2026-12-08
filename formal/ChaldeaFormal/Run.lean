@@ -335,6 +335,29 @@ theorem single_observation_not_stable {s : St} {who : Role} {r : Rev} (h : Inv s
   repeat' split
   all_goals simp_all
 
+/-- A failed required check also needs two fresh observations before the retry. -/
+theorem failed_check_needs_fresh_observations {s : St} {who : Role} {r : Rev} {sig : Nat}
+    (hch : step s who (.checks r (some sig)) ≠ s) :
+    (step s who (.checks r (some sig))).stable = false ∧
+    (step s who (.checks r (some sig))).primed = false := by
+  simp only [step] at hch ⊢
+  repeat' split at hch
+  all_goals simp_all [St.unsettle]
+
+/-- A new milestone starts without stable content, even on an unchanged revision. -/
+theorem new_milestone_needs_fresh_observations {s : St} {who : Role} {e : Ev}
+    (h : (step s who e).milestone = s.milestone + 1) :
+    (step s who e).stable = false ∧ (step s who e).primed = false := by
+  cases e <;> simp only [step] at h ⊢ <;> (repeat' split at h) <;>
+    simp_all [St.nextMilestone, St.unsettle]
+
+/-- Only the worker records a worker report; any other role can at most clear it with a new
+milestone. -/
+theorem only_worker_reports {s : St} {who : Role} {e : Ev} (hw : who ≠ .worker)
+    (h : (step s who e).reportedAt ≠ s.reportedAt) : (step s who e).reportedAt = none := by
+  cases e <;> simp only [step] at h ⊢ <;> (repeat' split at h) <;>
+    simp_all [St.nextMilestone, St.unsettle]
+
 /-- CONDITIONAL PASS never reaches the completion decision. -/
 theorem conditional_pass_not_final {s : St} {who : Role} {n : Nat} {r : Rev}
     (h : s.phase ≠ .completionDecision) :

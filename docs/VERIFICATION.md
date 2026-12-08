@@ -602,5 +602,23 @@ OMP 18.17.0 used existing model `openai-codex/gpt-6.1-sol` with `--no-session --
   - Native Windows Python 3.13.15 `test_install.py FormalModelSyncContract`: exit 0 (`Ran 5 tests`).
   - A temporary edit of the workflow diagram in the worktree made WSL `verify.py` report the D022 FAIL. The file was then restored, and `git diff -- docs/workflow.md` showed no difference.
 - Post-fix package checks, WSL Ubuntu 24.04.4 LTS (Python 3.12.3, Bash 5.2.21), fixed tree on `455b5be`: `bash -n install.sh` exit 0; `python3 scripts/verify.py` exit 0 (30 required deliverables, 345 package relative links, 20 skills, plugin manifests, D021 prose budgets, D022 formal-model diagram sync, Bash syntax, diff whitespace, seeded SHA-256); `python3 scripts/test_install.py` exit 0 (`Ran 70 tests`, `OK (skipped=1)`, including 5 `FormalModelSyncContract` tests).
+- Review round 2 (independent, read-only) on `d4b587a`: CONDITIONAL PASS. All round-1 findings were resolved. The reviewer raised four new minor findings:
+  - LEAN-R2-1: the README claimed fresh observations after a failed check and a new milestone, and worker-only reports. No theorem covered these, and mutants of each rule built.
+  - LEAN-R2-2: the CHANGELOG test count was stale.
+  - LEAN-R2-3: a `checks` message without `failure` was read as a pass.
+  - LEAN-R2-4: the `delayed-save` description overstated what the checker detects.
+- Round-2 fixes:
+  - Theorems `failed_check_needs_fresh_observations`, `new_milestone_needs_fresh_observations` and `only_worker_reports`.
+  - Fixtures `new-milestone-same-revision` and `coordinator-poses-as-worker`.
+  - `checks` requires an explicit `failure` (`null` for a pass).
+  - The CHANGELOG count, the `delayed-save` description and a Limits line on unobserved saves.
+- Post-round-2 revalidation, native Windows 11, Lean 4.36.0:
+  - `lake build`: exit 0.
+  - `#print axioms` for the three new theorems, `completion_sound` and `reachable_inv`: no `sorryAx`.
+  - Mutation run in a scratch copy. The nine earlier mutants plus three new ones each failed `lake build`. The new mutants keep stability after a failed check, keep stability into a new milestone, and let any role record the worker report.
+  - Counting failures without their signature passes the proofs but fails the `different-check-failures` fixture (`20 fixtures, 1 failures`).
+  - A `checks` message without `failure`: exit 1 (`property not found: failure`).
+  - `chaldea-trace fixtures expected.json`: exit 0 (`20 fixtures, 0 failures`; new answers written by hand before the run).
+- Post-round-2 package checks, WSL Ubuntu 24.04.4 LTS (Python 3.12.3, Bash 5.2.21), fixed tree on `d4b587a`: `bash -n install.sh` exit 0; `python3 scripts/verify.py` exit 0 (345 package relative links, D022 formal-model diagram sync); `python3 scripts/test_install.py` exit 0 (`Ran 70 tests`, `OK (skipped=1)`).
 - Residual risks and exclusions: the fixtures are hand-written, not converted from a real Orca or harness log; no CI job builds the Lean project; F1–F6 are undecided; native Windows `verify.py`/`test_install.py` fail on the unchanged baseline too (`bash -n` path handling), so package checks use WSL as in earlier records; push, PR, merge, tag and home installation are excluded.
 - How to revert: drop the branch, or revert its commits to restore `2b2d75c`.

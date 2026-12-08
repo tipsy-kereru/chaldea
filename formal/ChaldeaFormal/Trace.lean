@@ -55,10 +55,10 @@ def parseEv (j : Json) : Except String Ev := do
   | "dodReady" => pure .dodReady
   | "observe" => return .observe (← j.getObjValAs? Nat "rev")
   | "checks" =>
-    -- an absent `failure` means every required check passed
-    let failure ← match j.getObjVal? "failure" with
-      | .ok f => some <$> f.getNat?
-      | .error _ => pure none
+    -- the result must be explicit: `null` when every required check passed, else a signature
+    let failure ← match (← j.getObjVal? "failure") with
+      | .null => pure none
+      | f => some <$> f.getNat?
     return .checks (← j.getObjValAs? Nat "rev") failure
   | "deliver" => pure .deliver
   | "verdict" =>

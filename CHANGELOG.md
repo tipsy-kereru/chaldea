@@ -2,8 +2,8 @@
 
 ## Unreleased (source, not tagged)
 
-- PROPOSAL [D022](docs/DECISIONS.md#d022--lean-model-of-the-chalrun-state-machine-proposal): [`formal/`](formal/README.md) adds a Lean 4 model of the `chal:run` coordinator with machine-checked safety invariants (completion only on same-revision three-party evidence, merge only with user-granted authority on that revision, reviewer-only verdicts, three-round cap, no round reset within a milestone, fresh observations after a non-PASS verdict) and a `chaldea-trace` checker with 18 fixtures that reports rejected coordinator actions and contradicted phase claims. Six formalization findings (F1–F6) await an owner decision. Lean is not an installation or runtime requirement.
-- `scripts/verify.py` fails when the workflow stateDiagram changes without the model's recorded hash; `scripts/test_install.py` adds 4 `FormalModelSyncContract` defect-fixture tests.
+- PROPOSAL [D022](docs/DECISIONS.md#d022--lean-model-of-the-chalrun-state-machine-proposal): [`formal/`](formal/README.md) adds a Lean 4 model of the `chal:run` coordinator with machine-checked safety invariants (completion only on same-revision three-party evidence, merge only with user-granted authority on that revision, reviewer-only verdicts, three-round cap, no round reset within a milestone, fresh observations after a non-PASS verdict) and a `chaldea-trace` checker with 20 fixtures that reports rejected coordinator actions and contradicted phase claims. Six formalization findings (F1–F6) await an owner decision. Lean is not an installation or runtime requirement.
+- `scripts/verify.py` fails when the workflow stateDiagram changes without the model's recorded hash; `scripts/test_install.py` adds 5 `FormalModelSyncContract` tests (4 defect fixtures and the diagram-only scope).
 
 ## 0.9.2 - 2026-12-06 (source, not tagged)
 

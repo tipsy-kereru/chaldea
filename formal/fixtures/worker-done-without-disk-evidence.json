@@ -25,6 +25,7 @@
    "from": "coordinator",
    "ev": "checks",
    "rev": 1,
+   "failure": null,
    "claim": "delivery"
   }
  ]

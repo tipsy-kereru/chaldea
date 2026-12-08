@@ -16,5 +16,7 @@
  "post-pass-change-at-round-3": {"phase": "escalation", "completions": 0, "merged": false, "firstDivergence": null},
  "repeated-check-failure": {"phase": "escalation", "completions": 0, "merged": false, "firstDivergence": null},
  "different-check-failures": {"phase": "development", "completions": 0, "merged": false, "firstDivergence": null},
- "escalation-new-scope": {"phase": "nextMilestone", "completions": 1, "merged": false, "firstDivergence": null}
+ "escalation-new-scope": {"phase": "nextMilestone", "completions": 1, "merged": false, "firstDivergence": null},
+ "new-milestone-same-revision": {"phase": "development", "completions": 1, "merged": false, "firstDivergence": 11},
+ "coordinator-poses-as-worker": {"phase": "completionDecision", "completions": 0, "merged": false, "firstDivergence": 8}
 }
