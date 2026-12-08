@@ -54,7 +54,12 @@ def parseEv (j : Json) : Except String Ev := do
   | "scopeFixed" => pure .scopeFixed
   | "dodReady" => pure .dodReady
   | "observe" => return .observe (← j.getObjValAs? Nat "rev")
-  | "checks" => return .checks (← j.getObjValAs? Nat "rev") (← j.getObjValAs? Bool "ok")
+  | "checks" =>
+    -- an absent `failure` means every required check passed
+    let failure ← match j.getObjVal? "failure" with
+      | .ok f => some <$> f.getNat?
+      | .error _ => pure none
+    return .checks (← j.getObjValAs? Nat "rev") failure
   | "deliver" => pure .deliver
   | "verdict" =>
     return .verdict (← j.getObjValAs? Nat "round") (← j.getObjValAs? Nat "rev")
@@ -64,10 +69,35 @@ def parseEv (j : Json) : Except String Ev := do
   | "confirmComplete" => pure .confirmComplete
   | "queue" => return .queue (← j.getObjValAs? Bool "more")
   | "newScope" => pure .newScope
-  | "workerDone" => pure .workerDone
+  | "workerDone" => return .workerDone (← j.getObjValAs? Nat "rev")
   | s => throw s!"unknown event {s}"
 
+/-- Keys an event may carry besides `id`, `from`, `ev` and `claim`. -/
+def evKeys : String → List String
+  | "observe" | "workerDone" => ["rev"]
+  | "checks" => ["rev", "failure"]
+  | "verdict" => ["round", "rev", "verdict"]
+  | "queue" => ["more"]
+  | _ => []
+
+/-- Reject unknown keys, so that a misspelled `claim` cannot silently disable checking. -/
+def checkKeys (j : Json) (allowed : List String) : Except String Unit := do
+  for ⟨k, _⟩ in (← j.getObj?).toArray do
+    unless allowed.contains k do throw s!"unknown key {k}"
+
+def Ev.name : Ev → String
+  | .scopeFixed => "scopeFixed" | .dodReady => "dodReady" | .observe _ => "observe"
+  | .checks _ _ => "checks" | .deliver => "deliver" | .verdict _ _ _ => "verdict"
+  | .grantMerge => "grantMerge" | .merge => "merge" | .confirmComplete => "confirmComplete"
+  | .queue _ => "queue" | .newScope => "newScope" | .workerDone _ => "workerDone"
+
+/-- Coordinator actions whose rejection by the model is itself a divergence. -/
+def Ev.isAction : Ev → Bool
+  | .dodReady | .checks _ _ | .deliver | .merge | .confirmComplete | .queue _ => true
+  | _ => false
+
 def parseMsg (j : Json) : Except String Msg := do
+  checkKeys j (["id", "from", "ev", "claim"] ++ evKeys (← j.getObjValAs? String "ev"))
   let claim ← match j.getObjVal? "claim" with
     | .ok c => do
       let c ← c.getStr?
@@ -78,7 +108,10 @@ def parseMsg (j : Json) : Except String Msg := do
            ev := ← parseEv j, claim }
 
 structure Divergence where
+  /-- 0-based position in `messages`. -/
   index : Nat
+  /-- Delivery ID of that message. -/
+  id : Nat
   claimed : String
   model : String
 
@@ -86,14 +119,19 @@ structure Outcome where
   final : St
   firstDivergence : Option Divergence
 
-/-- Replay messages from the initial state and record the first claim the model contradicts. -/
+/-- Replay messages from the initial state and record the first divergence: a new coordinator
+action the model rejects, or a claimed phase the model contradicts. -/
 def replay (msgs : List Msg) : Outcome :=
   let (_, p, d) := msgs.foldl (init := (0, ([], St.init), (none : Option Divergence)))
     fun (i, p, d) m =>
       let p' := process p m
-      let d' := d <|> (m.claim.bind fun c =>
-        if c == p'.2.phase.name then none else some ⟨i, c, p'.2.phase.name⟩)
-      (i + 1, p', d')
+      let rejected : Option Divergence :=
+        if m.id ∉ p.1 ∧ m.sender = .coordinator ∧ m.ev.isAction ∧ p'.2 = p.2 then
+          some ⟨i, m.id, s!"{m.ev.name} applied", s!"{m.ev.name} rejected in {p.2.phase.name}"⟩
+        else none
+      let contradicted : Option Divergence := m.claim.bind fun c =>
+        if c == p'.2.phase.name then none else some ⟨i, m.id, c, p'.2.phase.name⟩
+      (i + 1, p', d <|> rejected <|> contradicted)
   { final := p.2, firstDivergence := d }
 
 def Outcome.toJson (o : Outcome) : Json :=

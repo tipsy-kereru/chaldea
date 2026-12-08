@@ -17,6 +17,7 @@
    "id": 3,
    "from": "worker",
    "ev": "workerDone",
+   "rev": 1,
    "claim": "development"
   },
   {
@@ -38,7 +39,6 @@
    "from": "coordinator",
    "ev": "checks",
    "rev": 1,
-   "ok": true,
    "claim": "delivery"
   },
   {

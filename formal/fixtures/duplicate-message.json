@@ -1,5 +1,5 @@
 {
- "description": "The same delivery ID arrives twice and is processed once.",
+ "description": "The same delivery IDs arrive twice and are processed once; a duplicated observation must not fake stability.",
  "messages": [
   {
    "id": 1,
@@ -21,6 +21,13 @@
    "claim": "development"
   },
   {
+   "id": 3,
+   "from": "coordinator",
+   "ev": "observe",
+   "rev": 1,
+   "claim": "development"
+  },
+  {
    "id": 4,
    "from": "coordinator",
    "ev": "observe",
@@ -32,7 +39,6 @@
    "from": "coordinator",
    "ev": "checks",
    "rev": 1,
-   "ok": true,
    "claim": "delivery"
   },
   {
@@ -78,7 +84,6 @@
    "from": "coordinator",
    "ev": "checks",
    "rev": 2,
-   "ok": true,
    "claim": "delivery"
   },
   {
@@ -98,6 +103,13 @@
   },
   {
    "id": 13,
+   "from": "worker",
+   "ev": "workerDone",
+   "rev": 2,
+   "claim": "completionDecision"
+  },
+  {
+   "id": 14,
    "from": "coordinator",
    "ev": "confirmComplete",
    "claim": "nextMilestone"

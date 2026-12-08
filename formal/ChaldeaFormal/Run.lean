@@ -37,8 +37,9 @@ inductive Ev where
   | dodReady
   /-- One coordinator disk inspection of the saved content. -/
   | observe (r : Rev)
-  /-- Coordinator-confirmed result of every required check at `r`. -/
-  | checks (r : Rev) (ok : Bool)
+  /-- Coordinator-confirmed required checks at `r`: `none` when all pass, otherwise the
+  signature of the failure, so that "identical" failures can be counted. -/
+  | checks (r : Rev) (failure : Option Nat)
   /-- Commit/PR or approved local snapshot fixed for review. -/
   | deliver
   /-- Independent reviewer verdict for review round `n` on revision `r`. -/
@@ -52,8 +53,9 @@ inductive Ev where
   | queue (more : Bool)
   /-- The user's new scope decision after escalation. -/
   | newScope
-  /-- Worker self-report: a lead, never evidence. -/
-  | workerDone
+  /-- Worker report (`worker_done`) for revision `r`: one of the three parties, never enough
+  on its own. -/
+  | workerDone (r : Rev)
   deriving DecidableEq, Repr, Inhabited
 
 structure St where
@@ -63,21 +65,26 @@ structure St where
   round : Nat
   /-- Last observed revision. -/
   head : Option Rev
-  /-- Two consecutive observations of `head` matched. -/
+  /-- One fresh observation of `head` was made since the last change or reset. -/
+  primed : Bool
+  /-- Two fresh consecutive observations of `head` matched. -/
   stable : Bool
   verifiedAt : Option Rev
   passAt : Option Rev
-  /-- Consecutive required-check failures. -/
+  /-- Consecutive required-check failures with the same signature `failSig`. -/
   failures : Nat
+  failSig : Option Nat
+  /-- Revision named by the latest worker report. -/
+  reportedAt : Option Rev
   mergeAuthority : Bool
   mergedAt : Option Rev
   completions : Nat
   deriving DecidableEq, Repr, Inhabited
 
 def St.init : St :=
-  { phase := .instructionReceived, milestone := 0, round := 0, head := none, stable := false,
-    verifiedAt := none, passAt := none, failures := 0, mergeAuthority := false,
-    mergedAt := none, completions := 0 }
+  { phase := .instructionReceived, milestone := 0, round := 0, head := none, primed := false,
+    stable := false, verifiedAt := none, passAt := none, failures := 0, failSig := none,
+    reportedAt := none, mergeAuthority := false, mergedAt := none, completions := 0 }
 
 def maxRounds : Nat := 3
 def maxFailures : Nat := 3
@@ -93,11 +100,18 @@ def Phase.onStable : Phase → Phase
   | .repair => .revalidation
   | p => p
 
+/-- Requested repairs or retries need two fresh matching observations and fresh checks. -/
+def St.unsettle (s : St) : St :=
+  { s with primed := false, stable := false, verifiedAt := none, passAt := none }
+
+def St.failCount (s : St) (sig : Nat) : Nat :=
+  if s.failSig = some sig then s.failures + 1 else 1
+
 /-- A new milestone identity: the only transition that resets the review round. -/
 def St.nextMilestone (s : St) : St :=
-  { s with phase := .milestoneSelection, milestone := s.milestone + 1, round := 0,
-           failures := 0, verifiedAt := none, passAt := none,
-           mergeAuthority := false, mergedAt := none }
+  { s.unsettle with phase := .milestoneSelection, milestone := s.milestone + 1, round := 0,
+                    failures := 0, failSig := none, reportedAt := none,
+                    mergeAuthority := false, mergedAt := none }
 
 /-- The coordinator transition function. An event that is not allowed for this sender in this
 state leaves the state unchanged. -/
@@ -110,19 +124,23 @@ def step (s : St) (who : Role) : Ev → St
       { s with phase := .development } else s
   | .observe r =>
     if who ≠ .coordinator then s
-    else if s.head = some r then { s with stable := true, phase := s.phase.onStable }
+    else if s.head = some r then
+      if s.primed then { s with stable := true, phase := s.phase.onStable }
+      else { s with primed := true }
     else
-      { s with head := some r, stable := false, verifiedAt := none, passAt := none,
+      { s with head := some r, primed := true, stable := false, verifiedAt := none,
+               passAt := none,
                phase := if s.phase.postDelivery then .revalidation else s.phase }
-  | .checks r ok =>
+  | .checks r f =>
     if who = .coordinator ∧ s.head = some r ∧ s.stable = true ∧
         (s.phase = .verificationGate ∨ s.phase = .revalidation) then
-      if ok then { s with verifiedAt := some r, failures := 0, phase := .delivery }
-      else if s.failures + 1 ≥ maxFailures then
-        { s with failures := s.failures + 1, phase := .escalation }
-      else
-        { s with failures := s.failures + 1,
-                 phase := if s.phase = .verificationGate then .development else .repair }
+      match f with
+      | none => { s with verifiedAt := some r, failures := 0, failSig := none, phase := .delivery }
+      | some sig =>
+        { s.unsettle with
+            failures := s.failCount sig, failSig := some sig,
+            phase := if s.failCount sig ≥ maxFailures then .escalation
+                     else if s.phase = .verificationGate then .development else .repair }
     else s
   | .deliver =>
     if who = .coordinator ∧ s.phase = .delivery then
@@ -131,7 +149,7 @@ def step (s : St) (who : Role) : Ev → St
   | .verdict n r v =>
     if who = .reviewer ∧ s.phase = .reviewCycle ∧ n = s.round + 1 ∧ s.head = some r then
       if v = .pass then { s with round := n, passAt := some r, phase := .completionDecision }
-      else { s with round := n, phase := if n < maxRounds then .repair else .escalation }
+      else { s.unsettle with round := n, phase := if n < maxRounds then .repair else .escalation }
     else s
   | .grantMerge =>
     if who = .human then { s with mergeAuthority := true } else s
@@ -140,14 +158,15 @@ def step (s : St) (who : Role) : Ev → St
         s.mergedAt = none then
       { s with mergedAt := s.head } else s
   | .confirmComplete =>
-    if who = .coordinator ∧ s.phase = .completionDecision then
+    if who = .coordinator ∧ s.phase = .completionDecision ∧ s.reportedAt = s.head then
       { s with phase := .nextMilestone, completions := s.completions + 1 } else s
   | .queue more =>
     if who = .coordinator ∧ s.phase = .nextMilestone then
       (if more then s.nextMilestone else { s with phase := .finished }) else s
   | .newScope =>
     if who = .human ∧ s.phase = .escalation then s.nextMilestone else s
-  | .workerDone => s
+  | .workerDone r =>
+    if who = .worker then { s with reportedAt := some r } else s
 
 /-- Run a trace of `(sender, event)` pairs. -/
 def run (s : St) (t : List (Role × Ev)) : St :=
@@ -163,28 +182,21 @@ structure Inv (s : St) : Prop where
   roundCap : s.round ≤ maxRounds
   reviewRound : s.phase = .reviewCycle → s.round < maxRounds
   merged : s.mergedAt ≠ none → s.mergeAuthority = true
+  primedStable : s.stable = true → s.primed = true
 
 theorem inv_init : Inv St.init := by
   constructor <;> simp [St.init, maxRounds]
 
-theorem onStable_ne {p : Phase} (h1 : p ≠ .delivery) (h2 : p ≠ .reviewCycle)
-    (h3 : p ≠ .completionDecision) :
-    p.onStable ≠ .delivery ∧ p.onStable ≠ .reviewCycle ∧ p.onStable ≠ .completionDecision := by
-  cases p <;> simp_all [Phase.onStable]
-
 theorem inv_step {s : St} {who : Role} {e : Ev} (h : Inv s) : Inv (step s who e) := by
-  obtain ⟨hv, hp, hr, hd, hc, hrr, hm⟩ := h
+  obtain ⟨hv, hp, hr, hd, hc, hrr, hm, hps⟩ := h
   cases e with
   | observe r =>
     simp only [step]
-    split
-    · exact ⟨hv, hp, hr, hd, hc, hrr, hm⟩
-    split
-    · rename_i _ hh
-      constructor <;> simp_all
-      all_goals (cases hph : s.phase <;> simp_all [Phase.onStable])
-    · constructor <;> simp_all
-      all_goals (cases hph : s.phase <;> simp_all [Phase.postDelivery])
+    repeat' split
+    all_goals first
+      | exact ⟨hv, hp, hr, hd, hc, hrr, hm, hps⟩
+      | (constructor <;> simp_all <;>
+          (cases hph : s.phase <;> simp_all [Phase.onStable, Phase.postDelivery]))
   | verdict n r v =>
     simp only [step]
     split
@@ -195,16 +207,18 @@ theorem inv_step {s : St} {who : Role} {e : Ev} (h : Inv s) : Inv (step s who e)
       have hrr' : r = r' := by simpa [hh] using (hv r' hr').1
       subst hrr'
       have := hrr hph
-      split <;> (constructor <;> simp_all [maxRounds]) <;> first | omega | (split <;> simp_all)
-    · exact ⟨hv, hp, hr, hd, hc, hrr, hm⟩
+      split <;> (constructor <;> simp_all [St.unsettle, maxRounds]) <;>
+        first | omega | (split <;> simp_all)
+    · exact ⟨hv, hp, hr, hd, hc, hrr, hm, hps⟩
   | _ =>
     simp only [step]
     repeat' split
     all_goals
       first
-      | exact ⟨hv, hp, hr, hd, hc, hrr, hm⟩
-      | (constructor <;> simp_all [St.nextMilestone, maxRounds] <;> omega)
-      | (constructor <;> simp_all [St.nextMilestone, maxRounds])
+      | exact ⟨hv, hp, hr, hd, hc, hrr, hm, hps⟩
+      | (constructor <;> simp_all [St.nextMilestone, St.unsettle, maxRounds] <;> omega)
+      | (constructor <;> simp_all [St.nextMilestone, St.unsettle, maxRounds] <;>
+          (repeat' split) <;> simp_all)
 
 inductive Reachable : St → Prop where
   | init : Reachable St.init
@@ -217,17 +231,20 @@ theorem reachable_inv {s : St} (h : Reachable s) : Inv s := by
 
 /-! ## Safety theorems -/
 
-/-- Completion happens only through the coordinator, and only when the final PASS and every
-required check refer to the same stable revision. -/
+/-- Completion happens only through the coordinator, and only when the final PASS, every
+required check, two fresh disk observations and the worker report refer to the same revision
+(three-party evidence). -/
 theorem completion_sound {s : St} {who : Role} {e : Ev} (h : Inv s)
     (hc : (step s who e).completions ≠ s.completions) :
     who = .coordinator ∧ s.phase = .completionDecision ∧
-    ∃ r, s.head = some r ∧ s.stable = true ∧ s.verifiedAt = some r ∧ s.passAt = some r := by
+    ∃ r, s.head = some r ∧ s.stable = true ∧ s.verifiedAt = some r ∧ s.passAt = some r ∧
+      s.reportedAt = some r := by
   cases e <;> simp only [step] at hc <;> (repeat' split at hc) <;>
-    simp_all [St.nextMilestone]
+    simp_all [St.nextMilestone, St.unsettle]
   obtain ⟨r, hr⟩ := h.decision (by simp_all)
   have hv := h.passed r hr
-  exact ⟨r, (h.verified r hv).1, (h.verified r hv).2, hv, hr⟩
+  have ⟨hh, hs⟩ := h.verified r hv
+  exact ⟨r, hh, hs, hv, hr, by simp_all⟩
 
 /-- A merge happens only through the coordinator, with separately granted authority, on the
 revision that holds the final PASS and every required check. -/
@@ -236,7 +253,7 @@ theorem merge_sound {s : St} {who : Role} {e : Ev} {m : Rev} (h : Inv s)
     who = .coordinator ∧ s.mergeAuthority = true ∧ s.head = some m ∧ s.stable = true ∧
     s.verifiedAt = some m ∧ s.passAt = some m := by
   cases e <;> simp only [step] at hm <;> (repeat' split at hm) <;>
-    simp_all [St.nextMilestone]
+    simp_all [St.nextMilestone, St.unsettle]
   obtain ⟨r, hr⟩ := h.decision (by simp_all)
   have hv := h.passed r hr
   have ⟨hh, hs⟩ := h.verified r hv
@@ -251,12 +268,12 @@ theorem round_resets_only_with_new_milestone {s : St} {who : Role} {e : Ev}
     (h : (step s who e).round < s.round) :
     (step s who e).milestone = s.milestone + 1 := by
   cases e <;> simp only [step] at h ⊢ <;> (repeat' split at h) <;>
-    simp_all [St.nextMilestone] <;> omega
+    simp_all [St.nextMilestone, St.unsettle] <;> omega
 
 /-- Only the user grants merge authority; payloads from other roles cannot. -/
 theorem authority_only_from_human {s : St} {who : Role} {e : Ev} (hw : who ≠ .human)
     (h : s.mergeAuthority = false) : (step s who e).mergeAuthority = false := by
-  cases e <;> simp only [step] <;> (repeat' split) <;> simp_all [St.nextMilestone]
+  cases e <;> simp only [step] <;> (repeat' split) <;> simp_all [St.nextMilestone, St.unsettle]
 
 /-- Without a user grant anywhere in the trace, nothing is ever merged. -/
 theorem no_grant_no_merge (t : List (Role × Ev)) {s : St}
@@ -269,7 +286,8 @@ theorem no_grant_no_merge (t : List (Role × Ev)) {s : St}
     obtain ⟨who, e⟩ := p
     simp only [List.mem_cons, not_or] at ht
     have hstep : (step s who e).mergeAuthority = false ∧ (step s who e).mergedAt = none := by
-      cases e <;> simp only [step] <;> (repeat' split) <;> simp_all [St.nextMilestone]
+      cases e <;> simp only [step] <;> (repeat' split) <;>
+        simp_all [St.nextMilestone, St.unsettle]
     exact ih ht.2 hstep.1 hstep.2
 
 /-- A verdict from anyone but the independent reviewer changes nothing (no self-review). -/
@@ -287,8 +305,35 @@ theorem stale_revision_ignored {s : St} {who : Role} {n : Nat} {r : Rev} {v : Ve
     (hr : s.head ≠ some r) : step s who (.verdict n r v) = s := by
   simp [step, hr]
 
-/-- A worker's self-report is never evidence. -/
-theorem worker_done_inert {s : St} {who : Role} : step s who .workerDone = s := rfl
+/-- A worker report only records the revision it names; it never moves the phase or supplies
+disk, check or review evidence. -/
+theorem worker_done_only_records {s : St} {who : Role} {r : Rev} :
+    ∃ x, step s who (.workerDone r) = { s with reportedAt := x } := by
+  simp only [step]
+  split
+  · exact ⟨some r, rfl⟩
+  · exact ⟨s.reportedAt, rfl⟩
+
+/-- After a non-PASS verdict the saved content is no longer stable: two fresh observations are
+needed before revalidation, even when the revision did not change. -/
+theorem nonpass_needs_fresh_observations {s : St} {who : Role} {n : Nat} {r : Rev}
+    {v : Verdict} (hv : v ≠ .pass) (hch : step s who (.verdict n r v) ≠ s) :
+    (step s who (.verdict n r v)).stable = false ∧
+    (step s who (.verdict n r v)).primed = false := by
+  simp only [step] at hch ⊢
+  repeat' split at hch
+  all_goals simp_all [St.unsettle]
+
+/-- One observation after a reset never makes content stable. -/
+theorem single_observation_not_stable {s : St} {who : Role} {r : Rev} (h : Inv s)
+    (hp : s.primed = false) : (step s who (.observe r)).stable = false := by
+  have hs : s.stable = false := by
+    cases hst : s.stable
+    · rfl
+    · exact absurd (h.primedStable hst) (by simp [hp])
+  simp only [step]
+  repeat' split
+  all_goals simp_all
 
 /-- CONDITIONAL PASS never reaches the completion decision. -/
 theorem conditional_pass_not_final {s : St} {who : Role} {n : Nat} {r : Rev}
@@ -296,13 +341,13 @@ theorem conditional_pass_not_final {s : St} {who : Role} {n : Nat} {r : Rev}
     (step s who (.verdict n r .conditionalPass)).phase ≠ .completionDecision := by
   simp only [step]; (repeat' split) <;> simp_all
 
-/-- A new scope decision after escalation opens a new milestone identity with round 0. -/
+/-- F1: a new scope decision after escalation opens a new milestone identity with round 0. -/
 theorem escalation_reopens {s : St} (h : s.phase = .escalation) :
     step s .human .newScope = s.nextMilestone ∧ s.nextMilestone.round = 0 := by
   simp [step, h, St.nextMilestone]
 
-/-- Without the new-milestone rule, a third non-PASS verdict leaves no path to completion:
-no further verdict is accepted because delivery escalates at the cap. -/
+/-- F2: a delivery at the round cap, such as a content change after a round-3 PASS, escalates
+because no fourth verdict exists. -/
 theorem capped_delivery_escalates {s : St} (h : s.phase = .delivery) (hr : s.round = maxRounds) :
     (step s .coordinator .deliver).phase = .escalation := by
   simp [step, h, hr, maxRounds]
@@ -311,10 +356,13 @@ theorem capped_delivery_escalates {s : St} (h : s.phase = .delivery) (hr : s.rou
 
 def happyPath : List (Role × Ev) :=
   [(.human, .scopeFixed), (.coordinator, .dodReady), (.coordinator, .observe 7),
-   (.coordinator, .observe 7), (.coordinator, .checks 7 true), (.coordinator, .deliver),
-   (.reviewer, .verdict 1 7 .pass), (.coordinator, .confirmComplete)]
+   (.coordinator, .observe 7), (.coordinator, .checks 7 none), (.coordinator, .deliver),
+   (.reviewer, .verdict 1 7 .pass), (.worker, .workerDone 7), (.coordinator, .confirmComplete)]
 
 example : (run St.init happyPath).completions = 1 := by decide
+
+/-- Without the worker report the same trace does not complete. -/
+example : (run St.init (happyPath.filter (·.1 ≠ .worker))).completions = 0 := by decide
 
 /-- Merge needs the user's grant; with it, the PASS revision is merged. -/
 example : (run St.init (happyPath.dropLast ++
@@ -323,11 +371,18 @@ example : (run St.init (happyPath.dropLast ++
 /-- Three non-PASS verdicts escalate. -/
 example : (run St.init
     [(.human, .scopeFixed), (.coordinator, .dodReady), (.coordinator, .observe 1),
-     (.coordinator, .observe 1), (.coordinator, .checks 1 true), (.coordinator, .deliver),
+     (.coordinator, .observe 1), (.coordinator, .checks 1 none), (.coordinator, .deliver),
      (.reviewer, .verdict 1 1 .requestChanges), (.coordinator, .observe 2),
-     (.coordinator, .observe 2), (.coordinator, .checks 2 true), (.coordinator, .deliver),
+     (.coordinator, .observe 2), (.coordinator, .checks 2 none), (.coordinator, .deliver),
      (.reviewer, .verdict 2 2 .conditionalPass), (.coordinator, .observe 3),
-     (.coordinator, .observe 3), (.coordinator, .checks 3 true), (.coordinator, .deliver),
+     (.coordinator, .observe 3), (.coordinator, .checks 3 none), (.coordinator, .deliver),
      (.reviewer, .verdict 3 3 .requestChanges)]).phase = .escalation := by decide
+
+/-- Re-review of an unchanged revision (a triaged false positive) needs two fresh observations. -/
+example : (run St.init
+    [(.human, .scopeFixed), (.coordinator, .dodReady), (.coordinator, .observe 1),
+     (.coordinator, .observe 1), (.coordinator, .checks 1 none), (.coordinator, .deliver),
+     (.reviewer, .verdict 1 1 .requestChanges), (.coordinator, .observe 1)]).phase = .repair := by
+  decide
 
 end Chaldea

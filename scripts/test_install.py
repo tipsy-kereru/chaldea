@@ -1270,6 +1270,12 @@ class FormalModelSyncContract(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Update the model'):
             verify.check_formal_sync(self.package)
 
+    def test_prose_outside_the_diagram_is_not_covered(self):
+        # The hash ties only the diagram to the model; D022 says prose constants need a separate check.
+        self.mutate(verify.WORKFLOW_DOC, 'Maximum **three rounds including the first verdict**',
+                    'Maximum **five rounds including the first verdict**')
+        self.assertEqual(verify.check_formal_sync(self.package), verify.check_formal_sync(ROOT))
+
     def test_missing_or_duplicate_recorded_hash_fails(self):
         digest = verify.check_formal_sync(self.package)
         line = f'workflow-diagram-sha256: {digest}'

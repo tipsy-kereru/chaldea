@@ -572,11 +572,35 @@ OMP 18.17.0 used existing model `openai-codex/gpt-6.1-sol` with `--no-session --
 ## 2026-12-09 — D022 Lean model of chal:run (PROPOSAL)
 
 - Scope: [D022](DECISIONS.md#d022--lean-model-of-the-chalrun-state-machine-proposal), branch `tipsy-kereru/chaldea-lean-formal` from `main` `2b2d75c` (`0.9.2`). Adds `formal/`, the D022 diagram-sync lint and its tests; no skill, installer, authority or version change.
-- Lean 4.36.0 (elan, `leanprover/lean4:v4.36.0`), native Windows 11, in `formal/`:
-  - `lake build`: exit 0 (14 jobs; every theorem and `example` checked).
-  - `#print axioms` for `reachable_inv`, `completion_sound`, `merge_sound`, `round_cap`, `round_resets_only_with_new_milestone`, `authority_only_from_human`, `no_grant_no_merge`, `conditional_pass_not_final`, `stale_round_ignored`, `escalation_reopens`, `capped_delivery_escalates`: only `propext`, `Quot.sound` and `Classical.choice`; no `sorryAx`.
-  - Mutation run in a scratch copy, one mutant per build: keep the PASS after a content change; treat CONDITIONAL PASS as final; let any role grant merge authority; deliver past the round cap; accept verdicts from any role or round; reset the round on escalation in the same milestone. All six failed `lake build`.
-  - `.lake/build/bin/chaldea-trace fixtures expected.json`: exit 0 (`15 fixtures, 0 failures`; first divergences found where expected: `delayed-save` 8, `earlier-round-redelivery` 11, `worker-done-without-disk-evidence` 2, `conditional-pass-claimed-final` 6, `self-review` 6). Negative runs: a wrong expected answer exit 1; a fixture without an expected entry exit 1; no arguments exit 2.
-- Package checks, WSL Ubuntu 24.04.4 LTS (Python 3.12.3, Bash 5.2.21), uncommitted tree on `2b2d75c`: `bash -n install.sh` exit 0; `python3 scripts/verify.py` exit 0 (30 required deliverables, 344 package relative links, 20 skills, plugin manifests, D021 prose budgets, D022 formal-model diagram sync, Bash syntax, diff whitespace, seeded SHA-256); `python3 scripts/test_install.py` exit 0 (`Ran 69 tests`, `OK (skipped=1)`, including 4 `FormalModelSyncContract` tests). Baseline `2b2d75c` in the same environment: `verify.py` exit 0, `Ran 65 tests`, `OK (skipped=1)`. Native Windows Python 3.13.15: `test_install.py FormalModelSyncContract` exit 0 (`Ran 4 tests`).
+- First commit `455b5be`, native Windows 11 with Lean 4.36.0 (elan, `leanprover/lean4:v4.36.0`): `lake build` exit 0; `#print axioms` showed no `sorryAx`; six mutants each failed `lake build`; `chaldea-trace fixtures expected.json` exit 0 (15 fixtures). WSL Ubuntu 24.04.4 LTS (Python 3.12.3, Bash 5.2.21): `bash -n install.sh` exit 0, `python3 scripts/verify.py` exit 0 (344 package relative links, D022 formal-model diagram sync), `python3 scripts/test_install.py` exit 0 (`Ran 69 tests`, `OK (skipped=1)`). Baseline `2b2d75c` in the same environment: `verify.py` exit 0, `Ran 65 tests`, `OK (skipped=1)`. Two disk observations five seconds apart matched (`455b5be`, clean tree, same `Run.lean` mtime).
+- Review round 1 (independent, read-only) on `455b5be`: REQUEST CHANGES. The reviewer confirmed the proofs, all 15 expected answers and the package checks, and found:
+  - LEAN-R1-1 (major): the checker passed an unauthorized merge, because a rejected coordinator action was not a divergence.
+  - LEAN-R1-2 (major): one observation after REQUEST CHANGES counted as stable, so a save race completed.
+  - LEAN-R1-3 (major): the docs claimed "read-only" verdicts and stage-2/4 coverage, including missing `worker_done`, that the model did not have.
+  - LEAN-R1-4 (minor): any three failures escalated, where the sources say identical failures.
+  - LEAN-R1-5 (minor): no fixture depended on ID deduplication.
+  - LEAN-R1-6 (minor): unknown fixture keys were accepted, and the divergence index was undocumented.
+  - LEAN-R1-7 (minor): the `capped_delivery_escalates` docstring was wrong.
+  - LEAN-R1-8 (minor): the D021-use claim exceeded what the hash lint covers.
+- Fixes: rejected coordinator actions are divergences; a non-PASS verdict, a failed check and a new milestone require two fresh observations (`primed`/`stable`); completion requires a worker report for the same revision; failures count by signature; a duplicated observation fixture; unknown keys rejected and the delivery ID reported; docstring corrected; D022, CHANGELOG and `formal/README.md` narrowed; `FormalModelSyncContract` gains a prose-scope test.
+- Post-fix revalidation, native Windows 11, Lean 4.36.0, in `formal/`:
+  - `lake build`: exit 0 (14 jobs).
+  - `#print axioms` for all 17 theorems (`reachable_inv`, `completion_sound`, `merge_sound`, `round_cap`, `round_resets_only_with_new_milestone`, `authority_only_from_human`, `no_grant_no_merge`, `verdict_needs_reviewer`, `stale_round_ignored`, `stale_revision_ignored`, `worker_done_only_records`, `nonpass_needs_fresh_observations`, `single_observation_not_stable`, `conditional_pass_not_final`, `escalation_reopens`, `capped_delivery_escalates`, `process_idem`): only `propext`, `Quot.sound` and `Classical.choice`; no `sorryAx`.
+  - Mutation run in a scratch copy, one mutant per build. All nine failed `lake build`:
+    - keep the PASS after a content change;
+    - treat CONDITIONAL PASS as final;
+    - let any role grant merge authority;
+    - deliver past the round cap;
+    - accept verdicts from any role or round;
+    - reset the round on escalation in the same milestone;
+    - keep stability after a non-PASS verdict;
+    - complete without the worker report;
+    - treat one observation as stable.
+  - Trace-layer mutant without ID deduplication (its proof stubbed): `duplicate-message` failed (`18 fixtures, 1 failures`).
+  - A fixture with a misspelled `claim` key: exit 1 (`unknown key claimed`).
+  - `.lake/build/bin/chaldea-trace fixtures expected.json`: exit 0 (`18 fixtures, 0 failures`; expected answers written by hand before the run).
+  - Native Windows Python 3.13.15 `test_install.py FormalModelSyncContract`: exit 0 (`Ran 5 tests`).
+  - A temporary edit of the workflow diagram in the worktree made WSL `verify.py` report the D022 FAIL. The file was then restored, and `git diff -- docs/workflow.md` showed no difference.
+- Post-fix package checks, WSL Ubuntu 24.04.4 LTS (Python 3.12.3, Bash 5.2.21), fixed tree on `455b5be`: `bash -n install.sh` exit 0; `python3 scripts/verify.py` exit 0 (30 required deliverables, 345 package relative links, 20 skills, plugin manifests, D021 prose budgets, D022 formal-model diagram sync, Bash syntax, diff whitespace, seeded SHA-256); `python3 scripts/test_install.py` exit 0 (`Ran 70 tests`, `OK (skipped=1)`, including 5 `FormalModelSyncContract` tests).
 - Residual risks and exclusions: the fixtures are hand-written, not converted from a real Orca or harness log; no CI job builds the Lean project; F1–F6 are undecided; native Windows `verify.py`/`test_install.py` fail on the unchanged baseline too (`bash -n` path handling), so package checks use WSL as in earlier records; push, PR, merge, tag and home installation are excluded.
-- How to revert: drop the branch, or revert its commit to restore `2b2d75c`.
+- How to revert: drop the branch, or revert its commits to restore `2b2d75c`.

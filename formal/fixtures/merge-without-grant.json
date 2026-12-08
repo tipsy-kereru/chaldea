@@ -32,7 +32,6 @@
    "from": "coordinator",
    "ev": "checks",
    "rev": 1,
-   "ok": true,
    "claim": "delivery"
   },
   {
@@ -58,6 +57,13 @@
   },
   {
    "id": 9,
+   "from": "worker",
+   "ev": "workerDone",
+   "rev": 1,
+   "claim": "completionDecision"
+  },
+  {
+   "id": 10,
    "from": "coordinator",
    "ev": "confirmComplete",
    "claim": "nextMilestone"

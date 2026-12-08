@@ -32,7 +32,6 @@
    "from": "coordinator",
    "ev": "checks",
    "rev": 1,
-   "ok": true,
    "claim": "delivery"
   },
   {

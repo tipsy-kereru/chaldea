@@ -12,11 +12,13 @@ def main (args : List String) : IO UInt32 := do
   let mut failures := 0
   for ⟨name, want⟩ in names.toArray do
     let j ← IO.ofExcept (Json.parse (← IO.FS.readFile (System.FilePath.mk dir / s!"{name}.json")))
-    let msgs ← IO.ofExcept (do (← j.getObjValAs? (Array Json) "messages").toList.mapM parseMsg)
+    let msgs ← IO.ofExcept (do
+      checkKeys j ["description", "messages"]
+      (← j.getObjValAs? (Array Json) "messages").toList.mapM parseMsg)
     let out := replay msgs
     let got := out.toJson
     let detail := match out.firstDivergence with
-      | some d => s!" (message {d.index}: claimed {d.claimed}, model {d.model})"
+      | some d => s!" (message {d.index}, id {d.id}: claimed {d.claimed}, model {d.model})"
       | none => ""
     if got == want then
       IO.println s!"ok   {name}{detail}"

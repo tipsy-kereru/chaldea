@@ -32,7 +32,6 @@
    "from": "coordinator",
    "ev": "checks",
    "rev": 1,
-   "ok": true,
    "claim": "delivery"
   },
   {
@@ -69,7 +68,6 @@
    "from": "coordinator",
    "ev": "checks",
    "rev": 2,
-   "ok": true,
    "claim": "delivery"
   },
   {
@@ -106,7 +104,6 @@
    "from": "coordinator",
    "ev": "checks",
    "rev": 3,
-   "ok": true,
    "claim": "delivery"
   },
   {
@@ -155,7 +152,6 @@
    "from": "coordinator",
    "ev": "checks",
    "rev": 9,
-   "ok": true,
    "claim": "delivery"
   },
   {
@@ -175,6 +171,13 @@
   },
   {
    "id": 25,
+   "from": "worker",
+   "ev": "workerDone",
+   "rev": 9,
+   "claim": "completionDecision"
+  },
+  {
+   "id": 26,
    "from": "coordinator",
    "ev": "confirmComplete",
    "claim": "nextMilestone"

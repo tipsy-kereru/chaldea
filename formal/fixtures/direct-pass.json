@@ -1,5 +1,5 @@
 {
- "description": "Direct PASS completes and the queue ends.",
+ "description": "Direct PASS with a worker report completes and the queue ends.",
  "messages": [
   {
    "id": 1,
@@ -32,7 +32,6 @@
    "from": "coordinator",
    "ev": "checks",
    "rev": 1,
-   "ok": true,
    "claim": "delivery"
   },
   {
@@ -52,12 +51,19 @@
   },
   {
    "id": 8,
+   "from": "worker",
+   "ev": "workerDone",
+   "rev": 1,
+   "claim": "completionDecision"
+  },
+  {
+   "id": 9,
    "from": "coordinator",
    "ev": "confirmComplete",
    "claim": "nextMilestone"
   },
   {
-   "id": 9,
+   "id": 10,
    "from": "coordinator",
    "ev": "queue",
    "more": false,
