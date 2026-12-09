@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.2 - 2026-12-10
+
+- [D028](docs/DECISIONS.md#d028--approval-mode-for-launched-sessions): the [`chal:harness`](skills/harness/SKILL.md#the-recorded-policy) policy accepts an optional `approval: auto` or `ask` row, asked as the last question with `auto` (yolo) as the default and the recommended setting. With `auto`, [`run`](skills/run/SKILL.md#orca-dispatch-and-agent-execution) launches every session it creates from the policy with that harness's auto-approve option, read from its installed help and passed as a launch flag only. `ask` or no row keeps the harness's own default. Scope, allowed paths, DoD, the reviewer's read-only role and every authority limit are unchanged. The Korean request example and one duplicated commit-authority sentence were cut from `harness` to stay under its byte ceiling.
+
 ## 0.11.1 - 2026-12-10
 
 - [D027](docs/DECISIONS.md#d027--usage-limit-fallback-sessions): the [`chal:harness`](skills/harness/SKILL.md#the-recorded-policy) policy accepts optional `worker fallback` and `reviewer fallback` rows. When a worker or reviewer session stops on its harness's usage or rate limit, [`run`](skills/run/SKILL.md#mailbox-resumption-and-failure-recovery) tells the user, writes a continuation brief from the original brief, the worktree's disk state and the stopped session's output, launches a session from the fallback row in the same worktree under the same task, run and round, and retires the stopped session. Without a fallback row it reports BLOCKED and asks. No new skill, script, state or authority.
