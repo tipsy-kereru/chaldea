@@ -174,7 +174,7 @@ Native-plugin-only setup can use `bash install.sh --project <approved-project> -
 - [Project template](templates/AGENTS.md), [review criteria](templates/REVIEW.md), and [PR evidence template](templates/PULL_REQUEST.md).
 - [Decisions](docs/DECISIONS.md) and [verification records](docs/VERIFICATION.md): recorded authority, actual outcomes, and unverified boundaries.
 - [Roadmap](docs/ROADMAP.md) and [research notes](docs/00-research.md): trust progression and source provenance.
-- [Formal model](formal/README.md) (D022): Lean, Chaldea's default formal-methods tool, proves the `chal:run` safety invariants and drives a trace checker; built in CI, not part of the installed package. [Lean toolchain](docs/install.md#6-lean-toolchain) covers agent install and upgrade.
+- [Formal model](formal/README.md) (D022): Lean, Chaldea's default formal-methods tool, proves part of the `chal:run` safety invariants and drives a trace checker; the CI job `formal` builds it; not part of the installed package. [Lean toolchain](docs/install.md#6-lean-toolchain) covers agent install and upgrade.
 
 ```bash
 bash -n install.sh

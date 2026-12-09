@@ -196,6 +196,8 @@ class InstallContract(unittest.TestCase):
             (stub / 'elan').write_bytes(b'#!/bin/sh\nexit 0\n')
             (stub / 'elan').chmod(0o755)
             dirs.insert(0, str(stub))
+        if not all(shutil.which(tool, path=os.pathsep.join(dirs)) for tool in ('bash', 'python3')):
+            self.skipTest('elan shares a PATH directory with bash or python3')
         process = subprocess.run(
             ['bash', str(ROOT / 'install.sh'), '--project', str(self.project),
              '--target', 'agents', '--skills-dir', str(self.skills), *extra],

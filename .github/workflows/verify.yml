@@ -60,6 +60,7 @@ jobs:
       - name: Build proofs and checker, rejecting sorry
         working-directory: formal
         run: |
+          set -o pipefail  # the default step shell has no pipefail; keep lake's exit status
           lake build 2>&1 | tee "$RUNNER_TEMP/lake-build.log"
           # Lean quotes the word with backticks or single quotes depending on version.
           if grep -qE "declaration uses [\`']sorry[\`']" "$RUNNER_TEMP/lake-build.log"; then exit 1; fi

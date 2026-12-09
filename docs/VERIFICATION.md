@@ -626,9 +626,20 @@ OMP 18.17.0 used existing model `openai-codex/gpt-6.1-sol` with `--no-session --
 ## 2026-12-09 — D022 approved: Lean as the default formal-methods tool
 
 - Scope: [D022](DECISIONS.md#d022--lean-as-the-default-formal-methods-tool) approved on the same branch, on top of `23ee3b9`. The `plan` conditional default, the `init` Lean row and pinned-version exception, `update` reporting and upgrading Lean, the `route` TLA+-on-request note, the managed-block exception in `AGENTS.md` and `install.sh`, the installer `NOTICE`, the [Lean toolchain](install.md#6-lean-toolchain) procedure, the CI job `formal`, and the D018 amendment. No version bump, push, tag or home installation.
-- WSL Ubuntu 24.04.4 LTS (Python 3.12.3, Bash 5.2.21): `bash -n install.sh` exit 0; `scripts/verify.py` PASS (359 links, D021 budgets, D022 sync); `scripts/test_install.py` 71 tests OK (skipped=1), including the new `test_missing_elan_prints_lean_notice_without_installing`.
+- WSL Ubuntu 24.04.4 LTS (Python 3.12.3, Bash 5.2.21): `bash -n install.sh` exit 0; `scripts/verify.py` PASS (361 links, D021 budgets, D022 sync); `scripts/test_install.py` 71 tests OK (skipped=1), including the new `test_missing_elan_prints_lean_notice_without_installing`.
 - Installer mutants, one at a time, each failed that test: the `lean_notice()` call removed (2 failures); the notice printed even when `elan` is on `PATH` (1 failure).
 - CI job simulation in WSL with a throwaway `HOME`, running the `formal` job's `run` blocks as extracted from `verify.yml`: elan `v4.5.0` installed after its SHA-256 matched the release digest; `lake build` exit 0 (14 jobs); `chaldea-trace` 20 fixtures, 0 failures. The same run found that the first `sorry` check missed Lean 4.36's ``declaration uses `sorry` `` (backticks); the pattern now accepts either quote. With the fixed step on native Windows (Lean 4.36.0), the clean build exits 0 and an added `theorem ciSorryProbe : False := sorry` exits 1. GitHub Actions itself has not run the job, because nothing was pushed.
 - Lean toolchain procedure on native Windows 11: the `elan-x86_64-pc-windows-msvc.zip` asset of `v4.5.0` matched its digest and contains `elan-init.exe`; `elan self update` and `elan toolchain install stable` exit 0 (already `elan 4.5.0`, `leanprover/lean4:v4.36.0`, the latest releases on 2026-12-09).
+- Review round 1 (independent, read-only) on `3c36940`: CONDITIONAL PASS.
+  - LEAN-D1-1 (major): the build step piped `lake build` into `tee` under GitHub's default `bash -e` (no `pipefail`), so a broken proof passed that step. Fixed with `set -o pipefail`. Under `bash -e`, the extracted step now exits 0 on a clean build and 1 both for an added `theorem ciBrokenProbe : (1 : Nat) = 2 := rfl` and for the `sorry` probe.
+  - Minor fixes:
+    - the managed-block exception names the install guide's procedure;
+    - `install.md`'s init steps inspect elan and Lean and name the latest-release exception;
+    - `plan` and D022 trigger on nodes whose correctness rests on safety invariants and ask for non-vacuity evidence (an `example` or a mutant);
+    - the new test skips when stripping elan would also strip `bash` or `python3`;
+    - the link count is corrected;
+    - README says "part of" and names the job.
+  - The `v0.9.2` release-link dependency stays open until a release.
+  - After the fixes, WSL: `bash -n` exit 0; `verify.py` PASS (363 links); `test_install.py` 71 tests OK (skipped=1).
 - Not verified: an agent following the new skill text in a live harness; the installed-skill links point to `v0.9.2/docs/install.md#6-lean-toolchain`, which exists only after a release that includes this change.
 - How to revert: revert this commit to return to the D022 proposal at `23ee3b9`.
