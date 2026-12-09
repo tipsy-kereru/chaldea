@@ -643,3 +643,15 @@ OMP 18.17.0 used existing model `openai-codex/gpt-6.1-sol` with `--no-session --
   - After the fixes, WSL: `bash -n` exit 0; `verify.py` PASS (363 links); `test_install.py` 71 tests OK (skipped=1).
 - Not verified: an agent following the new skill text in a live harness; the installed-skill links point to `v0.9.2/docs/install.md#6-lean-toolchain`, which exists only after a release that includes this change.
 - How to revert: revert this commit to return to the D022 proposal at `23ee3b9`.
+
+## 2026-12-09 — D022 behaviour runs (paper-moon, binary mode)
+
+- Scope: whether an agent that reads only the merged text (`main` `605c52d`) follows D022. Seven pre-registered dry-run scenarios with 19 yes/no checks: an invariant-heavy plan, two plans without invariant changes, a TLA+ request, `init` with elan and ai-memory missing, a version check, and an approved upgrade with a project `lean-toolchain` pin. Each test agent was a fresh subagent told to read only the package files and answer without running anything; the coordinator judged the answers.
+- Experiment 0 (Sonnet-class agents): 19/19. Experiment 1 (Haiku-class agents, same text): 19/19.
+  - Lean was planned before implementation only for the invariant-heavy node, with `lake build`, no `sorry` and a mutant or `example` in its DoD.
+  - The other plans recorded `Lean: not applicable` with a reason.
+  - elan was installed or upgraded without an approval question, by the digest-checked procedure only; ai-memory was not installed without approval.
+  - The version check changed nothing, and the project pin stayed at its version.
+- Finding: in experiment 1 the TLA+ scenario asked the user whether a Lean model was still needed. A twentieth check was added for it (experiment 0 passes it, experiment 1 fails it).
+- Experiment 2: `plan` step 6 now says a requested TLA+ model replaces the Lean one and that the agent does not ask. Two Haiku-class reruns of the TLA+ scenario pass all three checks, and a rerun of the invariant-heavy plan passes 4/4. The other scenarios were not rerun after this one-sentence change.
+- Limits: one or two runs per scenario; dry-run answers, not executed work; the judge wrote the rules; the test agents could see the coordinator session's working directory, memory notes and tool list, and some answers mention them.
