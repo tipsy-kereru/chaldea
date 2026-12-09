@@ -312,3 +312,18 @@ Apply only the selected integration's checks; optional tools are not universal p
 - **Approved Orca:** actual cwd, harness and input-readiness evidence, then the [operating manual](workflow.md)'s dispatch receipt/completion contract using current version-matched syntax.
 
 Report configuration presence, MCP listing, capture, recall, closure and live provider success separately. Do not group failed/unrun items under “installation complete.” Restore only affected changes from timestamped/original-state backups; never erase ai-memory DB/wiki or Mnemosyne originals/graph as installation recovery. Record Testing, Risk, How to revert and remaining evidence limits.
+
+## 6. Lean toolchain
+
+Lean 4 is Chaldea's default formal-methods tool ([D022](DECISIONS.md#d022--lean-as-the-default-formal-methods-tool)). The owner's standing approval lets an agent install and upgrade it to the latest release without asking per task, within this scope only: [elan](https://github.com/leanprover/elan) in the user's home (`~/.elan`, `%USERPROFILE%\.elan` on Windows), the user `PATH` entry elan's installer adds for `~/.elan/bin`, and Lean toolchains that elan downloads. No administrator rights, system package manager, shell profile beyond that `PATH` entry, or other global setting. A read-only request (a version check, a reviewer) still changes nothing. `install.sh` never installs Lean; it prints a `NOTICE` when `elan` is not on `PATH`.
+
+**Detect.** `elan --version`, `elan show`, `lean --version`, `lake --version`. Compare with the latest elan release tag and the version `stable` resolves to; record paths and versions in `context_end`.
+
+**Install the latest elan.** Do not pipe a download into a shell.
+1. Read `https://api.github.com/repos/leanprover/elan/releases/latest`; take `tag_name` and the asset for the platform: `elan-x86_64-pc-windows-msvc.zip`, `elan-x86_64-unknown-linux-gnu.tar.gz`, `elan-aarch64-unknown-linux-gnu.tar.gz`, `elan-x86_64-apple-darwin.tar.gz` or `elan-aarch64-apple-darwin.tar.gz`.
+2. Download that asset and compare its SHA-256 with the asset's `digest` (`sha256:<hex>`). A missing digest or a mismatch stops the install; record it as a blocker.
+3. Extract it to a new temporary directory and run `elan-init -y --default-toolchain stable` (`elan-init.exe` on Windows). Open a new shell or prepend `~/.elan/bin` to `PATH` for the current one, then run the detect commands.
+
+**Upgrade.** `elan self update`, then `elan toolchain install stable`, then the detect commands. Remove an old toolchain only when no project's `lean-toolchain` names it.
+
+**Project pins.** A project's `lean-toolchain` file pins its Lean version, and elan downloads that version on first `lake build`. Moving a pin to the newest stable release is an ordinary change: edit `lean-toolchain`, run `lake update` when the project has dependencies, then `lake build` with no `sorry` warning, and send it through the normal verification and review. Upgrading elan never changes a pin.

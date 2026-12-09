@@ -186,6 +186,39 @@ class InstallContract(unittest.TestCase):
         self.run_install(package=package)
         self.assertEqual(before, self.snapshot())
 
+    def install_with_path(self, *extra, elan=False):
+        """Run the installer with PATH stripped of any elan, optionally adding a stub elan."""
+        dirs = [d for d in os.environ.get('PATH', '').split(os.pathsep)
+                if d and not (Path(d) / 'elan').exists()]
+        if elan:
+            stub = self.root / 'stub-bin'
+            stub.mkdir(exist_ok=True)
+            (stub / 'elan').write_bytes(b'#!/bin/sh\nexit 0\n')
+            (stub / 'elan').chmod(0o755)
+            dirs.insert(0, str(stub))
+        process = subprocess.run(
+            ['bash', str(ROOT / 'install.sh'), '--project', str(self.project),
+             '--target', 'agents', '--skills-dir', str(self.skills), *extra],
+            capture_output=True, text=True, cwd=self.root,
+            env={**os.environ, 'PATH': os.pathsep.join(dirs)},
+        )
+        return process
+
+    def test_missing_elan_prints_lean_notice_without_installing(self):
+        version = (ROOT / 'VERSION').read_text().strip()
+        notice = ('NOTICE: Lean toolchain manager elan not found on PATH; agents install it per '
+                  f'https://github.com/tipsy-kereru/chaldea/blob/v{version}/docs/install.md#6-lean-toolchain')
+        for extra, code in (((), 0), (('--check',), 0)):
+            with self.subTest(extra=extra):
+                process = self.install_with_path(*extra)
+                self.assertEqual(process.returncode, code, process.stdout + process.stderr)
+                self.assertEqual(process.stdout.splitlines()[-1], notice)
+        self.assertFalse(any(self.root.rglob('elan*')))
+        present = self.install_with_path('--check', elan=True)
+        self.assertEqual(present.returncode, 0, present.stdout + present.stderr)
+        self.assertNotIn('NOTICE', present.stdout)
+        self.assertNotIn('NOTICE', self.install_with_path('--project-state-only').stdout)
+
     def test_full_04_upgrade_retires_only_owned_legacy_files(self):
         previous = self.seed_legacy()
         self.agents.write_bytes(b'user prefix\n' + OLD_START +

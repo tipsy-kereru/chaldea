@@ -1,6 +1,6 @@
-# Chaldea formal model (PROPOSAL, D022)
+# Chaldea formal model (D022)
 
-A [Lean 4](https://lean-lang.org/) model of the `chal:run` coordinator state machine with machine-checked proofs of its safety invariants, and a trace checker that replays a delivered-message log against the model. Status: **PROPOSAL** under [D022](../docs/DECISIONS.md#d022--lean-model-of-the-chalrun-state-machine-proposal). It is a design artifact. It is not part of the installed package, the skills or any harness runtime, and installing Chaldea does not need Lean.
+A [Lean 4](https://lean-lang.org/) model of the `chal:run` coordinator state machine with machine-checked proofs of its safety invariants, and a trace checker that replays a delivered-message log against the model. Status: **APPROVED** under [D022](../docs/DECISIONS.md#d022--lean-as-the-default-formal-methods-tool). Lean is Chaldea's default formal-methods tool, and this model is its own use of it. It is not part of the installed package, the skills or any harness runtime, and installing Chaldea does not need Lean.
 
 ## What it covers
 
@@ -70,7 +70,7 @@ Unknown keys are rejected. The fixtures are hand-written. Converting a real Orca
 
 ## Build and run
 
-Requires [elan](https://github.com/leanprover/elan); [`lean-toolchain`](lean-toolchain) pins the compiler.
+Requires [elan](https://github.com/leanprover/elan). Agents install or upgrade it to the latest release with the [Lean toolchain procedure](../docs/install.md#6-lean-toolchain); [`lean-toolchain`](lean-toolchain) pins the compiler, and elan downloads it on the first `lake build`.
 
 ```bash
 cd formal
@@ -78,7 +78,7 @@ lake build                                            # checks every proof and b
 .lake/build/bin/chaldea-trace fixtures expected.json  # exit 0: all fixtures match; 1: mismatch or bad fixture; 2: usage
 ```
 
-`scripts/verify.py` does not need Lean. It checks only that the `workflow-diagram-sha256` line in `Run.lean` matches the current workflow diagram, so a diagram change cannot silently leave the model behind. Prose outside the diagram, such as the three-round cap in "Review convergence and cap", and the model's own constants are not covered by that hash. Nothing builds the proofs in CI yet; a `lake build` CI job is a proposed follow-up, not part of this change.
+`scripts/verify.py` does not need Lean. It checks only that the `workflow-diagram-sha256` line in `Run.lean` matches the current workflow diagram, so a diagram change cannot silently leave the model behind. Prose outside the diagram, such as the three-round cap in "Review convergence and cap", and the model's own constants are not covered by that hash. The CI job `formal` in [`verify.yml`](../.github/workflows/verify.yml) runs `lake build`, fails on a `sorry` warning and replays every fixture.
 
 ## Limits
 

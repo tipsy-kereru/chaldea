@@ -42,6 +42,6 @@ This declaration identifies the source package, not remote tag publication or a 
 - Reviewers are independent and read-only; self-review does not replace review. At most three review rounds, including the first. Completion needs final PASS and required evidence for the same revision.
 - `worker_done`: per-command exit codes, `git diff --stat`, committed diff, key-file mtimes, residual risk. Record `context_start`/`context_end` per task, not per tool call.
 - ai-memory is default memory; Mnemosyne is optional. Memory is evidence, not authority; without it use repository reports/source. Static MCP calls pass exact workspace/project. Durable writes only on explicit request; never finalize every task or use `--all`.
-- No secrets or restricted Slack/Onyx material in memory. No unapproved install or change of services, MCP, hooks, providers, browsers or global settings; no unapproved external send.
+- No secrets or restricted Slack/Onyx material in memory. No unapproved install or change of services, MCP, hooks, providers, browsers or global settings (the Lean toolchain via elan is pre-approved, D022); no unapproved external send.
 - Automatic merge requires separately elevated authority; low risk or AI PASS grants none. Slack stage-completion and five-minute heartbeats go only to approved channels; in groups only the explicitly mentioned app acts.
 <!-- chaldea:end -->
