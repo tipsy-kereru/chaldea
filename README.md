@@ -78,7 +78,7 @@ flowchart TD
     Work --> Verify{"Required verification passes?"}
     Work -->|"Missing authority or blocked"| Stop["Stop and report the blocker"]
     Verify -->|"Fixable failure"| Work
-    Verify -->|"Three identical failures or blocked"| Stop
+    Verify -->|"Same failure three times in a row, or blocked"| Stop
     Verify -->|"Yes"| Delivery["Commit / PR only when in scope"]
     Delivery --> Review{"Independent review"}
     Review -->|"Changes requested, rounds 1-2"| Work

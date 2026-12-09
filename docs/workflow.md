@@ -60,7 +60,7 @@ Repair commits never reset the round within the same milestone. Failed checks, u
 - A content change after delivery, during review or after the final PASS invalidates the evidence and returns to revalidation.
 - Three required-check failures in a row with the same failure signature escalate; a different failure restarts the count.
 - A content change after a round-three PASS has no review round left, so it escalates at delivery.
-- After escalation only the user's new scope decision continues the work, as a new milestone whose round starts at zero. The coordinator offers this choice in the escalation report and never makes it.
+- After an escalation for the round cap, a capped delivery or repeated failures, only the user's new scope decision continues the work, as a new milestone whose round starts at zero. The coordinator offers this choice in the escalation report and never makes it. A missing environment or blocker that the user clears without changing scope resumes the same milestone with its round kept; the model does not cover that case.
 - Merge is a coordinator action at the completion decision, only with separately granted authority, on the revision that holds the final PASS.
 
 ## User-facing responses
@@ -86,14 +86,13 @@ Revision identity includes head SHA and relevant dirty-diff hash; without Git us
 | Milestone selection | Approved request | Choose the smallest dependency-ready unit. Fix DoD commands/expected exits, functional reproduction, reviewer and budget |
 | Development | Actual dispatch accepted and work started | Implement in assigned order. Navigate current code with source/search/LSP; Mnemosyne is optional for a deliberately selected maintained graph. Reuse relevant ai-memory history rather than rereading it per edit. Save files, run assigned self-validation and write report |
 | Verification gate | Worker completion evidence | Coordinator separately checks files, diff, mtime and content hashes. All mandatory commands must exit 0 before commit |
-| Commit | Valid gate result for identical content | Stage allowed files only. Use `feat(<milestone>): <summary>` or `docs(...)` in the project's approved language. Record branch/commit/base SHA |
-| PR | Preparation commit and push/PR permission | Create/update the same PR. Fix head SHA, CI, scope and check results |
+| Delivery | Valid gate result for identical content | With commit authority: stage allowed files only, use `feat(<milestone>): <summary>` or `docs(...)` in the project's approved language, and record branch/commit/base SHA. With push/PR permission: create/update the same PR and fix head SHA, CI, scope and check results. With local-only authority: fix the local snapshot (base/head/dirty hash) the reviewer reads. With no review round left, escalate |
 | Review cycle | Stable saves, CI and review head fixed | Read-only reviewer submits findings/verdict. First verdict is round 1; each repaired re-review increments the same round |
 | Repair | REQUEST CHANGES or CONDITIONAL PASS, round < 3 | Address only remaining items in BLOCKER → MAJOR → MINOR order; no unrelated changes |
-| Revalidation | Repairs saved with new disk evidence | Rerun affected checks and all mandatory DoD; then repair commit, same PR update and narrowed re-review |
+| Revalidation | Repairs saved with new disk evidence, or content changed after delivery, during review or after the final PASS | Rerun affected checks and all mandatory DoD; then deliver again (repair commit and same PR update, or a new local snapshot) for a narrowed re-review |
 | Completion decision | Final PASS on the same head | Confirm three-party evidence, CI, documentation/handoff and authority. Merge only in approved stage 3; if merge is DoD, confirm merge SHA |
 | Next milestone | Completion record fixed | Update handoff/report/queue and proceed to the next authorized dependency node or finish |
-| Escalation | Cap reached or issue cannot be resolved | Report cause, attempts, last valid revision, options and required decision. Hold dependent work only |
+| Escalation | Round cap reached, no round left at delivery, the same check failure three times in a row, or an issue that cannot be resolved | Report cause, attempts, last valid revision, options and required decision. Hold dependent work only. A user's new scope decision starts a new milestone |
 
 ## Starting execution — version-qualified Orca reference
 
@@ -183,7 +182,7 @@ Finding format: `ID / discovery revision / severity / file:line / trigger and im
 
 Verdicts: `PASS | CONDITIONAL PASS | REQUEST CHANGES`. Maximum **three rounds including the first verdict**. CONDITIONAL PASS requires repair, revalidation and final PASS. Re-review the changed diff, affected callers and unresolved findings. Integrate security findings in the same round; do not repeat disproved/resolved findings without evidence. Changed head, base or relevant dirty content requires fresh revision evidence but never resets the same milestone's round.
 
-After the third nonconverging round, escalate cause, attempts, last valid revision and required decision. Investigate/escalate the same repeated machine-gate failure after three occurrences or the pre-agreed investigation budget, and record the promotion that would stop it. Reviewer must not edit files, tests, memory or commits.
+After the third nonconverging round, escalate cause, attempts, last valid revision and required decision. Investigate/escalate a machine-gate failure that repeats three times in a row with the same failure signature (a different failure restarts the count), or at the pre-agreed investigation budget, and record the promotion that would stop it. Reviewer must not edit files, tests, memory or commits.
 
 ### Testing · Risk · How to revert
 

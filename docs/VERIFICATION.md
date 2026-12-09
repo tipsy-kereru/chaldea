@@ -683,4 +683,9 @@ OMP 18.17.0 used existing model `openai-codex/gpt-6.1-sol` with `--no-session --
 - WSL Ubuntu 24.04.4 LTS: `bash -n install.sh` exit 0; `scripts/verify.py` PASS (389 links, 21 skills, D021 budgets, D022 diagram sync against the new hash); `scripts/test_install.py` 72 tests OK (skipped=1).
 - Isolated upgrade in a temporary directory, with the old package taken by `git archive v0.10.0`: `0.10.0` installed 21 skills; the `0.10.1` `--check` exited 1; the `0.10.1` install and its `--check` exited 0; the project declares `Chaldea version: 0.10.1`.
 - Not verified: that the diagram matches the model edge for edge by any mechanical means (the hash lint only detects change; the match was checked by reading `step` in `Run.lean`); an agent following the new escalation wording in a live harness.
+- Review round 1 (independent, read-only) on `e037f12`: CONDITIONAL PASS. The reviewer matched all 24 diagram edges to rules in `step`, found no model transition without an edge and no edge the model cannot produce, and rebuilt the proofs. Fixed:
+  - (major) `run` and workflow said every escalation continues only as a new milestone at round zero. The model's escalation covers the round cap, a capped delivery and repeated failures only; an environment or blocker escalation the user clears without a scope change now resumes the same milestone with its round kept.
+  - The state table still listed `Commit` and `PR` and lacked the new entries to revalidation and escalation.
+  - "Review convergence and cap" and the README flowchart still said three occurrences or identical failures, not three in a row.
+- After the fixes the WSL checks and the isolated upgrade were rerun with the same results; the diagram and its hash did not change.
 - How to revert: revert the `0.10.1` commit(s) to restore `33d61d2`.
