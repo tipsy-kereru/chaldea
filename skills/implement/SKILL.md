@@ -1,7 +1,7 @@
 ---
 name: implement
 description: "Implement the approved feature end to end within existing patterns and file ownership, migrate affected callers, tests, and docs, and return actual evidence without unauthorized installs or commits."
-metadata: {"version": "0.10.1"}
+metadata: {"version": "0.11.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -20,7 +20,7 @@ Read [context](../context/SKILL.md), reusing a valid same-task record or establi
 3. Migrate every affected caller, type, configuration, and test. Default to clean cutover: no unrequested compatibility aliases/shims/deprecated paths. Remove only code/comments made obsolete by this change. Preserve concurrent user changes and never use destructive Git commands.
 4. Update existing documentation/change records for permanent behavior changes. Do not weaken project authority or DoD. Do not hide failures through reduced assertions, skipped tests, suppression comments, or empty catches. Record approved requirements and replacement verification for legitimate criteria changes. A new comment that justifies a workaround or quick fix does not substitute for the root-cause fix or a reported blocker.
 5. Prepare regression evidence appropriate to assets, untrusted input authors, and possible misuse when trust boundaries change. Flag authentication/permissions/installer/updater/CI/external-transfer/prompt boundaries for [security-review](../security-review/SKILL.md). Avoid deleting/overwriting unowned files or paths outside scope.
-6. Measure performance only when required, using approved baseline/after runs with the same environment/data/cache/repetition budget. Preserve per-run results, variation, and revision. Different conditions or differences within variation do not prove improvement. Do not sacrifice functionality, security, or mandatory DoD. Correct/remove unsupported optimizations within approved scope.
+6. Measure performance only when required, using approved baseline/after runs with the same environment/data/cache/repetition budget. Preserve per-run results, variation, and revision. Different conditions or differences within variation do not prove improvement. Do not sacrifice functionality, security, or mandatory DoD. Correct/remove unsupported optimizations within approved scope. Several measured attempts at one metric go to [optimize](../optimize/SKILL.md).
 7. If assigned verification execution, read [verify](../verify/SKILL.md) and run the assigned commands. If the coordinator will verify once after integration, run no mid-flight build/test/lint/formatter; report unexecuted checks. Self-checks are not independent review.
 
 ## Save and return

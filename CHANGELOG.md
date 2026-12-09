@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.0 - 2026-12-09
+
+- [D026](docs/DECISIONS.md#d026--bounded-measured-optimization-skill): new skill [`chal:optimize`](skills/optimize/SKILL.md) (22 skills) for several measured attempts at one approved metric. It fixes the metric, the maximum attempts and the procedure before the first run, repeats the baseline, changes one thing per attempt, keeps a change only when its worst run beats the current best's best run and the regression checks pass, undoes exactly that attempt otherwise, and hands the result to verification and independent review. When the separately installed [paper-moon](https://github.com/tipsy-kereru/paper-moon) skill is available and existing authority covers its branch, worktree and commits, its loop runs the attempts under these limits; otherwise a small built-in loop handles command metrics. The skill recommends paper-moon when a task needs more, and never installs it unasked. `route` and `implement` point to it.
+- [D025](docs/DECISIONS.md#d025--changed-paths-checked-against-allowed-paths-at-the-disk-gate): the [`run`](skills/run/SKILL.md#disk-gate-and-same-revision) disk gate now compares every path changed or created since the node's recorded base/dirty identity with the node's allowed paths before a reviewer is assigned. One outside them returns to development or to a scope decision. No new skill, script, state or authority.
+
 ## 0.10.1 - 2026-12-09
 
 - The owner adopted the Lean model's reading of D022 findings F1–F6. The [workflow stateDiagram](docs/workflow.md#state-and-ownership) now has one `Delivery` phase (commit and PR, or a local snapshot), escalation from the machine gates after three consecutive failures with the same signature, a return to revalidation when content changes after delivery, escalation when content changes after a round-three PASS, the merge step with separately granted authority, and a new milestone at round zero for the user's new scope decision after escalation. `run` states the same escalation rules. The model's recorded diagram hash is updated; no proof changed.

@@ -1,10 +1,10 @@
 # Chaldea milestone-loop operating manual
 
-**An execution contract for the harness.** [`chal:run`](../skills/run/SKILL.md) owns the milestone loop; [`chal:route`](../skills/route/SKILL.md) classifies a request and executes the appropriate skill. The [catalog](../skills/catalog.json) lists all 21 skills. Actual CI, PR and Slack operations require project authority, tools and environment. Never exceed the approved [trust-curve stage](ROADMAP.md).
+**An execution contract for the harness.** [`chal:run`](../skills/run/SKILL.md) owns the milestone loop; [`chal:route`](../skills/route/SKILL.md) classifies a request and executes the appropriate skill. The [catalog](../skills/catalog.json) lists all 22 skills. Actual CI, PR and Slack operations require project authority, tools and environment. Never exceed the approved [trust-curve stage](ROADMAP.md).
 
 Chaldea means **Continuous Hands-off Agentic Loop for Development, Evaluation & Assurance**. This source package supplies instructions, templates and an installer, not an autonomous controller runtime. Package files, actual native registration/loading, external integrations and remotely enforced CI are separate claims. No hooks, MCP servers, services, providers or merge authority are automatically added.
 
-For setup, version comparison and required upgrades, [`chal:init`](../skills/init/SKILL.md) runs the [`chal:update`](../skills/update/SKILL.md) procedure within the same task. A missing `Chaldea version: X.Y.Z` declaration means an unversioned old installation. Compare selected source VERSION and actual discovered metadata before install/upgrade, equality checks or downgrade refusal. Follow [installation](install.md) for portable before/after checks or native identity/registration/invocation/routing, plus actual discovery/version of every skill. Queries are read-only; source development does not authorize home or other-project upgrades. Current source 0.10.1 does not establish publication of tag `v0.10.1`.
+For setup, version comparison and required upgrades, [`chal:init`](../skills/init/SKILL.md) runs the [`chal:update`](../skills/update/SKILL.md) procedure within the same task. A missing `Chaldea version: X.Y.Z` declaration means an unversioned old installation. Compare selected source VERSION and actual discovered metadata before install/upgrade, equality checks or downgrade refusal. Follow [installation](install.md) for portable before/after checks or native identity/registration/invocation/routing, plus actual discovery/version of every skill. Queries are read-only; source development does not authorize home or other-project upgrades. Current source 0.11.0 does not establish publication of tag `v0.11.0`.
 
 ## Skill invocation and task handoff
 
@@ -143,7 +143,7 @@ context_end: result revision, changes/verification/decisions, residuals/blockers
 
 ## Disk gate and three-party verification
 
-Worker report → coordinator disk inspection → independent reviewer snapshot. Check `git diff --check`, file presence/content, working and committed diff, mtime/hash. Two observations five seconds apart must match before review dispatch. Check whether mtime changed after repair was requested; continued growth after completion indicates a save race. Time alone does not establish identical content.
+Worker report → coordinator disk inspection → independent reviewer snapshot. Check `git diff --check`, file presence/content, working and committed diff, mtime/hash, and that every path changed or created since the node's recorded base/dirty identity lies within the node's allowed paths; paths unchanged since then and other owners' concurrent changes are not the node's ([D025](DECISIONS.md#d025--changed-paths-checked-against-allowed-paths-at-the-disk-gate)). Two observations five seconds apart must match before review dispatch. Check whether mtime changed after repair was requested; continued growth after completion indicates a save race. Time alone does not establish identical content.
 
 Reviewer verdict includes inspection time and head SHA/dirty-diff hash. If a review read files before they were saved, retain the old verdict as historical evidence and re-review a new snapshot. A post-PASS content change invalidates application of that PASS to new content.
 

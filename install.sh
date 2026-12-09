@@ -48,7 +48,7 @@ owner = b'<!-- chaldea:managed-skill:v1 -->'
 legacy_start = b'<!-- caldea-workflow:start -->'
 legacy_end = b'<!-- caldea-workflow:end -->'
 legacy_owner = b'<!-- caldea-workflow:managed-skill:v1 -->'
-POST_LEGACY_SKILLS = {'discover', 'harness'}
+POST_LEGACY_SKILLS = {'discover', 'harness', 'optimize'}
 snippet = '''<!-- chaldea:start -->
 ## Chaldea workflow routing
 Chaldea version: {version}
@@ -198,10 +198,10 @@ def catalog():
     if not isinstance(data, dict) or set(data) != {'skills', 'legacy'}:
         raise ValueError('Invalid skills/catalog.json shape.')
     names, legacy = data['skills'], data['legacy']
-    if (not isinstance(names, list) or len(names) != 21 or
+    if (not isinstance(names, list) or len(names) != 22 or
             any(not isinstance(name, str) or not re.fullmatch(r'[a-z][a-z0-9-]*', name)
                 for name in names) or len(set(names)) != len(names)):
-        raise ValueError('Catalog skills must contain 21 unique safe names.')
+        raise ValueError('Catalog skills must contain 22 unique safe names.')
     # Only names that shipped as caldea-<name> in 0.4.0 have legacy inputs.
     expected_legacy = {'milestone-loop': 'run', 'i-have-adhd': 'respond',
                        **{'caldea-' + name: name for name in names

@@ -1,7 +1,7 @@
 ---
 name: run
 description: "Coordinate approved Chaldea work through context, planning, implementation, verification, authorized commit/PR, at most three independent-review rounds, CI/risk/recovery gates, and the next approved dependency node under one coordinator."
-metadata: {"version": "0.10.1"}
+metadata: {"version": "0.11.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -86,7 +86,7 @@ Use `--outcome failed` for failure. In active Dispatch, omitted recipient routes
 
 ## Disk gate and same revision
 
-The coordinator independently checks file existence, required changes, actual diff/stat, `git diff --check`, mtime, and content hash. Require **two observations five seconds apart** with stable mtime/hash/revision before assigning a reviewer. Confirm actual content changes after requested fixes; continued changes after a report indicate a save race. Require [verify](../verify/SKILL.md) typecheck/test/build/E2E and actual behavior evidence. Empty tests, success without logs, or mandatory SKIP are not PASS. Reviewers record observation time and read base/head/dirty. Preserve old verdicts as historical observations; verify/review a new snapshot after changes.
+The coordinator independently checks file existence, required changes, actual diff/stat, `git diff --check`, mtime, and content hash. Compare every path changed or created since the node's recorded base/dirty identity with the node's allowed paths; one outside them returns to development or to a scope decision and is never sent to review as is. Paths unchanged since that identity, and other owners' concurrent changes, are not the node's. Require **two observations five seconds apart** with stable mtime/hash/revision before assigning a reviewer. Confirm actual content changes after requested fixes; continued changes after a report indicate a save race. Require [verify](../verify/SKILL.md) typecheck/test/build/E2E and actual behavior evidence. Empty tests, success without logs, or mandatory SKIP are not PASS. Reviewers record observation time and read base/head/dirty. Preserve old verdicts as historical observations; verify/review a new snapshot after changes.
 
 ## Browser selection — prefer Aside and Lightpanda
 
