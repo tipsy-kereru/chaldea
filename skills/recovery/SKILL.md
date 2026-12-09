@@ -1,7 +1,7 @@
 ---
 name: recovery
 description: "Prepare Testing/Risk/How to revert, operational observations, owners, triggers, and recovery verification; recover only explicitly approved scope and confirm backups, actual targets, and harness loading without automatic downgrade."
-metadata: {"version": "0.11.0"}
+metadata: {"version": "0.11.1"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 

@@ -1,7 +1,7 @@
 ---
 name: harness
-description: "Discover coding harnesses and model IDs, show the project's recorded selection read-only, or ask, recommend, confirm and save a policy for the coordinator, worker tiers and independent reviewer."
-metadata: {"version": "0.11.0"}
+description: "Discover coding harnesses and model IDs, show the project's recorded selection read-only, or ask, recommend, confirm and save a policy for the coordinator, worker tiers, independent reviewer and usage-limit fallbacks."
+metadata: {"version": "0.11.1"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -25,10 +25,11 @@ The policy is one block in the project's `AGENTS.md`, outside the Chaldea manage
 - worker standard: codex · <model-id> · medium
 - worker hard: codex · <model-id> · high
 - reviewer: omp · <provider/model-id> · high
+- worker fallback: claude · <model-id> · high
 <!-- chaldea-harness:end -->
 ```
 
-One row per `coordinator`, `worker light`, `worker standard`, `worker hard` and `reviewer`, plus optional `research` and `verify`, as `- role: harness · model · effort`. The separator is ` · ` (U+00B7 with one space each side). The harness value is a stable executable name or an observed Orca launch ID. `inherit-parent` (the launching session's model) and `harness-default` (that harness's configured default) are valid model aliases, not literal CLI flags; `default` effort means no effort override.
+One row per `coordinator`, `worker light`, `worker standard`, `worker hard` and `reviewer`, plus optional `research`, `verify`, `worker fallback` and `reviewer fallback`, as `- role: harness · model · effort`. [run](../run/SKILL.md#mailbox-resumption-and-failure-recovery) continues a role on its fallback row when a usage limit stops its session; without one it asks. The separator is ` · ` (U+00B7 with one space each side). The harness value is a stable executable name or an observed Orca launch ID. `inherit-parent` (the launching session's model) and `harness-default` (that harness's configured default) are valid model aliases, not literal CLI flags; `default` effort means no effort override.
 
 No block means **not configured**. More than one block, a start without an end, or a malformed row is a conflict: report it and write nothing until the user repairs or approves a repair. Never put the literal marker lines in an example inside a project's `AGENTS.md`.
 
@@ -60,6 +61,7 @@ Show the discovered options and the current rows. Use the harness's structured q
 3. Exact model and effort for each worker tier: light, standard, hard.
 4. Independent reviewer harness, model and effort.
 5. Optional `research` and `verify` rows, only if the user wants them.
+6. Optional fallback rows on a different quota; the reviewer rule below binds every reviewer and worker row, fallbacks included.
 
 **Recommended setting.** When the user asks for a recommendation, or picks "use the recommended setting", propose one complete table from the discovery evidence instead of asking each question:
 
@@ -75,4 +77,4 @@ Validate each harness and model against its evidence and each effort against the
 
 Read `AGENTS.md` immediately before writing. Replace only the text between the two markers, or append the block at the end of the file when none exists, adding a newline first only if the file does not end with one. If `AGENTS.md` is missing, or the markers sit inside the Chaldea managed block, stop and report it; do not create the file or move the block. Change nothing else, including the managed block and line endings. Then reread the file, confirm exactly one block with the confirmed rows, and confirm from `git diff` or a byte comparison that nothing outside it changed. If the file changed between your read and your write, stop and show the new state. A commit follows the project's own commit authority; this leaf gives none.
 
-Report saved rows, what was discovered versus user-supplied, and when the policy takes effect (the next dispatch from an approved baseline). Record the selection, evidence limits, change or no change, and next action in `context_end`. On a skip from init or update, append `harness: skipped | <date>` to `<project>/CHALDEA-INIT.md` so the offer is not repeated; an explicit request for this skill always runs.
+Report saved rows, what was discovered versus user-supplied, and when the policy takes effect. Record the selection, evidence limits, change or no change, and next action in `context_end`. On a skip from init or update, append `harness: skipped | <date>` to `<project>/CHALDEA-INIT.md` so the offer is not repeated; an explicit request for this skill always runs.

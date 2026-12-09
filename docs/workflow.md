@@ -4,7 +4,7 @@
 
 Chaldea means **Continuous Hands-off Agentic Loop for Development, Evaluation & Assurance**. This source package supplies instructions, templates and an installer, not an autonomous controller runtime. Package files, actual native registration/loading, external integrations and remotely enforced CI are separate claims. No hooks, MCP servers, services, providers or merge authority are automatically added.
 
-For setup, version comparison and required upgrades, [`chal:init`](../skills/init/SKILL.md) runs the [`chal:update`](../skills/update/SKILL.md) procedure within the same task. A missing `Chaldea version: X.Y.Z` declaration means an unversioned old installation. Compare selected source VERSION and actual discovered metadata before install/upgrade, equality checks or downgrade refusal. Follow [installation](install.md) for portable before/after checks or native identity/registration/invocation/routing, plus actual discovery/version of every skill. Queries are read-only; source development does not authorize home or other-project upgrades. Current source 0.11.0 does not establish publication of tag `v0.11.0`.
+For setup, version comparison and required upgrades, [`chal:init`](../skills/init/SKILL.md) runs the [`chal:update`](../skills/update/SKILL.md) procedure within the same task. A missing `Chaldea version: X.Y.Z` declaration means an unversioned old installation. Compare selected source VERSION and actual discovered metadata before install/upgrade, equality checks or downgrade refusal. Follow [installation](install.md) for portable before/after checks or native identity/registration/invocation/routing, plus actual discovery/version of every skill. Queries are read-only; source development does not authorize home or other-project upgrades. Current source 0.11.1 does not establish publication of tag `v0.11.1`.
 
 ## Skill invocation and task handoff
 
@@ -110,7 +110,7 @@ In that version, dispatch only after `tui-idle` returned `satisfied:true`. Use t
 
 `accepted:true` acknowledges input, not actual work start. Inspect terminal state and fresh file/check progress. Reconcile ambiguous delivery using the request ID instead of blind resending. If a handle is stale, locate the same pane/leafId in terminal listings and continue with one new handle; do not duplicate a running worker without inspection.
 
-Close a worker or reviewer session once it is certainly no longer needed, during the run or after its response is reconciled, following [run](../skills/run/SKILL.md#orca-dispatch-and-agent-execution): the exact handle only, nothing unsaved inside, closure recorded in `context_end` ([D023](DECISIONS.md#d023--retire-worker-sessions-that-are-no-longer-needed)).
+Close a worker or reviewer session once it is certainly no longer needed, during the run or after its response is reconciled, following [run](../skills/run/SKILL.md#orca-dispatch-and-agent-execution): the exact handle only, nothing unsaved inside, closure recorded in `context_end` ([D023](DECISIONS.md#d023--retire-worker-sessions-that-are-no-longer-needed)). On a harness usage or rate limit, continue on the policy's fallback row or report BLOCKED, per [run](../skills/run/SKILL.md#mailbox-resumption-and-failure-recovery) ([D027](DECISIONS.md#d027--usage-limit-fallback-sessions)).
 
 ## worker_done contract
 

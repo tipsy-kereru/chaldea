@@ -1,7 +1,7 @@
 ---
 name: investigate
 description: "First load this skill and the context skill together; no other read before. Read-only code research."
-metadata: {"version": "0.11.0"}
+metadata: {"version": "0.11.1"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 

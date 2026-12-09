@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.1 - 2026-12-10
+
+- [D027](docs/DECISIONS.md#d027--usage-limit-fallback-sessions): the [`chal:harness`](skills/harness/SKILL.md#the-recorded-policy) policy accepts optional `worker fallback` and `reviewer fallback` rows. When a worker or reviewer session stops on its harness's usage or rate limit, [`run`](skills/run/SKILL.md#mailbox-resumption-and-failure-recovery) tells the user, writes a continuation brief from the original brief, the worktree's disk state and the stopped session's output, launches a session from the fallback row in the same worktree under the same task, run and round, and retires the stopped session. Without a fallback row it reports BLOCKED and asks. No new skill, script, state or authority.
+
 ## 0.11.0 - 2026-12-09
 
 - [D026](docs/DECISIONS.md#d026--bounded-measured-optimization-skill): new skill [`chal:optimize`](skills/optimize/SKILL.md) (22 skills) for several measured attempts at one approved metric. It fixes the metric, the maximum attempts and the procedure before the first run, repeats the baseline, changes one thing per attempt, keeps a change only when its worst run beats the current best's best run and the regression checks pass, undoes exactly that attempt otherwise, and hands the result to verification and independent review. When the separately installed [paper-moon](https://github.com/tipsy-kereru/paper-moon) skill is available and existing authority covers its branch, worktree and commits, its loop runs the attempts under these limits; otherwise a small built-in loop handles command metrics. The skill recommends paper-moon when a task needs more, and never installs it unasked. `route` and `implement` point to it.
