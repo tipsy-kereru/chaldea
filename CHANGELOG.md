@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.9.3 - 2026-12-09
+## 0.10.0 - 2026-12-09
 
 - [D024](docs/DECISIONS.md#d024--harness-and-model-policy-skill): new skill [`chal:harness`](skills/harness/SKILL.md) (21 skills). It discovers installed harnesses and model IDs read-only, shows the recorded policy, and asks or recommends, then saves on explicit confirmation, a policy for the coordinator, three worker tiers and the reviewer in a `chaldea-harness` block of the project `AGENTS.md`. `init` and an approved `update` offer it once (answer, recommended setting, or skip); `run` launches workers and reviewers from it; `route` and the managed block route to it.
 - [D023](docs/DECISIONS.md#d023--retire-worker-sessions-that-are-no-longer-needed): the coordinator closes a worker or reviewer session once it is certainly no longer needed, mid-run or after its response is reconciled. It closes only the exact handle its run created, never in bulk, keeps a session that may still get a repair or re-review, and records closures and sessions left open in `context_end`.

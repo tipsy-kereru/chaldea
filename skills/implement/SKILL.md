@@ -1,7 +1,7 @@
 ---
 name: implement
 description: "Implement the approved feature end to end within existing patterns and file ownership, migrate affected callers, tests, and docs, and return actual evidence without unauthorized installs or commits."
-metadata: {"version": "0.9.3"}
+metadata: {"version": "0.10.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 

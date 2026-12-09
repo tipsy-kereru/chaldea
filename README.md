@@ -6,7 +6,7 @@ Chaldea is a workflow skill package for coding agents. It connects an approved g
 
 The goal is fewer repeated instructions such as “continue,” not fewer quality checks. **Hands-off means working autonomously within an agreed scope:** the agent proceeds through ready work, while new permissions, unresolved risks, and decisions outside that scope remain explicit gates.
 
-**Source package: 0.9.3.** [VERSION](VERSION) is authoritative. A source version and a version-pinned URL do not prove that the corresponding release tag has been published or that an installed harness has loaded it. See the [changelog](CHANGELOG.md) and [installation guide](docs/install.md#0-version-pinned-installation-and-upgrades).
+**Source package: 0.10.0.** [VERSION](VERSION) is authoritative. A source version and a version-pinned URL do not prove that the corresponding release tag has been published or that an installed harness has loaded it. See the [changelog](CHANGELOG.md) and [installation guide](docs/install.md#0-version-pinned-installation-and-upgrades).
 
 ## Index for agents
 
@@ -94,7 +94,7 @@ flowchart TD
 
 A local-only task can finish without creating a commit or PR when the project permits that scope. If the DoD requires a PR, CI result, human approval, or delivery receipt, the agent must obtain the actual evidence or report the affected work as blocked. A low-risk assessment or AI PASS does not create merge permission.
 
-### Twenty skills
+### Twenty-one skills
 
 | Skill | Responsibility |
 |---|---|
@@ -133,7 +133,7 @@ bash install.sh --project /absolute/project --target agents --skills-dir /absolu
 bash install.sh --project /absolute/project --target agents --skills-dir /absolute/approved/skills --check
 ```
 
-The default portable root is `~/.agents/skills/`; `--target claude` selects `~/.claude/skills/`. An explicit `--skills-dir` takes precedence. Installation manages the twenty `chal-<name>/SKILL.md` files, `chal-respond/LICENSE`, and the project's managed Chaldea routing block. It preserves rules outside that block and does not configure MCP servers, lifecycle hooks, global plugins, branch protection, or automatic merging.
+The default portable root is `~/.agents/skills/`; `--target claude` selects `~/.claude/skills/`. An explicit `--skills-dir` takes precedence. Installation manages the twenty-one `chal-<name>/SKILL.md` files, `chal-respond/LICENSE`, and the project's managed Chaldea routing block. It preserves rules outside that block and does not configure MCP servers, lifecycle hooks, global plugins, branch protection, or automatic merging.
 
 `--check` is read-only: **0** means a match, **1** means missing content or migration/drift, and **2** means invalid input or an unsafe conflict. Reinstalling an identical package preserves bytes and modification times. Actual harness discovery, loaded version, and supported command invocation must be checked separately.
 
@@ -150,7 +150,7 @@ The default portable root is `~/.agents/skills/`; `--target claude` selects `~/.
 `chal:init` compares the selected source VERSION with both the managed project declaration and actual installed metadata. Successful setup records one line:
 
 ```text
-Chaldea version: 0.9.3
+Chaldea version: 0.10.0
 ```
 
 | Existing declaration | Init behavior |

@@ -1,7 +1,7 @@
 ---
 name: harness
 description: "Discover coding harnesses and model IDs, show the project's recorded selection read-only, or ask, recommend, confirm and save a policy for the coordinator, worker tiers and independent reviewer."
-metadata: {"version": "0.9.3"}
+metadata: {"version": "0.10.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -53,7 +53,7 @@ Use exact selectable IDs from the intended harness, profile and launch path. Whe
 
 ## Ask, recommend, confirm
 
-Show the discovered options and the current rows. Use the harness's structured question tool when it has one, otherwise numbered questions. Always offer **keep as-is** for an existing policy and **skip** when offered from [init](../init/SKILL.md), [update](../update/SKILL.md) or planning; both leave the file unchanged.
+Show the discovered options and the current rows. Use the harness's structured question tool when it has one, otherwise numbered questions. Always offer **keep as-is** for an existing policy and **skip** when offered from [init](../init/SKILL.md) or [update](../update/SKILL.md); both leave the file unchanged.
 
 1. Coordinator harness, model and effort.
 2. One worker harness for all three tiers.
@@ -73,6 +73,6 @@ Validate each harness and model against its evidence and each effort against the
 
 ## Save and return
 
-Read `AGENTS.md` immediately before writing. Replace only the text between the two markers, or append the block at the end of the file when none exists. Change nothing else, including the managed block and line endings. Then reread the file, confirm exactly one block with the confirmed rows, and confirm from `git diff` or a byte comparison that nothing outside it changed. If the file changed between your read and your write, stop and show the new state. A commit follows the project's own commit authority; this leaf gives none.
+Read `AGENTS.md` immediately before writing. Replace only the text between the two markers, or append the block at the end of the file when none exists, adding a newline first only if the file does not end with one. If `AGENTS.md` is missing, or the markers sit inside the Chaldea managed block, stop and report it; do not create the file or move the block. Change nothing else, including the managed block and line endings. Then reread the file, confirm exactly one block with the confirmed rows, and confirm from `git diff` or a byte comparison that nothing outside it changed. If the file changed between your read and your write, stop and show the new state. A commit follows the project's own commit authority; this leaf gives none.
 
 Report saved rows, what was discovered versus user-supplied, and when the policy takes effect (the next dispatch from an approved baseline). Record the selection, evidence limits, change or no change, and next action in `context_end`. On a skip from init or update, append `harness: skipped | <date>` to `<project>/CHALDEA-INIT.md` so the offer is not repeated; an explicit request for this skill always runs.

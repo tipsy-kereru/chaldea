@@ -1,7 +1,7 @@
 ---
 name: refactor
 description: "Reduce structural complexity and duplication while preserving external behavior and authority contracts; migrate all affected callers and report actual equivalence evidence and limits."
-metadata: {"version": "0.9.3"}
+metadata: {"version": "0.10.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 

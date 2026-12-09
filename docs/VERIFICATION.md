@@ -658,11 +658,20 @@ OMP 18.17.0 used existing model `openai-codex/gpt-6.1-sol` with `--no-session --
   - After review, the sentence gained "unless the user also asks for Lean" and a DoD for the TLA+ model. No scenario covers a user who wants both, and this last wording was not rerun.
 - Limits: both experiment 2 TLA+ answers declined the installed `statechart` helper that `route` names for a requested TLA+ model, where earlier answers planned to read it; no check covers this. The prompts were not saved before the runs, and the scenario file is outside git. One or two runs per scenario; dry-run answers, not executed work; the judge wrote the rules; the test agents could see the coordinator session's working directory, memory notes and tool list, and some answers mention them.
 
-## 2026-12-09 — 0.9.3: worker-session retirement (D023) and harness policy skill (D024)
+## 2026-12-09 — 0.10.0: worker-session retirement (D023) and harness policy skill (D024)
 
-- Scope: branch `tipsy-kereru/worker-session-cleanup` from `main` `60ac951`. `run` gains the rule to retire worker and reviewer sessions that are certainly no longer needed (D023). A twenty-first skill `harness` records a confirmed coordinator, worker-tier and reviewer policy in a `chaldea-harness` block of the project `AGENTS.md`; `init`, `update`, `run`, `route`, the managed block, the catalog, the installer count and README are wired to it (D024). Version `0.9.3` in VERSION, all 21 skills, plugin manifests and pinned links. The all-skills budget rises from 163,840 to 172,032 bytes (161,586 used).
+- Scope: branch `tipsy-kereru/worker-session-cleanup` from `main` `60ac951`. `run` gains the rule to retire worker and reviewer sessions that are certainly no longer needed (D023). A twenty-first skill `harness` records a confirmed coordinator, worker-tier and reviewer policy in a `chaldea-harness` block of the project `AGENTS.md`; `init`, `update`, `run`, `route`, the managed block, the catalog, the installer count and README are wired to it (D024). Version `0.10.0` in VERSION, all 21 skills, plugin manifests and pinned links. The all-skills budget rises from 163,840 to 172,032 bytes (161,586 used).
 - WSL Ubuntu 24.04.4 LTS (Python 3.12.3): `bash -n install.sh` exit 0; `scripts/verify.py` PASS (31 deliverables, 384 links, 21 skills, D021 budgets, D022 sync); `scripts/test_install.py` 71 tests OK (skipped=1). Before the budget change one test failed, because it needs a leaf ceiling of headroom under the all-skills total.
-- Isolated upgrade in a temporary directory: the `v0.9.2` tag's installer installed 20 skills; the `0.9.3` `--check` exited 1; the `0.9.3` install reported 21 skills and its `--check` exited 0; the project declares `Chaldea version: 0.9.3`; `chal-harness/SKILL.md` exists; a `chaldea-harness` block written before the upgrade had the same SHA-256 afterwards.
+- Isolated upgrade in a temporary directory: the `v0.9.2` tag's installer installed 20 skills; the `0.10.0` `--check` exited 1; the `0.10.0` install reported 21 skills and its `--check` exited 0; the project declares `Chaldea version: 0.10.0`; `chal-harness/SKILL.md` exists; a `chaldea-harness` block written before the upgrade had the same SHA-256 afterwards.
 - The close command in the D023 rule was read from `orca terminal close --help` of Orca 1.4.296; no session was closed with it in this verification.
 - Not verified: an agent following `harness`, the init/update offer or the session-retirement rule in a live harness; the discovery commands for each harness named in the skill (they are adapted from Birdman's `brd:harness` text and say to trust installed help); native plugin loading of the new skill.
-- How to revert: revert the `0.9.3` commit(s) to restore `60ac951`.
+- Review round 1 (independent, read-only) on `a29861d`, then versioned `0.9.3`: CONDITIONAL PASS, no blocker or major finding. Fixed:
+  - README still said twenty skills.
+  - "Re-review in the same round" contradicted the round model; it now says a later round of the same milestone.
+  - The close precondition now requires an idle agent, no unanswered or conversation-only result, a recorded dirty worktree state and a closed-out dispatch.
+  - `run` now reports and asks when a recorded policy row is unusable, never substituting.
+  - `harness` no longer offers a skip from planning, and stops when `AGENTS.md` is missing or the markers sit inside the managed block.
+  - New test `test_install_preserves_harness_policy_block`.
+  - The version became `0.10.0`, because D021 reserved that number for the release that adds a skill; the tests' "newer version" literal moved to `0.11.0`.
+- After the fixes, WSL: `bash -n` exit 0; `verify.py` PASS; `test_install.py` 72 tests OK (skipped=1); the isolated `v0.9.2` → `0.10.0` upgrade gave the same results as above.
+- How to revert: revert the `0.10.0` commit(s) to restore `60ac951`.

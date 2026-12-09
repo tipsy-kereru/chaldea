@@ -1,7 +1,7 @@
 ---
 name: route
 description: "Classify English or Korean user/agent requests and explicit chal leaf invocations, then read and execute the selected skill within actual authority, distinguishing read-only research, leaf work, coordinated runs, version checks, and source development."
-metadata: {"version": "0.9.3"}
+metadata: {"version": "0.10.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -34,7 +34,7 @@ The router is an execution entry point, not a second coordinator. Do not stop af
 | Diff defect judgment / trust-boundary review / finding disposition | [review](../review/SKILL.md) / [security-review](../security-review/SKILL.md) / [review-triage](../review-triage/SKILL.md) | Reviewers remain read-only. |
 | Mandatory CI lookup / risk approval / recovery readiness / evaluation | [ci-gate](../ci-gate/SKILL.md) / [risk](../risk/SKILL.md) / [recovery](../recovery/SKILL.md) / [review-eval](../review-eval/SKILL.md) | Preserve each leaf's authority/data/execution boundaries. |
 | Check version / 새 버전 있나 / explicitly approved installed-copy upgrade | [update](../update/SKILL.md) | Lookup read-only; upgrades only on explicitly approved targets. |
-| Implement/develop Chaldea source version 0.9.3 | implement, or run for coordinated work | No home/installed-copy modification through update. |
+| Implement/develop Chaldea source version 0.10.0 | implement, or run for coordinated work | No home/installed-copy modification through update. |
 | Change response presentation only | [respond](../respond/SKILL.md) | No change to authority, defects, or mandatory reporting. |
 | Explicit `chal:<leaf>` or `/chal:<leaf>` | Corresponding leaf body | Actual caller authority takes precedence over query text. |
 

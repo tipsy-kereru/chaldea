@@ -165,7 +165,7 @@ class InstallContract(unittest.TestCase):
         previous_agents = self.agents.read_bytes()
         package = self.package_copy('next-version')
         current = (ROOT / 'VERSION').read_text().strip()
-        selected = '0.10.0'
+        selected = '0.11.0'
         (package / 'VERSION').write_text(selected + '\n', encoding='utf-8')
         for name in NAMES:
             source = package / 'skills' / name / 'SKILL.md'
@@ -220,6 +220,21 @@ class InstallContract(unittest.TestCase):
         self.assertEqual(present.returncode, 0, present.stdout + present.stderr)
         self.assertNotIn('NOTICE', present.stdout)
         self.assertNotIn('NOTICE', self.install_with_path('--project-state-only').stdout)
+
+    def test_install_preserves_harness_policy_block(self):
+        block = ('<!-- chaldea-harness:start -->\n## Chaldea harness policy\n'
+                 '- coordinator: claude · inherit-parent · default\n'
+                 '<!-- chaldea-harness:end -->\n').encode('utf-8')
+        self.agents.write_bytes(b'user rules\n' + block)
+        self.run_install()
+        self.run_install('--check')
+        result = self.agents.read_bytes()
+        self.assertEqual(result.count(block), 1)
+        self.assertTrue(result.startswith(b'user rules\n' + block))
+        managed = result.split(START, 1)[1].split(END, 1)[0]
+        self.assertNotIn(b'chaldea-harness:start', managed)
+        self.assertIn(b'chal:harness', managed)
+        self.assertTrue((self.skills / 'chal-harness/SKILL.md').is_file())
 
     def test_full_04_upgrade_retires_only_owned_legacy_files(self):
         previous = self.seed_legacy()
@@ -595,14 +610,14 @@ exec(compile(program, 'install.sh heredoc', 'exec'))
                                    (OLD_START, OLD_END, b'Caldea version:'),
                                    (OLD_START, OLD_END, 'Caldea 버전:'.encode())):
             with self.subTest(label=label):
-                self.agents.write_bytes(first + b'\n' + label + b' 0.10.0\n' + last + b'\n')
+                self.agents.write_bytes(first + b'\n' + label + b' 0.11.0\n' + last + b'\n')
                 self.assert_preflight_refused()
                 self.assertFalse(self.skills.exists())
         # The 0.3.0 prose form must not bypass downgrade refusal.
         for label in ('패키지 버전:', '패키지 소스 버전:'):
             with self.subTest(prose_label=label):
                 self.agents.write_bytes(OLD_START + b'\n' + label.encode() +
-                                        ' 0.10.0. 설명 문장\n'.encode() + OLD_END + b'\n')
+                                        ' 0.11.0. 설명 문장\n'.encode() + OLD_END + b'\n')
                 self.assert_preflight_refused()
                 self.assertFalse(self.skills.exists())
         self.agents.unlink()
@@ -611,7 +626,7 @@ exec(compile(program, 'install.sh heredoc', 'exec'))
             with self.subTest(name=name):
                 path = self.skills / name / 'SKILL.md'
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(legacy_skill(name, '0.10.0', marker))
+                path.write_bytes(legacy_skill(name, '0.11.0', marker))
                 self.assert_preflight_refused()
                 self.assertFalse(self.agents.exists())
                 path.unlink()
@@ -925,8 +940,8 @@ exec(compile(program, 'install.sh heredoc', 'exec'))
     def test_state_only_conflicts_and_newer_declarations_never_write(self):
         source = self.project / '.caldea'
         source.write_bytes(b'original state')
-        declarations = [START + b'\nChaldea version: 0.10.0\n' + END,
-                        OLD_START + b'\nCaldea version: 0.10.0\n' + OLD_END,
+        declarations = [START + b'\nChaldea version: 0.11.0\n' + END,
+                        OLD_START + b'\nCaldea version: 0.11.0\n' + OLD_END,
                         START + b'\nChaldea version: invalid\n' + END,
                         START + b'\n' + OLD_END]
         for declaration in declarations:

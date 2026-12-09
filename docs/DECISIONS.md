@@ -198,10 +198,10 @@ Decisions D001–D011 describe the authority and interfaces at the time of each 
 ## D023 — Retire worker sessions that are no longer needed
 
 - Status: **APPROVED**, 2026-12-09. The owner asked that a coordinator clean up a worker session as soon as it is certainly no longer needed, whether the work is still under way or the worker has already returned its response, and asked for a release.
-- Decision: [run](../skills/run/SKILL.md#orca-dispatch-and-agent-execution) makes closing such sessions a coordinator duty. It applies mid-run to cancelled, superseded or reassigned assignments and, after a response, once the report or verdict is saved outside the session and reconciled. A session that may still receive a repair, a same-round re-review or a question stays open, and doubt means keep.
-- Safety: the coordinator closes only the exact handle its own run created, after confirming nothing unsaved or unanswered is inside. Bulk closes, the coordinator's own session, other runs' sessions and user terminals are excluded. Worktree and branch removal keep their own gate. Closures and sessions left open are recorded in `context_end`.
+- Decision: [run](../skills/run/SKILL.md#orca-dispatch-and-agent-execution) makes closing such sessions a coordinator duty. It applies mid-run to cancelled, superseded or reassigned assignments and, after a response, once the report or verdict is saved outside the session and reconciled. A session that may still receive a repair, a re-review in a later round of the same milestone or a question stays open, and doubt means keep.
+- Safety: the coordinator closes only the exact handle its own run created, after confirming the agent is idle, nothing unanswered or conversation-only is inside, the worktree's dirty state is recorded and its dispatch is closed out. Bulk closes, the coordinator's own session, other runs' sessions and user terminals are excluded. Worktree and branch removal keep their own gate. Closures and sessions left open are recorded in `context_end`.
 - Not taken: automatic timeouts or a cleanup daemon; closing on `worker_done` alone, before reconciliation; a managed-block line (the rule lives in the coordinator skill, per D021).
-- Release: source version `0.9.3`, which also carries D022 and D024.
+- Release: source version `0.10.0`, which also carries D022 and D024.
 
 ## D024 — Harness and model policy skill
 
