@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.1 - 2026-12-09
+
+- The owner adopted the Lean model's reading of D022 findings F1–F6. The [workflow stateDiagram](docs/workflow.md#state-and-ownership) now has one `Delivery` phase (commit and PR, or a local snapshot), escalation from the machine gates after three consecutive failures with the same signature, a return to revalidation when content changes after delivery, escalation when content changes after a round-three PASS, the merge step with separately granted authority, and a new milestone at round zero for the user's new scope decision after escalation. `run` states the same escalation rules. The model's recorded diagram hash is updated; no proof changed.
+- D022 now records that a requested TLA+ model replaces the Lean one unless the user also asks for Lean.
+
 ## 0.10.0 - 2026-12-09
 
 - [D024](docs/DECISIONS.md#d024--harness-and-model-policy-skill): new skill [`chal:harness`](skills/harness/SKILL.md) (21 skills). It discovers installed harnesses and model IDs read-only, shows the recorded policy, and asks or recommends, then saves on explicit confirmation, a policy for the coordinator, three worker tiers and the reviewer in a `chaldea-harness` block of the project `AGENTS.md`. `init` and an approved `update` offer it once (answer, recommended setting, or skip); `run` launches workers and reviewers from it; `route` and the managed block route to it.

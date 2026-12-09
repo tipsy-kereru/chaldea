@@ -2,12 +2,12 @@
 Chaldea `chal:run` coordinator model.
 
 Sources: `docs/workflow.md` ("State and ownership" stateDiagram, "Disk gate and three-party
-verification", "Review convergence and cap") and `skills/run/SKILL.md`. Deliberate deviations
-from the diagram are listed in `formal/README.md`.
+verification", "Review convergence and cap") and `skills/run/SKILL.md`. The owner adopted the model's
+readings F1 to F6 on 2026-12-09, so the diagram and the model now agree; see `formal/README.md`.
 
 `scripts/verify.py` fails when the workflow diagram no longer has this SHA-256; update the model
 and this line together.
-workflow-diagram-sha256: 3000e274bff2fb8e28af269467c8112373993f03366bb6b53e13565c6c5fc8d8
+workflow-diagram-sha256: 595be61341f999492b05c39d4194e69036c962f667dbecca21c6f82bb3f9a3bf
 -/
 namespace Chaldea
 
@@ -18,8 +18,8 @@ inductive Role where
   | coordinator | worker | reviewer | human
   deriving DecidableEq, Repr, Inhabited
 
-/-- `delivery` merges the diagram's `Commit` and `PR`: an authorized commit/PR or, under
-local-only authority, the fixed local snapshot that the reviewer reads. -/
+/-- `delivery` is an authorized commit/PR or, under local-only authority, the fixed local
+snapshot that the reviewer reads. -/
 inductive Phase where
   | instructionReceived | milestoneSelection | development | verificationGate
   | delivery | reviewCycle | repair | revalidation | completionDecision

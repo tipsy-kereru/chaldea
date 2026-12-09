@@ -4,7 +4,7 @@ A [Lean 4](https://lean-lang.org/) model of the `chal:run` coordinator state mac
 
 ## What it covers
 
-[`ChaldeaFormal/Run.lean`](ChaldeaFormal/Run.lean) models one coordinator: phases from the [workflow stateDiagram](../docs/workflow.md#state-and-ownership), the disk gate (two fresh matching observations), required checks with failure signatures, review rounds, the worker report, merge authority and milestone identity. Each event carries its actual sender role. An event that is not allowed for that sender in the current state leaves the state unchanged.
+[`ChaldeaFormal/Run.lean`](ChaldeaFormal/Run.lean) models one coordinator: the phases of the [workflow stateDiagram](../docs/workflow.md#state-and-ownership), the disk gate (two fresh matching observations), required checks with failure signatures, review rounds, the worker report, merge authority and milestone identity. Each event carries its actual sender role. An event that is not allowed for that sender in the current state leaves the state unchanged.
 
 Proved for every reachable state or transition (no `sorry`; only the standard axioms `propext`, `Quot.sound` and `Classical.choice`):
 
@@ -21,21 +21,21 @@ Proved for every reachable state or transition (no `sorry`; only the standard ax
 | `worker_done_only_records` | A worker report only records the revision it names. It never moves the phase or supplies disk, check or review evidence. |
 | `nonpass_needs_fresh_observations`, `failed_check_needs_fresh_observations`, `new_milestone_needs_fresh_observations`, `single_observation_not_stable` | After a non-PASS verdict, a failed check or a new milestone, the content must be observed twice afresh, even when the revision did not change. |
 | `conditional_pass_not_final` | CONDITIONAL PASS never reaches the completion decision. |
-| `escalation_reopens`, `capped_delivery_escalates` | Findings F1 and F2 below. |
+| `escalation_reopens`, `capped_delivery_escalates` | Decisions F1 and F2 below. |
 | `process_idem` ([`Trace.lean`](ChaldeaFormal/Trace.lean)) | Redelivery of the same delivery ID is inert (deduplication by ID, not subject). |
 
 Non-vacuity: `example`s in `Run.lean` show that the happy path completes and does not complete without the worker report, that a granted merge merges the PASS revision, that three non-PASS verdicts escalate, and that one observation after REQUEST CHANGES does not reach revalidation. Each of twelve mutants, one rule broken per build, made at least one proof fail; a thirteenth, counting failures without their signature, passes the proofs but fails the `different-check-failures` fixture. The mutation runs are recorded in [VERIFICATION](../docs/VERIFICATION.md#2026-12-09--d022-lean-model-of-chalrun-proposal).
 
 ## Deviations from the diagram and findings
 
-Formalizing forced these decisions. The prose and diagram do not state them; D022 asks the owner to decide each one.
+Formalizing forced six decisions that the prose and diagram did not state. The owner adopted the model's reading of all six on 2026-12-09, and [workflow](../docs/workflow.md#state-and-ownership) now states them, so the diagram and the model agree.
 
-- **F1. Escalation, new scope and the round.** `Escalation --> MilestoneSelection: new scope decision received` conflicts with "never resets the same milestone's round": at round three no further verdict is possible, so the same milestone could never complete. The model treats a new scope decision as a new milestone identity with round 0 (`escalation_reopens`).
-- **F2. Content change after a round-3 PASS.** A changed head invalidates the PASS, but a fourth verdict does not exist. The model escalates at delivery (`capped_delivery_escalates`); the prose is silent.
-- **F3. Machine-gate escalation edges.** The run skill escalates after three identical required-check failures, but the diagram has no `VerificationGate`/`Revalidation --> Escalation` edge. The model adds it and reads "identical" as three consecutive failures with the same failure signature; a different signature restarts the count.
-- **F4. Local-only authority.** The diagram forces `Commit --> PR`, while the run skill reviews a fixed local snapshot without commit or PR authority. The model merges both into one `delivery` phase.
-- **F5. Post-delivery content changes.** The disk gate invalidates evidence after content changes, but the diagram has no edge back from `ReviewCycle` or `CompletionDecision`. The model returns to `revalidation`.
-- **F6. Merge.** The diagram has no merge step. The model adds merge as a separately authorized coordinator action at `completionDecision`.
+- **F1. Escalation, new scope and the round.** A new scope decision after escalation is a new milestone identity with round 0 (`escalation_reopens`), and only the user makes it. Otherwise the round cap would leave the same milestone unable to complete.
+- **F2. Content change after a round-3 PASS.** The changed head invalidates the PASS and no fourth verdict exists, so delivery escalates (`capped_delivery_escalates`). The user may continue with a new scope decision under F1.
+- **F3. Machine-gate escalation.** Three consecutive required-check failures with the same failure signature escalate from `VerificationGate` or `Revalidation`; a different signature restarts the count.
+- **F4. Local-only authority.** `Commit` and `PR` are one `Delivery` phase: an authorized commit and PR, or the fixed local snapshot the reviewer reads.
+- **F5. Post-delivery content changes.** A content change in `Delivery`, `ReviewCycle` or `CompletionDecision` returns to `Revalidation`.
+- **F6. Merge.** Merge is a separately authorized coordinator action at `CompletionDecision`.
 
 ## Trace checker
 

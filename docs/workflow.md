@@ -4,7 +4,7 @@
 
 Chaldea means **Continuous Hands-off Agentic Loop for Development, Evaluation & Assurance**. This source package supplies instructions, templates and an installer, not an autonomous controller runtime. Package files, actual native registration/loading, external integrations and remotely enforced CI are separate claims. No hooks, MCP servers, services, providers or merge authority are automatically added.
 
-For setup, version comparison and required upgrades, [`chal:init`](../skills/init/SKILL.md) runs the [`chal:update`](../skills/update/SKILL.md) procedure within the same task. A missing `Chaldea version: X.Y.Z` declaration means an unversioned old installation. Compare selected source VERSION and actual discovered metadata before install/upgrade, equality checks or downgrade refusal. Follow [installation](install.md) for portable before/after checks or native identity/registration/invocation/routing, plus actual discovery/version of every skill. Queries are read-only; source development does not authorize home or other-project upgrades. Current source 0.10.0 does not establish publication of tag `v0.10.0`.
+For setup, version comparison and required upgrades, [`chal:init`](../skills/init/SKILL.md) runs the [`chal:update`](../skills/update/SKILL.md) procedure within the same task. A missing `Chaldea version: X.Y.Z` declaration means an unversioned old installation. Compare selected source VERSION and actual discovered metadata before install/upgrade, equality checks or downgrade refusal. Follow [installation](install.md) for portable before/after checks or native identity/registration/invocation/routing, plus actual discovery/version of every skill. Queries are read-only; source development does not authorize home or other-project upgrades. Current source 0.10.1 does not establish publication of tag `v0.10.1`.
 
 ## Skill invocation and task handoff
 
@@ -33,22 +33,35 @@ stateDiagram-v2
     MilestoneSelection --> Development: dependencies and DoD ready
     Development --> VerificationGate: saved-file evidence ready
     VerificationGate --> Development: required check failed
-    VerificationGate --> Commit: all required checks passed
-    Commit --> PR: preparation commit fixed
-    PR --> ReviewCycle: target head fixed
+    VerificationGate --> Escalation: same failure three times in a row
+    VerificationGate --> Delivery: all required checks passed
+    Delivery --> ReviewCycle: commit and PR, or local snapshot, fixed
+    Delivery --> Escalation: no review round left
+    Delivery --> Revalidation: content changed
     ReviewCycle --> Repair: changes needed and round < 3
+    ReviewCycle --> Revalidation: content changed
     Repair --> Revalidation: repairs saved
     Revalidation --> Repair: check failed
-    Revalidation --> Commit: all required checks passed
-    ReviewCycle --> CompletionDecision: final PASS on same head
+    Revalidation --> Escalation: same failure three times in a row
+    Revalidation --> Delivery: all required checks passed
+    ReviewCycle --> CompletionDecision: final PASS on same revision
     ReviewCycle --> Escalation: no convergence in three rounds
+    CompletionDecision --> Revalidation: content changed
+    CompletionDecision --> CompletionDecision: merge with separately granted authority
     CompletionDecision --> NextMilestone: three-party evidence and authority confirmed
     NextMilestone --> MilestoneSelection: approved queue remains
     NextMilestone --> [*]: requested scope complete
-    Escalation --> MilestoneSelection: new scope decision received
+    Escalation --> MilestoneSelection: user's new scope decision starts a new milestone
 ```
 
-Repair commits never reset the round within the same milestone. Failed checks, unavailable environment and unclear authority are not successful transitions; use bounded recovery, then escalate.
+Repair commits never reset the round within the same milestone. Failed checks, unavailable environment and unclear authority are not successful transitions; use bounded recovery, then escalate. These rules follow the owner's decisions on [D022](DECISIONS.md#d022--lean-as-the-default-formal-methods-tool) findings F1 to F6:
+
+- **Delivery** is an authorized commit and PR or, under local-only authority, the fixed local snapshot the reviewer reads.
+- A content change after delivery, during review or after the final PASS invalidates the evidence and returns to revalidation.
+- Three required-check failures in a row with the same failure signature escalate; a different failure restarts the count.
+- A content change after a round-three PASS has no review round left, so it escalates at delivery.
+- After escalation only the user's new scope decision continues the work, as a new milestone whose round starts at zero. The coordinator offers this choice in the escalation report and never makes it.
+- Merge is a coordinator action at the completion decision, only with separately granted authority, on the revision that holds the final PASS.
 
 ## User-facing responses
 

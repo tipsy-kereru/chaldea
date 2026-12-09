@@ -1,7 +1,7 @@
 ---
 name: harness
 description: "Discover coding harnesses and model IDs, show the project's recorded selection read-only, or ask, recommend, confirm and save a policy for the coordinator, worker tiers and independent reviewer."
-metadata: {"version": "0.10.0"}
+metadata: {"version": "0.10.1"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 

@@ -675,3 +675,12 @@ OMP 18.17.0 used existing model `openai-codex/gpt-6.1-sol` with `--no-session --
   - The version became `0.10.0`, because D021 reserved that number for the release that adds a skill; the tests' "newer version" literal moved to `0.11.0`.
 - After the fixes, WSL: `bash -n` exit 0; `verify.py` PASS; `test_install.py` 72 tests OK (skipped=1); the isolated `v0.9.2` → `0.10.0` upgrade gave the same results as above.
 - How to revert: revert the `0.10.0` commit(s) to restore `60ac951`.
+
+## 2026-12-09 — 0.10.1: D022 findings F1–F6 adopted
+
+- Scope: branch `tipsy-kereru/formal-findings` from `main` `33d61d2` (`0.10.0`). The owner adopted the Lean model's reading of all six findings. The workflow stateDiagram and the prose under it, the escalation rules in `run`, D022, `formal/README.md` and the model's header comments now state them; the model's recorded diagram hash is `595be613…a3bf`. No definition, theorem or fixture changed. D022 also records the TLA+ replacement rule. Version `0.10.1`.
+- Native Windows 11, Lean 4.36.0, in `formal/`: `lake build` exit 0 (14 jobs); `chaldea-trace fixtures expected.json` 20 fixtures, 0 failures.
+- WSL Ubuntu 24.04.4 LTS: `bash -n install.sh` exit 0; `scripts/verify.py` PASS (389 links, 21 skills, D021 budgets, D022 diagram sync against the new hash); `scripts/test_install.py` 72 tests OK (skipped=1).
+- Isolated upgrade in a temporary directory, with the old package taken by `git archive v0.10.0`: `0.10.0` installed 21 skills; the `0.10.1` `--check` exited 1; the `0.10.1` install and its `--check` exited 0; the project declares `Chaldea version: 0.10.1`.
+- Not verified: that the diagram matches the model edge for edge by any mechanical means (the hash lint only detects change; the match was checked by reading `step` in `Run.lean`); an agent following the new escalation wording in a live harness.
+- How to revert: revert the `0.10.1` commit(s) to restore `33d61d2`.

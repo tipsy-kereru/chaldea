@@ -1,7 +1,7 @@
 ---
 name: run
 description: "Coordinate approved Chaldea work through context, planning, implementation, verification, authorized commit/PR, at most three independent-review rounds, CI/risk/recovery gates, and the next approved dependency node under one coordinator."
-metadata: {"version": "0.10.0"}
+metadata: {"version": "0.10.1"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -41,9 +41,9 @@ These are coordinator state transitions. Leaves return results; they own neither
 | Triage/improve | Evidence-backed finding disposition; fix unresolved blocker → major → minor | If round<3, reverify → authorized corrective commit/same PR → re-review at round+1. |
 | Final gate | Final PASS at the same identity, mandatory DoD, [ci-gate](../ci-gate/SKILL.md), [risk](../risk/SKILL.md), [recovery](../recovery/SKILL.md), required reporting/human approvals | Complete only scope satisfying every gate and approval. |
 | Complete/next | Record completed revision/report/handoff state and update queue | Select only the next approved dependent node with new task context; otherwise stop. |
-| Escalate | No convergence at third verdict, missing required environment, or unsolvable blocker | Record cause/attempts/last known-good identity/required decision; dependent transitions BLOCKED. |
+| Escalate | No convergence at third verdict, a content change after a round-three PASS, three required-check failures in a row with the same signature, missing required environment, or unsolvable blocker | Record cause/attempts/last known-good identity/required decision; dependent transitions BLOCKED. Only the user's new scope decision continues, as a new milestone at round zero; offer it, never decide it. |
 
-A commit after the first machine gate is PR preparation only. Promote only the final PASS revision to baseline. CONDITIONAL PASS is not final PASS; residual changes need another verdict. **At most three rounds including the first verdict.** General and conditional security reviews are evidence within the same round, not separate loops. Base/head/dirty changes stale prior evidence but do not reset the task's round. After three identical machine failures or the agreed time budget, investigate/escalate rather than hide failure.
+A commit after the first machine gate is PR preparation only. Promote only the final PASS revision to baseline. CONDITIONAL PASS is not final PASS; residual changes need another verdict. **At most three rounds including the first verdict.** General and conditional security reviews are evidence within the same round, not separate loops. Base/head/dirty changes stale prior evidence but do not reset the task's round. After three machine failures in a row with the same failure signature (a different failure restarts the count) or the agreed time budget, investigate/escalate rather than hide failure.
 
 **Local-only authority:** Without commit/push/PR approval, skip those actions and verify/review base/head/relevant dirty hash. Report local completion within approved scope, never PR/merge completion. If project DoD requires PR, mandatory CI, human approval, or sending, missing authority does not waive it: the full task remains BLOCKED/incomplete. Actual merge requires separate explicit authority and current-identity gates; low risk/PASS grants no merge authority.
 
