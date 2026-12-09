@@ -1,7 +1,7 @@
 ---
 name: run
 description: "Coordinate approved Chaldea work through context, planning, implementation, verification, authorized commit/PR, at most three independent-review rounds, CI/risk/recovery gates, and the next approved dependency node under one coordinator."
-metadata: {"version": "0.9.2"}
+metadata: {"version": "0.9.3"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -59,9 +59,11 @@ orca orchestration dispatch --task <returned-task-id> --to <worker> --from <coor
 orca orchestration check --terminal <coordinator> --wait --types worker_done,status,escalation --timeout-ms 60000 --json
 ```
 
-Briefs include scope/absolute paths/order/DoD/report path and **actual absolute installed context/selected-leaf SKILL.md paths**, actual caller role/prohibited authority, base/head/dirty, and task/dispatch/run/round; require reading first. Never assign run as a worker skill. Confirm `tui-idle` has `satisfied:true`. Record preamble task/dispatch/run/from; `accepted:true` proves neither start nor completion. Inspect terminal output and actual file/check progress.
+Launch each worker and reviewer with the harness, model and effort recorded in the project's [harness policy](../harness/SKILL.md#the-recorded-policy), choosing the worker tier by the node's difficulty; record the row used. With no policy, follow project rules or the user's instruction and say that none is configured; do not guess a model. Briefs include scope/absolute paths/order/DoD/report path and **actual absolute installed context/selected-leaf SKILL.md paths**, actual caller role/prohibited authority, base/head/dirty, and task/dispatch/run/round; require reading first. Never assign run as a worker skill. Confirm `tui-idle` has `satisfied:true`. Record preamble task/dispatch/run/from; `accepted:true` proves neither start nor completion. Inspect terminal output and actual file/check progress.
 
 ai-memory run is optional. If an approved managed launch lacks its server, do not silently bypass with unmanaged execution. A project choosing a direct harness uses its approved launch command. Avoid simultaneous worker/reviewer ownership of one managed workstream: use role-specific `--new` initially and `--workstream` for resumption. Ordinary status/handoff is not supervised-task completion.
+
+**Retire sessions that are no longer needed.** The coordinator closes a worker or reviewer session once it is certain nothing more is expected from it: mid-run when its assignment is cancelled, superseded or reassigned, and after its report or verdict is returned, saved outside the session and reconciled with disk evidence. Keep a session that may still receive a repair, a re-review in the same round or a follow-up question; when unsure, keep it and list it as open. Before closing, confirm the session holds no unsaved or uncommitted work and no unanswered message, and that the handle is the exact one this run created. Close only that session with the installed CLI (`orca terminal close --terminal <handle> --json` in Orca 1.4.296), then confirm it left the terminal listing. Never use a bulk close such as `--worktree ... --all`, and never close the coordinator, another run's session or a user's terminal. Closing a session removes no worktree or branch. Record each closure, and each session deliberately left open with its reason, in `context_end`; a completed run leaves no unexplained worker session.
 
 ## Worker report and completion signal
 

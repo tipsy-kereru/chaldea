@@ -2,7 +2,7 @@
   "skills": [
     "run", "route", "init", "context", "discover", "plan", "investigate", "implement", "debug", "refactor",
     "verify", "review", "security-review", "review-triage", "ci-gate", "risk", "recovery",
-    "review-eval", "respond", "update"
+    "review-eval", "respond", "update", "harness"
   ],
   "legacy": {
     "milestone-loop": "run",

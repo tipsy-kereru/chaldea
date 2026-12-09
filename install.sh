@@ -48,7 +48,7 @@ owner = b'<!-- chaldea:managed-skill:v1 -->'
 legacy_start = b'<!-- caldea-workflow:start -->'
 legacy_end = b'<!-- caldea-workflow:end -->'
 legacy_owner = b'<!-- caldea-workflow:managed-skill:v1 -->'
-POST_LEGACY_SKILLS = {'discover'}
+POST_LEGACY_SKILLS = {'discover', 'harness'}
 snippet = '''<!-- chaldea:start -->
 ## Chaldea workflow routing
 Chaldea version: {version}
@@ -60,6 +60,7 @@ Logical chal:<name> resolves to chal-<name>/SKILL.md in this root (chal:run -> c
 - chal:route <query>: read chal-route, select the relevant leaf, execute it.
 - chal:discover: interview one question at a time before planning an unclear goal; discovery brief only, no implementation or authority.
 - chal:init: compare the declared and installed versions with the selected source VERSION (missing declaration = unversioned legacy); perform approved setup/upgrade in the same task; never downgrade newer declarations or metadata.
+- chal:harness: show or, with confirmation, set the project's coordinator/worker/reviewer harness and model policy.
 - chal:update: installation updates and version queries. Queries are read-only; source or release work does not authorize target installation changes.
 - chal:respond: presentation in the user's language (English or Korean). Explicit format, requested detail, normal-mode opt-out and harness rules win.
 - Browser choice (Aside/Lightpanda) is in chal-verify; quality checks in chal-run; context/memory schedule in chal-context.
@@ -197,10 +198,10 @@ def catalog():
     if not isinstance(data, dict) or set(data) != {'skills', 'legacy'}:
         raise ValueError('Invalid skills/catalog.json shape.')
     names, legacy = data['skills'], data['legacy']
-    if (not isinstance(names, list) or len(names) != 20 or
+    if (not isinstance(names, list) or len(names) != 21 or
             any(not isinstance(name, str) or not re.fullmatch(r'[a-z][a-z0-9-]*', name)
                 for name in names) or len(set(names)) != len(names)):
-        raise ValueError('Catalog skills must contain 20 unique safe names.')
+        raise ValueError('Catalog skills must contain 21 unique safe names.')
     # Only names that shipped as caldea-<name> in 0.4.0 have legacy inputs.
     expected_legacy = {'milestone-loop': 'run', 'i-have-adhd': 'respond',
                        **{'caldea-' + name: name for name in names

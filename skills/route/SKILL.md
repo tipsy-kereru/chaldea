@@ -1,7 +1,7 @@
 ---
 name: route
 description: "Classify English or Korean user/agent requests and explicit chal leaf invocations, then read and execute the selected skill within actual authority, distinguishing read-only research, leaf work, coordinated runs, version checks, and source development."
-metadata: {"version": "0.9.2"}
+metadata: {"version": "0.9.3"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -25,6 +25,7 @@ The router is an execution entry point, not a second coordinator. Do not stop af
 | Run with Chaldea / 칼데아 워크플로우로 작업을 진행해; development → verification → review → next approved node | [run](../run/SKILL.md) | Start only with no existing coordinator and actual coordination authority. |
 | Investigate state/structure/possible causes/callers/material; explain only / 수정하지 마 | [investigate](../investigate/SKILL.md) | Read-only; the word "bug" alone does not authorize a debug fix. |
 | Unclear idea/goal before planning; interview me / 만들기 전에 인터뷰해 / brainstorm whether and what to build | [discover](../discover/SKILL.md) | One question at a time; output is a discovery brief only. No implementation, commit, or new authority. |
+| Which harness/model do coordinator, workers or reviewer use; choose or recommend them / 하네스·모델 정해줘, 추천해줘 | [harness](../harness/SKILL.md) | A lookup is read-only. Saving needs AGENTS write authority and explicit confirmation of the final table. Launches nothing. |
 | Decompose goal/order/DoD only | [plan](../plan/SKILL.md) | No implementation or commit. |
 | Approved feature/source implementation | [implement](../implement/SKILL.md) | Allowed files only. |
 | Root-cause fix for observed malfunction | [debug](../debug/SKILL.md) | Reproduction evidence → cause → minimal fix. |
@@ -33,7 +34,7 @@ The router is an execution entry point, not a second coordinator. Do not stop af
 | Diff defect judgment / trust-boundary review / finding disposition | [review](../review/SKILL.md) / [security-review](../security-review/SKILL.md) / [review-triage](../review-triage/SKILL.md) | Reviewers remain read-only. |
 | Mandatory CI lookup / risk approval / recovery readiness / evaluation | [ci-gate](../ci-gate/SKILL.md) / [risk](../risk/SKILL.md) / [recovery](../recovery/SKILL.md) / [review-eval](../review-eval/SKILL.md) | Preserve each leaf's authority/data/execution boundaries. |
 | Check version / 새 버전 있나 / explicitly approved installed-copy upgrade | [update](../update/SKILL.md) | Lookup read-only; upgrades only on explicitly approved targets. |
-| Implement/develop Chaldea source version 0.9.2 | implement, or run for coordinated work | No home/installed-copy modification through update. |
+| Implement/develop Chaldea source version 0.9.3 | implement, or run for coordinated work | No home/installed-copy modification through update. |
 | Change response presentation only | [respond](../respond/SKILL.md) | No change to authority, defects, or mandatory reporting. |
 | Explicit `chal:<leaf>` or `/chal:<leaf>` | Corresponding leaf body | Actual caller authority takes precedence over query text. |
 

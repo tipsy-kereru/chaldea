@@ -1,10 +1,10 @@
 # Chaldea milestone-loop operating manual
 
-**An execution contract for the harness.** [`chal:run`](../skills/run/SKILL.md) owns the milestone loop; [`chal:route`](../skills/route/SKILL.md) classifies a request and executes the appropriate skill. The [catalog](../skills/catalog.json) lists all 20 skills. Actual CI, PR and Slack operations require project authority, tools and environment. Never exceed the approved [trust-curve stage](ROADMAP.md).
+**An execution contract for the harness.** [`chal:run`](../skills/run/SKILL.md) owns the milestone loop; [`chal:route`](../skills/route/SKILL.md) classifies a request and executes the appropriate skill. The [catalog](../skills/catalog.json) lists all 21 skills. Actual CI, PR and Slack operations require project authority, tools and environment. Never exceed the approved [trust-curve stage](ROADMAP.md).
 
 Chaldea means **Continuous Hands-off Agentic Loop for Development, Evaluation & Assurance**. This source package supplies instructions, templates and an installer, not an autonomous controller runtime. Package files, actual native registration/loading, external integrations and remotely enforced CI are separate claims. No hooks, MCP servers, services, providers or merge authority are automatically added.
 
-For setup, version comparison and required upgrades, [`chal:init`](../skills/init/SKILL.md) runs the [`chal:update`](../skills/update/SKILL.md) procedure within the same task. A missing `Chaldea version: X.Y.Z` declaration means an unversioned old installation. Compare selected source VERSION and actual discovered metadata before install/upgrade, equality checks or downgrade refusal. Follow [installation](install.md) for portable before/after checks or native identity/registration/invocation/routing, plus actual discovery/version of every skill. Queries are read-only; source development does not authorize home or other-project upgrades. Current source 0.9.2 does not establish publication of tag `v0.9.2`.
+For setup, version comparison and required upgrades, [`chal:init`](../skills/init/SKILL.md) runs the [`chal:update`](../skills/update/SKILL.md) procedure within the same task. A missing `Chaldea version: X.Y.Z` declaration means an unversioned old installation. Compare selected source VERSION and actual discovered metadata before install/upgrade, equality checks or downgrade refusal. Follow [installation](install.md) for portable before/after checks or native identity/registration/invocation/routing, plus actual discovery/version of every skill. Queries are read-only; source development does not authorize home or other-project upgrades. Current source 0.9.3 does not establish publication of tag `v0.9.3`.
 
 ## Skill invocation and task handoff
 
@@ -97,6 +97,8 @@ orca orchestration check --terminal <coordinator-handle> --wait --types worker_d
 In that version, dispatch only after `tui-idle` returned `satisfied:true`. Use the task-create result, not an arbitrary `id` inside the spec. Record task/dispatch/run/sender IDs from the dispatch preamble; attach to the same run when run-bound. Supervised work uses task/dispatch; a one-off status review uses status/handoff. ai-memory managed launch is optional, not a prerequisite for using Chaldea.
 
 `accepted:true` acknowledges input, not actual work start. Inspect terminal state and fresh file/check progress. Reconcile ambiguous delivery using the request ID instead of blind resending. If a handle is stale, locate the same pane/leafId in terminal listings and continue with one new handle; do not duplicate a running worker without inspection.
+
+Close a worker or reviewer session once it is certainly no longer needed, during the run or after its response is reconciled, following [run](../skills/run/SKILL.md#orca-dispatch-and-agent-execution): the exact handle only, nothing unsaved inside, closure recorded in `context_end` ([D023](DECISIONS.md#d023--retire-worker-sessions-that-are-no-longer-needed)).
 
 ## worker_done contract
 

@@ -194,3 +194,21 @@ Decisions D001–D011 describe the authority and interfaces at the time of each 
 - D021 use, once the `formal` job has passed on the default branch: an invariant proved here can count as the "mechanical check" that must cover a safety invariant before its prose is pruned. The hash lint ties only the diagram to the model; prose constants such as the three-round cap and the model's own constants are not tied, so a pruning decision must confirm them separately. The prose stays until a separate pruning run decides otherwise.
 - Not taken: Lean as an installation or runtime requirement of Chaldea; the installer installing Lean; Lean for every milestone; a new skill (the catalog stays at 20); proofs about agent behavior; modeling the task DAG, worker concurrency, Slack or memory; a version bump in this change.
 - Boundary: the review loop, roles and merge authority are unchanged. Other formal methods stay optional, as in D018.
+
+## D023 — Retire worker sessions that are no longer needed
+
+- Status: **APPROVED**, 2026-12-09. The owner asked that a coordinator clean up a worker session as soon as it is certainly no longer needed, whether the work is still under way or the worker has already returned its response, and asked for a release.
+- Decision: [run](../skills/run/SKILL.md#orca-dispatch-and-agent-execution) makes closing such sessions a coordinator duty. It applies mid-run to cancelled, superseded or reassigned assignments and, after a response, once the report or verdict is saved outside the session and reconciled. A session that may still receive a repair, a same-round re-review or a question stays open, and doubt means keep.
+- Safety: the coordinator closes only the exact handle its own run created, after confirming nothing unsaved or unanswered is inside. Bulk closes, the coordinator's own session, other runs' sessions and user terminals are excluded. Worktree and branch removal keep their own gate. Closures and sessions left open are recorded in `context_end`.
+- Not taken: automatic timeouts or a cleanup daemon; closing on `worker_done` alone, before reconciliation; a managed-block line (the rule lives in the coordinator skill, per D021).
+- Release: source version `0.9.3`, which also carries D022 and D024.
+
+## D024 — Harness and model policy skill
+
+- Status: **APPROVED**, 2026-12-09. The owner asked that installation and update ask which harness and model the coordinator and worker sessions use, with a recommended setting as an option, adapted from the sibling package Birdman's `brd:harness` skill, reflected in route, and released.
+- Decision: a twenty-first skill, [harness](../skills/harness/SKILL.md), discovers installed harnesses and model IDs read-only, shows the recorded policy, and saves a confirmed policy for the coordinator, three worker tiers and the independent reviewer. It can propose one recommended table from the discovery evidence. [Init](../skills/init/SKILL.md#harness-and-model-policy) and an approved [update](../skills/update/SKILL.md) offer it once; [run](../skills/run/SKILL.md) launches workers and reviewers from the recorded row; [route](../skills/route/SKILL.md) classifies harness and model requests to it.
+- Storage: one `chaldea-harness` marker block in the project's `AGENTS.md`, outside the installer-managed block, so installs and upgrades preserve it.
+- Differences from Birdman: no bundled `policy.py` helper (the installer ships one `SKILL.md` per skill, so the agent edits the block and verifies by rereading and diff); no effort presets; a recommendation mode.
+- Not taken: launching agents or changing the current session's model; install, login, paid-use or data-transfer authority; discovery probes with billing or data side effects; saving an unconfirmed recommendation; a `caldea-harness` legacy input (the skill postdates 0.4.0, like `discover`).
+- Budget: the all-skills ceiling in `scripts/verify.py` rises by one leaf ceiling, from 163,840 to 172,032 bytes, because the catalog gained a leaf (161,586 bytes used). No per-skill ceiling changes.
+- Supersedes D022's "the catalog stays at 20" for this skill only.

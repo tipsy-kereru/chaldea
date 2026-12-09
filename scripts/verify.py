@@ -74,7 +74,7 @@ def check_links(path, base=None):
 
 
 # Must match POST_LEGACY_SKILLS in install.sh: skills added after 0.4.0 have no caldea-<name> input.
-POST_LEGACY_SKILLS = {'discover'}
+POST_LEGACY_SKILLS = {'discover', 'harness'}
 
 # D021 prose budgets. Every always-loaded or harness-listed byte must earn its place; raise a
 # ceiling only with a recorded decision, never to make a growing text pass.
@@ -96,7 +96,8 @@ DESCRIPTION_LIMITS = {
 CORE_SKILLS = {'run', 'route', 'init', 'context', 'discover', 'update'}
 CORE_SKILL_MAX_BYTES = 28672
 LEAF_SKILL_MAX_BYTES = 8192
-SKILLS_TOTAL_MAX_BYTES = 163840
+# D024 added one leaf skill, so the total rose by one leaf ceiling (163840 + 8192).
+SKILLS_TOTAL_MAX_BYTES = 172032
 
 
 def managed_block_bytes(text, label):
@@ -211,10 +212,10 @@ def skill_catalog():
     if not isinstance(data, dict) or set(data) != {'skills', 'legacy'}:
         raise ValueError('Catalog must contain only the unversioned skills and legacy mappings.')
     names = data['skills']
-    if (not isinstance(names, list) or len(names) != 20 or
+    if (not isinstance(names, list) or len(names) != 21 or
             any(not isinstance(name, str) or not re.fullmatch(r'[a-z][a-z0-9-]*', name)
                 for name in names) or len(set(names)) != len(names)):
-        raise ValueError('Catalog must contain twenty unique, safe canonical skill names.')
+        raise ValueError('Catalog must contain twenty-one unique, safe canonical skill names.')
     legacy = {'milestone-loop': 'run', 'i-have-adhd': 'respond',
               **{'caldea-' + name: name for name in names if name not in POST_LEGACY_SKILLS}}
     if (data['legacy'] != legacy

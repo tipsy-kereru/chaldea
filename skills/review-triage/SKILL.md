@@ -1,7 +1,7 @@
 ---
 name: review-triage
 description: "Preserve finding IDs, discovery revisions, conditions, impact, source, and evidence while deciding fixed, false-positive, intended, or approved deferral; never waive blockers or mandatory DoD through deferral."
-metadata: {"version": "0.9.2"}
+metadata: {"version": "0.9.3"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
