@@ -186,6 +186,41 @@ class InstallContract(unittest.TestCase):
         self.run_install(package=package)
         self.assertEqual(before, self.snapshot())
 
+    def install_with_path(self, *extra, elan=False):
+        """Run the installer with PATH stripped of any elan, optionally adding a stub elan."""
+        dirs = [d for d in os.environ.get('PATH', '').split(os.pathsep)
+                if d and not (Path(d) / 'elan').exists()]
+        if elan:
+            stub = self.root / 'stub-bin'
+            stub.mkdir(exist_ok=True)
+            (stub / 'elan').write_bytes(b'#!/bin/sh\nexit 0\n')
+            (stub / 'elan').chmod(0o755)
+            dirs.insert(0, str(stub))
+        if not all(shutil.which(tool, path=os.pathsep.join(dirs)) for tool in ('bash', 'python3')):
+            self.skipTest('elan shares a PATH directory with bash or python3')
+        process = subprocess.run(
+            ['bash', str(ROOT / 'install.sh'), '--project', str(self.project),
+             '--target', 'agents', '--skills-dir', str(self.skills), *extra],
+            capture_output=True, text=True, cwd=self.root,
+            env={**os.environ, 'PATH': os.pathsep.join(dirs)},
+        )
+        return process
+
+    def test_missing_elan_prints_lean_notice_without_installing(self):
+        version = (ROOT / 'VERSION').read_text().strip()
+        notice = ('NOTICE: Lean toolchain manager elan not found on PATH; agents install it per '
+                  f'https://github.com/tipsy-kereru/chaldea/blob/v{version}/docs/install.md#6-lean-toolchain')
+        for extra, code in (((), 0), (('--check',), 0)):
+            with self.subTest(extra=extra):
+                process = self.install_with_path(*extra)
+                self.assertEqual(process.returncode, code, process.stdout + process.stderr)
+                self.assertEqual(process.stdout.splitlines()[-1], notice)
+        self.assertFalse(any(self.root.rglob('elan*')))
+        present = self.install_with_path('--check', elan=True)
+        self.assertEqual(present.returncode, 0, present.stdout + present.stderr)
+        self.assertNotIn('NOTICE', present.stdout)
+        self.assertNotIn('NOTICE', self.install_with_path('--project-state-only').stdout)
+
     def test_full_04_upgrade_retires_only_owned_legacy_files(self):
         previous = self.seed_legacy()
         self.agents.write_bytes(b'user prefix\n' + OLD_START +
@@ -1240,6 +1275,61 @@ class EmittedBlockContract(unittest.TestCase):
         self.assertNotIn(b'Verbose 0.9.1', result)
         verify.managed_block_bytes(result.decode('utf-8'), 'upgraded AGENTS.md')
         self.assertIn(original, [path.read_bytes() for path in self.project.glob('AGENTS.md.bak-*')])
+
+
+class FormalModelSyncContract(unittest.TestCase):
+    """D022: the Lean model must record the hash of the current workflow stateDiagram."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(dir=os.path.realpath(tempfile.gettempdir()))
+        self.addCleanup(self.temp.cleanup)
+        self.package = Path(self.temp.name) / 'package'
+        for relative in (verify.WORKFLOW_DOC, verify.FORMAL_MODEL):
+            (self.package / relative).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / relative, self.package / relative)
+
+    def mutate(self, relative, old, new):
+        # Bytes, not write_text: native Windows text mode would emit CRLF (D021-001).
+        path = self.package / relative
+        text = path.read_bytes().decode('utf-8')
+        self.assertIn(old, text)
+        path.write_bytes(text.replace(old, new, 1).encode('utf-8'))
+        self.assertNotIn(b'\r\n', path.read_bytes())
+
+    def test_current_package_is_in_sync(self):
+        self.assertEqual(verify.check_formal_sync(ROOT), verify.check_formal_sync(self.package))
+
+    def test_changed_diagram_fails(self):
+        self.mutate(verify.WORKFLOW_DOC, 'Repair --> Revalidation: repairs saved',
+                    'Repair --> CompletionDecision: repairs saved')
+        with self.assertRaisesRegex(ValueError, 'Update the model'):
+            verify.check_formal_sync(self.package)
+
+    def test_prose_outside_the_diagram_is_not_covered(self):
+        # The hash ties only the diagram to the model; D022 says prose constants need a separate check.
+        self.mutate(verify.WORKFLOW_DOC, 'Maximum **three rounds including the first verdict**',
+                    'Maximum **five rounds including the first verdict**')
+        self.assertEqual(verify.check_formal_sync(self.package), verify.check_formal_sync(ROOT))
+
+    def test_missing_or_duplicate_recorded_hash_fails(self):
+        digest = verify.check_formal_sync(self.package)
+        line = f'workflow-diagram-sha256: {digest}'
+        self.mutate(verify.FORMAL_MODEL, line, line + '\n' + line)
+        with self.assertRaisesRegex(ValueError, 'Update the model'):
+            verify.check_formal_sync(self.package)
+        self.mutate(verify.FORMAL_MODEL, line + '\n' + line, 'no recorded hash')
+        with self.assertRaisesRegex(ValueError, 'records no workflow'):
+            verify.check_formal_sync(self.package)
+
+    def test_missing_or_duplicate_diagram_fails(self):
+        self.mutate(verify.WORKFLOW_DOC, '```mermaid\nstateDiagram-v2', '```text\nstateDiagram-v2')
+        with self.assertRaisesRegex(ValueError, 'exactly one mermaid stateDiagram-v2'):
+            verify.check_formal_sync(self.package)
+        path = self.package / verify.WORKFLOW_DOC
+        block = '```mermaid\nstateDiagram-v2\n    [*] --> A\n```\n'
+        path.write_bytes(path.read_bytes() + (block * 2).encode('utf-8'))
+        with self.assertRaisesRegex(ValueError, 'exactly one mermaid stateDiagram-v2'):
+            verify.check_formal_sync(self.package)
 
 
 if __name__ == '__main__':

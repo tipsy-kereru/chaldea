@@ -27,3 +27,43 @@ jobs:
         run: python3 scripts/verify.py
       - name: Exercise isolated installation contracts
         run: python3 scripts/test_install.py
+
+  formal:
+    # D022: build the Lean proofs and replay the trace fixtures.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the latest elan release (SHA-256 checked)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, urllib.request
+          request = urllib.request.Request(
+              'https://api.github.com/repos/leanprover/elan/releases/latest',
+              headers={'Authorization': 'Bearer ' + os.environ['GH_TOKEN']} if os.environ.get('GH_TOKEN') else {})
+          release = json.load(urllib.request.urlopen(request))
+          asset = next(a for a in release['assets'] if a['name'] == 'elan-x86_64-unknown-linux-gnu.tar.gz')
+          data = urllib.request.urlopen(asset['browser_download_url']).read()
+          if not asset.get('digest') or asset['digest'] != 'sha256:' + hashlib.sha256(data).hexdigest():
+              raise SystemExit(f"elan {release['tag_name']}: digest missing or mismatched")
+          with open(os.path.join(os.environ['RUNNER_TEMP'], 'elan.tar.gz'), 'wb') as out:
+              out.write(data)
+          print('elan', release['tag_name'], asset['digest'])
+          PY
+          tar -xzf "$RUNNER_TEMP/elan.tar.gz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/elan-init" -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Build proofs and checker, rejecting sorry
+        working-directory: formal
+        run: |
+          set -o pipefail  # the default step shell has no pipefail; keep lake's exit status
+          lake build 2>&1 | tee "$RUNNER_TEMP/lake-build.log"
+          # Lean quotes the word with backticks or single quotes depending on version.
+          if grep -qE "declaration uses [\`']sorry[\`']" "$RUNNER_TEMP/lake-build.log"; then exit 1; fi
+      - name: Replay trace fixtures
+        working-directory: formal
+        run: .lake/build/bin/chaldea-trace fixtures expected.json

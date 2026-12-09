@@ -1,0 +1,83 @@
+{
+ "description": "Three different check failures in a row do not escalate.",
+ "messages": [
+  {
+   "id": 1,
+   "from": "human",
+   "ev": "scopeFixed",
+   "claim": "milestoneSelection"
+  },
+  {
+   "id": 2,
+   "from": "coordinator",
+   "ev": "dodReady",
+   "claim": "development"
+  },
+  {
+   "id": 3,
+   "from": "coordinator",
+   "ev": "observe",
+   "rev": 1,
+   "claim": "development"
+  },
+  {
+   "id": 4,
+   "from": "coordinator",
+   "ev": "observe",
+   "rev": 1,
+   "claim": "verificationGate"
+  },
+  {
+   "id": 5,
+   "from": "coordinator",
+   "ev": "checks",
+   "rev": 1,
+   "failure": 1,
+   "claim": "development"
+  },
+  {
+   "id": 6,
+   "from": "coordinator",
+   "ev": "observe",
+   "rev": 1,
+   "claim": "development"
+  },
+  {
+   "id": 7,
+   "from": "coordinator",
+   "ev": "observe",
+   "rev": 1,
+   "claim": "verificationGate"
+  },
+  {
+   "id": 8,
+   "from": "coordinator",
+   "ev": "checks",
+   "rev": 1,
+   "failure": 2,
+   "claim": "development"
+  },
+  {
+   "id": 9,
+   "from": "coordinator",
+   "ev": "observe",
+   "rev": 1,
+   "claim": "development"
+  },
+  {
+   "id": 10,
+   "from": "coordinator",
+   "ev": "observe",
+   "rev": 1,
+   "claim": "verificationGate"
+  },
+  {
+   "id": 11,
+   "from": "coordinator",
+   "ev": "checks",
+   "rev": 1,
+   "failure": 3,
+   "claim": "development"
+  }
+ ]
+}

@@ -1,0 +1,79 @@
+{
+ "description": "The user grants merge authority; the PASS revision merges.",
+ "messages": [
+  {
+   "id": 1,
+   "from": "human",
+   "ev": "scopeFixed",
+   "claim": "milestoneSelection"
+  },
+  {
+   "id": 2,
+   "from": "coordinator",
+   "ev": "dodReady",
+   "claim": "development"
+  },
+  {
+   "id": 3,
+   "from": "coordinator",
+   "ev": "observe",
+   "rev": 1,
+   "claim": "development"
+  },
+  {
+   "id": 4,
+   "from": "coordinator",
+   "ev": "observe",
+   "rev": 1,
+   "claim": "verificationGate"
+  },
+  {
+   "id": 5,
+   "from": "coordinator",
+   "ev": "checks",
+   "rev": 1,
+   "failure": null,
+   "claim": "delivery"
+  },
+  {
+   "id": 6,
+   "from": "coordinator",
+   "ev": "deliver",
+   "claim": "reviewCycle"
+  },
+  {
+   "id": 7,
+   "from": "reviewer",
+   "ev": "verdict",
+   "round": 1,
+   "rev": 1,
+   "verdict": "pass",
+   "claim": "completionDecision"
+  },
+  {
+   "id": 8,
+   "from": "human",
+   "ev": "grantMerge",
+   "claim": "completionDecision"
+  },
+  {
+   "id": 9,
+   "from": "coordinator",
+   "ev": "merge",
+   "claim": "completionDecision"
+  },
+  {
+   "id": 10,
+   "from": "worker",
+   "ev": "workerDone",
+   "rev": 1,
+   "claim": "completionDecision"
+  },
+  {
+   "id": 11,
+   "from": "coordinator",
+   "ev": "confirmComplete",
+   "claim": "nextMilestone"
+  }
+ ]
+}

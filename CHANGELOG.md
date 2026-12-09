@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased (source, not tagged)
+
+- [D022](docs/DECISIONS.md#d022--lean-as-the-default-formal-methods-tool) approved: Lean is the default formal-methods tool. [`plan`](skills/plan/SKILL.md) requires a Lean model with proofs before implementing a node whose correctness rests on safety invariants of a state machine, protocol, authority rule or concurrency/ordering rule, and records why Lean does not apply otherwise. [`init`](skills/init/SKILL.md) inspects elan and installs or upgrades it to the latest release, and an approved [`update`](skills/update/SKILL.md) upgrade also upgrades it, under the [Lean toolchain procedure](docs/install.md#6-lean-toolchain) (digest-checked, user home only, no per-task approval). `install.sh` prints a `NOTICE` when `elan` is missing and never installs it. The managed block names the Lean exception to its install rule. `route` uses TLA+ `statechart` only on request. D018 is amended.
+- CI job `formal` installs the latest elan (SHA-256 checked), builds the proofs, fails on `sorry` and replays the trace fixtures.
+- [`formal/`](formal/README.md) adds a Lean 4 model of the `chal:run` coordinator with machine-checked safety invariants (completion only on same-revision three-party evidence, merge only with user-granted authority on that revision, reviewer-only verdicts, three-round cap, no round reset within a milestone, fresh observations after a non-PASS verdict) and a `chaldea-trace` checker with 20 fixtures that reports rejected coordinator actions and contradicted phase claims. Six formalization findings (F1–F6) await an owner decision. Lean is not an installation or runtime requirement of Chaldea.
+- `scripts/verify.py` fails when the workflow stateDiagram changes without the model's recorded hash; `scripts/test_install.py` adds 5 `FormalModelSyncContract` tests (4 defect fixtures and the diagram-only scope).
+
 ## 0.9.2 - 2026-12-06 (source, not tagged)
 
 - Prose diet: the always-loaded managed block in `AGENTS.md` and the block `install.sh` writes are now short routing bullets plus the hard boundaries, pointing to `respond`, `verify`, `context`, `run` and the install guide for detail (root block 7,787 → 3,024 UTF-8 bytes; installer snippet 8,167 → 2,888 bytes for the representative skill root). Existing installs pick up the shorter block on the next approved upgrade.

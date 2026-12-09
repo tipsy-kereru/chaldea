@@ -1,0 +1,156 @@
+{
+ "description": "Content changes after a round-3 PASS; no fourth verdict exists.",
+ "messages": [
+  {
+   "id": 1,
+   "from": "human",
+   "ev": "scopeFixed",
+   "claim": "milestoneSelection"
+  },
+  {
+   "id": 2,
+   "from": "coordinator",
+   "ev": "dodReady",
+   "claim": "development"
+  },
+  {
+   "id": 3,
+   "from": "coordinator",
+   "ev": "observe",
+   "rev": 1,
+   "claim": "development"
+  },
+  {
+   "id": 4,
+   "from": "coordinator",
+   "ev": "observe",
+   "rev": 1,
+   "claim": "verificationGate"
+  },
+  {
+   "id": 5,
+   "from": "coordinator",
+   "ev": "checks",
+   "rev": 1,
+   "failure": null,
+   "claim": "delivery"
+  },
+  {
+   "id": 6,
+   "from": "coordinator",
+   "ev": "deliver",
+   "claim": "reviewCycle"
+  },
+  {
+   "id": 7,
+   "from": "reviewer",
+   "ev": "verdict",
+   "round": 1,
+   "rev": 1,
+   "verdict": "requestChanges",
+   "claim": "repair"
+  },
+  {
+   "id": 8,
+   "from": "coordinator",
+   "ev": "observe",
+   "rev": 2,
+   "claim": "repair"
+  },
+  {
+   "id": 9,
+   "from": "coordinator",
+   "ev": "observe",
+   "rev": 2,
+   "claim": "revalidation"
+  },
+  {
+   "id": 10,
+   "from": "coordinator",
+   "ev": "checks",
+   "rev": 2,
+   "failure": null,
+   "claim": "delivery"
+  },
+  {
+   "id": 11,
+   "from": "coordinator",
+   "ev": "deliver",
+   "claim": "reviewCycle"
+  },
+  {
+   "id": 12,
+   "from": "reviewer",
+   "ev": "verdict",
+   "round": 2,
+   "rev": 2,
+   "verdict": "requestChanges",
+   "claim": "repair"
+  },
+  {
+   "id": 13,
+   "from": "coordinator",
+   "ev": "observe",
+   "rev": 3,
+   "claim": "repair"
+  },
+  {
+   "id": 14,
+   "from": "coordinator",
+   "ev": "observe",
+   "rev": 3,
+   "claim": "revalidation"
+  },
+  {
+   "id": 15,
+   "from": "coordinator",
+   "ev": "checks",
+   "rev": 3,
+   "failure": null,
+   "claim": "delivery"
+  },
+  {
+   "id": 16,
+   "from": "coordinator",
+   "ev": "deliver",
+   "claim": "reviewCycle"
+  },
+  {
+   "id": 17,
+   "from": "reviewer",
+   "ev": "verdict",
+   "round": 3,
+   "rev": 3,
+   "verdict": "pass",
+   "claim": "completionDecision"
+  },
+  {
+   "id": 18,
+   "from": "coordinator",
+   "ev": "observe",
+   "rev": 4,
+   "claim": "revalidation"
+  },
+  {
+   "id": 19,
+   "from": "coordinator",
+   "ev": "observe",
+   "rev": 4,
+   "claim": "revalidation"
+  },
+  {
+   "id": 20,
+   "from": "coordinator",
+   "ev": "checks",
+   "rev": 4,
+   "failure": null,
+   "claim": "delivery"
+  },
+  {
+   "id": 21,
+   "from": "coordinator",
+   "ev": "deliver",
+   "claim": "escalation"
+  }
+ ]
+}

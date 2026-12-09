@@ -568,3 +568,78 @@ OMP 18.17.0 used existing model `openai-codex/gpt-6.1-sol` with `--no-session --
   - WSL Ubuntu 24.04.4 LTS (Python 3.13.15, Bash 5.2.21): `PYTHONDONTWRITEBYTECODE=1 python3 scripts/verify.py` exit 0 (30 required deliverables, 329 package relative links, 20 skills, plugin manifests, D021 prose budgets, Bash syntax, diff whitespace, seeded SHA-256); `PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_install.py` exit 0 (`Ran 65 tests`, `OK (skipped=1)`).
 - Residual risks and exclusions: no live A/B/C blind ablation was executed for this release, so this record makes no measured claim that the shorter managed block improves agent performance; remote `v0.9.2` tag publication, home-directory installations (`~/.agents`, `~/.claude`), and PR merge are excluded.
 - How to revert: revert the `0.9.2` commit(s) to restore `9faf96b` (`0.9.1`).
+
+## 2026-12-09 — D022 Lean model of chal:run (PROPOSAL)
+
+- Scope: [D022](DECISIONS.md#d022--lean-as-the-default-formal-methods-tool), branch `tipsy-kereru/chaldea-lean-formal` from `main` `2b2d75c` (`0.9.2`). Adds `formal/`, the D022 diagram-sync lint and its tests; no skill, installer, authority or version change.
+- First commit `455b5be`, native Windows 11 with Lean 4.36.0 (elan, `leanprover/lean4:v4.36.0`): `lake build` exit 0; `#print axioms` showed no `sorryAx`; six mutants each failed `lake build`; `chaldea-trace fixtures expected.json` exit 0 (15 fixtures). WSL Ubuntu 24.04.4 LTS (Python 3.12.3, Bash 5.2.21): `bash -n install.sh` exit 0, `python3 scripts/verify.py` exit 0 (344 package relative links, D022 formal-model diagram sync), `python3 scripts/test_install.py` exit 0 (`Ran 69 tests`, `OK (skipped=1)`). Baseline `2b2d75c` in the same environment: `verify.py` exit 0, `Ran 65 tests`, `OK (skipped=1)`. Two disk observations five seconds apart matched (`455b5be`, clean tree, same `Run.lean` mtime).
+- Review round 1 (independent, read-only) on `455b5be`: REQUEST CHANGES. The reviewer confirmed the proofs, all 15 expected answers and the package checks, and found:
+  - LEAN-R1-1 (major): the checker passed an unauthorized merge, because a rejected coordinator action was not a divergence.
+  - LEAN-R1-2 (major): one observation after REQUEST CHANGES counted as stable, so a save race completed.
+  - LEAN-R1-3 (major): the docs claimed "read-only" verdicts and stage-2/4 coverage, including missing `worker_done`, that the model did not have.
+  - LEAN-R1-4 (minor): any three failures escalated, where the sources say identical failures.
+  - LEAN-R1-5 (minor): no fixture depended on ID deduplication.
+  - LEAN-R1-6 (minor): unknown fixture keys were accepted, and the divergence index was undocumented.
+  - LEAN-R1-7 (minor): the `capped_delivery_escalates` docstring was wrong.
+  - LEAN-R1-8 (minor): the D021-use claim exceeded what the hash lint covers.
+- Fixes: rejected coordinator actions are divergences; a non-PASS verdict, a failed check and a new milestone require two fresh observations (`primed`/`stable`); completion requires a worker report for the same revision; failures count by signature; a duplicated observation fixture; unknown keys rejected and the delivery ID reported; docstring corrected; D022, CHANGELOG and `formal/README.md` narrowed; `FormalModelSyncContract` gains a prose-scope test.
+- Post-fix revalidation, native Windows 11, Lean 4.36.0, in `formal/`:
+  - `lake build`: exit 0 (14 jobs).
+  - `#print axioms` for all 17 theorems (`reachable_inv`, `completion_sound`, `merge_sound`, `round_cap`, `round_resets_only_with_new_milestone`, `authority_only_from_human`, `no_grant_no_merge`, `verdict_needs_reviewer`, `stale_round_ignored`, `stale_revision_ignored`, `worker_done_only_records`, `nonpass_needs_fresh_observations`, `single_observation_not_stable`, `conditional_pass_not_final`, `escalation_reopens`, `capped_delivery_escalates`, `process_idem`): only `propext`, `Quot.sound` and `Classical.choice`; no `sorryAx`.
+  - Mutation run in a scratch copy, one mutant per build. All nine failed `lake build`:
+    - keep the PASS after a content change;
+    - treat CONDITIONAL PASS as final;
+    - let any role grant merge authority;
+    - deliver past the round cap;
+    - accept verdicts from any role or round;
+    - reset the round on escalation in the same milestone;
+    - keep stability after a non-PASS verdict;
+    - complete without the worker report;
+    - treat one observation as stable.
+  - Trace-layer mutant without ID deduplication (its proof stubbed): `duplicate-message` failed (`18 fixtures, 1 failures`).
+  - A fixture with a misspelled `claim` key: exit 1 (`unknown key claimed`).
+  - `.lake/build/bin/chaldea-trace fixtures expected.json`: exit 0 (`18 fixtures, 0 failures`; expected answers written by hand before the run).
+  - Native Windows Python 3.13.15 `test_install.py FormalModelSyncContract`: exit 0 (`Ran 5 tests`).
+  - A temporary edit of the workflow diagram in the worktree made WSL `verify.py` report the D022 FAIL. The file was then restored, and `git diff -- docs/workflow.md` showed no difference.
+- Post-fix package checks, WSL Ubuntu 24.04.4 LTS (Python 3.12.3, Bash 5.2.21), fixed tree on `455b5be`: `bash -n install.sh` exit 0; `python3 scripts/verify.py` exit 0 (30 required deliverables, 345 package relative links, 20 skills, plugin manifests, D021 prose budgets, D022 formal-model diagram sync, Bash syntax, diff whitespace, seeded SHA-256); `python3 scripts/test_install.py` exit 0 (`Ran 70 tests`, `OK (skipped=1)`, including 5 `FormalModelSyncContract` tests).
+- Review round 2 (independent, read-only) on `d4b587a`: CONDITIONAL PASS. All round-1 findings were resolved. The reviewer raised four new minor findings:
+  - LEAN-R2-1: the README claimed fresh observations after a failed check and a new milestone, and worker-only reports. No theorem covered these, and mutants of each rule built.
+  - LEAN-R2-2: the CHANGELOG test count was stale.
+  - LEAN-R2-3: a `checks` message without `failure` was read as a pass.
+  - LEAN-R2-4: the `delayed-save` description overstated what the checker detects.
+- Round-2 fixes:
+  - Theorems `failed_check_needs_fresh_observations`, `new_milestone_needs_fresh_observations` and `only_worker_reports`.
+  - Fixtures `new-milestone-same-revision` and `coordinator-poses-as-worker`.
+  - `checks` requires an explicit `failure` (`null` for a pass).
+  - The CHANGELOG count, the `delayed-save` description and a Limits line on unobserved saves.
+- Post-round-2 revalidation, native Windows 11, Lean 4.36.0:
+  - `lake build`: exit 0.
+  - `#print axioms` for the three new theorems, `completion_sound` and `reachable_inv`: no `sorryAx`.
+  - Mutation run in a scratch copy. The nine earlier mutants plus three new ones each failed `lake build`. The new mutants keep stability after a failed check, keep stability into a new milestone, and let any role record the worker report.
+  - Counting failures without their signature passes the proofs but fails the `different-check-failures` fixture (`20 fixtures, 1 failures`).
+  - A `checks` message without `failure`: exit 1 (`property not found: failure`).
+  - `chaldea-trace fixtures expected.json`: exit 0 (`20 fixtures, 0 failures`; new answers written by hand before the run).
+- Post-round-2 package checks, WSL Ubuntu 24.04.4 LTS (Python 3.12.3, Bash 5.2.21), fixed tree on `d4b587a`: `bash -n install.sh` exit 0; `python3 scripts/verify.py` exit 0 (345 package relative links, D022 formal-model diagram sync); `python3 scripts/test_install.py` exit 0 (`Ran 70 tests`, `OK (skipped=1)`).
+- Residual risks and exclusions: the fixtures are hand-written, not converted from a real Orca or harness log; no CI job builds the Lean project; F1–F6 are undecided; native Windows `verify.py`/`test_install.py` fail on the unchanged baseline too (`bash -n` path handling), so package checks use WSL as in earlier records; push, PR, merge, tag and home installation are excluded.
+- How to revert: drop the branch, or revert its commits to restore `2b2d75c`.
+
+## 2026-12-09 — D022 approved: Lean as the default formal-methods tool
+
+- Scope: [D022](DECISIONS.md#d022--lean-as-the-default-formal-methods-tool) approved on the same branch, on top of `23ee3b9`. The `plan` conditional default, the `init` Lean row and pinned-version exception, `update` reporting and upgrading Lean, the `route` TLA+-on-request note, the managed-block exception in `AGENTS.md` and `install.sh`, the installer `NOTICE`, the [Lean toolchain](install.md#6-lean-toolchain) procedure, the CI job `formal`, and the D018 amendment. No version bump, push, tag or home installation.
+- WSL Ubuntu 24.04.4 LTS (Python 3.12.3, Bash 5.2.21): `bash -n install.sh` exit 0; `scripts/verify.py` PASS (361 links, D021 budgets, D022 sync); `scripts/test_install.py` 71 tests OK (skipped=1), including the new `test_missing_elan_prints_lean_notice_without_installing`.
+- Installer mutants, one at a time, each failed that test: the `lean_notice()` call removed (2 failures); the notice printed even when `elan` is on `PATH` (1 failure).
+- CI job simulation in WSL with a throwaway `HOME`, running the `formal` job's `run` blocks as extracted from `verify.yml`: elan `v4.5.0` installed after its SHA-256 matched the release digest; `lake build` exit 0 (14 jobs); `chaldea-trace` 20 fixtures, 0 failures. The same run found that the first `sorry` check missed Lean 4.36's ``declaration uses `sorry` `` (backticks); the pattern now accepts either quote. With the fixed step on native Windows (Lean 4.36.0), the clean build exits 0 and an added `theorem ciSorryProbe : False := sorry` exits 1. GitHub Actions itself has not run the job, because nothing was pushed.
+- Lean toolchain procedure on native Windows 11: the `elan-x86_64-pc-windows-msvc.zip` asset of `v4.5.0` matched its digest and contains `elan-init.exe`; `elan self update` and `elan toolchain install stable` exit 0 (already `elan 4.5.0`, `leanprover/lean4:v4.36.0`, the latest releases on 2026-12-09).
+- Review round 1 (independent, read-only) on `3c36940`: CONDITIONAL PASS.
+  - LEAN-D1-1 (major): the build step piped `lake build` into `tee` under GitHub's default `bash -e` (no `pipefail`), so a broken proof passed that step. Fixed with `set -o pipefail`. Under `bash -e`, the extracted step now exits 0 on a clean build and 1 both for an added `theorem ciBrokenProbe : (1 : Nat) = 2 := rfl` and for the `sorry` probe.
+  - Minor fixes:
+    - the managed-block exception names the install guide's procedure;
+    - `install.md`'s init steps inspect elan and Lean and name the latest-release exception;
+    - `plan` and D022 trigger on nodes whose correctness rests on safety invariants and ask for non-vacuity evidence (an `example` or a mutant);
+    - the new test skips when stripping elan would also strip `bash` or `python3`;
+    - the link count is corrected;
+    - README says "part of" and names the job.
+  - The `v0.9.2` release-link dependency stays open until a release.
+  - After the fixes, WSL: `bash -n` exit 0; `verify.py` PASS (363 links); `test_install.py` 71 tests OK (skipped=1).
+- Not verified: an agent following the new skill text in a live harness; the installed-skill links point to `v0.9.2/docs/install.md#6-lean-toolchain`, which exists only after a release that includes this change.
+- How to revert: revert this commit to return to the D022 proposal at `23ee3b9`.

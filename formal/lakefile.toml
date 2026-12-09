@@ -1,0 +1,10 @@
+name = "chaldea-formal"
+version = "0.1.0"
+defaultTargets = ["ChaldeaFormal", "chaldea-trace"]
+
+[[lean_lib]]
+name = "ChaldeaFormal"
+
+[[lean_exe]]
+name = "chaldea-trace"
+root = "Main"

@@ -181,6 +181,31 @@ def meta_lints(root, names):
     return errors
 
 
+# D022: the Lean model records the hash of the workflow stateDiagram it formalizes.
+WORKFLOW_DOC = 'docs/workflow.md'
+FORMAL_MODEL = 'formal/ChaldeaFormal/Run.lean'
+
+
+def workflow_diagram_sha256(text):
+    """Return the SHA-256 of the single mermaid stateDiagram-v2 body in the workflow manual."""
+    blocks = re.findall(r'(?ms)^```mermaid\n(stateDiagram-v2\n.*?)^```$', text)
+    if len(blocks) != 1:
+        raise ValueError(f'{WORKFLOW_DOC}: exactly one mermaid stateDiagram-v2 block is required (D022)')
+    return hashlib.sha256(blocks[0].encode('utf-8')).hexdigest()
+
+
+def check_formal_sync(root):
+    """Raise ValueError unless the Lean model records the current workflow diagram hash."""
+    digest = workflow_diagram_sha256((root / WORKFLOW_DOC).read_text(encoding='utf-8'))
+    recorded = re.findall(r'workflow-diagram-sha256: ([0-9a-f]{64})',
+                          (root / FORMAL_MODEL).read_text(encoding='utf-8'))
+    if recorded != [digest]:
+        raise ValueError(f'{FORMAL_MODEL} records {recorded or "no"} workflow-diagram-sha256, but the '
+                         f'{WORKFLOW_DOC} stateDiagram is {digest}. Update the model, its theorems '
+                         'and the recorded hash together (D022).')
+    return digest
+
+
 def skill_catalog():
     data = json.loads((ROOT / 'skills/catalog.json').read_text(encoding='utf-8'))
     if not isinstance(data, dict) or set(data) != {'skills', 'legacy'}:
@@ -279,6 +304,10 @@ def main():
     except (OSError, ValueError, TypeError, AttributeError) as error:
         errors.append(str(error))
     errors += meta_lints(ROOT, names)
+    try:
+        check_formal_sync(ROOT)
+    except (OSError, ValueError) as error:
+        errors.append(str(error))
     if subprocess.run(['bash', '-n', str(ROOT / 'install.sh')], cwd=ROOT).returncode:
         errors.append('bash -n failed')
     if subprocess.run(['git', 'diff', '--check'], cwd=ROOT).returncode:
@@ -312,7 +341,7 @@ def main():
         print('FAIL:', error)
     if errors:
         return 1
-    print(f'PASS: {len(deliverables)} required deliverables (at least 100 characters), {count} package relative links, {len(names)} skill inventory/frontmatter/version/portable links, plugin manifests, D021 prose budgets, Bash syntax, diff whitespace, seeded SHA-256')
+    print(f'PASS: {len(deliverables)} required deliverables (at least 100 characters), {count} package relative links, {len(names)} skill inventory/frontmatter/version/portable links, plugin manifests, D021 prose budgets, D022 formal-model diagram sync, Bash syntax, diff whitespace, seeded SHA-256')
     print('User-supplied temp/ history is excluded from distribution-link checks; seeded references/ hashes remain mandatory.')
     if args.source_links:
         print(f'PASS: {source_count} links relative to original seeded locations; nine recorded local-source hashes match')

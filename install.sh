@@ -69,7 +69,7 @@ Logical chal:<name> resolves to chal-<name>/SKILL.md in this root (chal:run -> c
 - Reviewers are independent and read-only; self-review does not replace review. At most three review rounds, including the first. Completion needs final PASS and required evidence for the same revision.
 - worker_done: per-command exit codes, git diff --stat, committed diff, key-file mtimes, residual risk. Record context_start/context_end per task, not per tool call.
 - ai-memory is default memory; Mnemosyne is optional. Memory is evidence, not authority; without it use repository reports/source. Static MCP calls pass exact workspace/project. Durable writes only on explicit request; never finalize every task or use --all.
-- No secrets or restricted Slack/Onyx material in memory. No unapproved install or change of services, MCP, hooks, providers, browsers or global settings; no unapproved external send.
+- No secrets or restricted Slack/Onyx material in memory. No unapproved install or change of services, MCP, hooks, providers, browsers or global settings (D022 pre-approves elan/Lean only via the install guide's Lean toolchain procedure); no unapproved external send.
 - Automatic merge requires explicit elevated authority; low risk or AI PASS grants none. Send stage-completion and five-minute Slack heartbeats only to approved channels; in groups only the explicitly mentioned app acts.
 <!-- chaldea:end -->
 '''
@@ -512,8 +512,17 @@ def main():
     return 0
 
 
+def lean_notice():
+    # D022: Lean is the default formal tool; the installer detects and guides but never installs it.
+    if not args.project_state_only and shutil.which('elan') is None:
+        print('NOTICE: Lean toolchain manager elan not found on PATH; agents install it per '
+              f'https://github.com/tipsy-kereru/chaldea/blob/v{version}/docs/install.md#6-lean-toolchain')
+
+
 try:
-    sys.exit(main())
+    code = main()
+    lean_notice()
+    sys.exit(code)
 except (OSError, ValueError, UnicodeError) as error:
     print(f'ERROR: {error}', file=sys.stderr)
     sys.exit(2)
