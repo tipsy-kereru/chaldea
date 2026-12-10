@@ -6,7 +6,7 @@ Chaldea is a workflow skill package for coding agents. It connects an approved g
 
 The goal is fewer repeated instructions such as “continue,” not fewer quality checks. **Hands-off means working autonomously within an agreed scope:** the agent proceeds through ready work, while new permissions, unresolved risks, and decisions outside that scope remain explicit gates.
 
-**Source package: 0.11.3.** [VERSION](VERSION) is authoritative. A source version and a version-pinned URL do not prove that the corresponding release tag has been published or that an installed harness has loaded it. See the [changelog](CHANGELOG.md) and [installation guide](docs/install.md#0-version-pinned-installation-and-upgrades).
+**Source package: 0.11.4.** [VERSION](VERSION) is authoritative. A source version and a version-pinned URL do not prove that the corresponding release tag has been published or that an installed harness has loaded it. See the [changelog](CHANGELOG.md) and [installation guide](docs/install.md#0-version-pinned-installation-and-upgrades).
 
 ## Index for agents
 
@@ -116,7 +116,7 @@ A local-only task can finish without creating a commit or PR when the project pe
 | [`chal:review-triage`](skills/review-triage/SKILL.md) | Record the evidence-based disposition of each finding. |
 | [`chal:ci-gate`](skills/ci-gate/SKILL.md) | Check required CI results, missing checks, and stale revisions. |
 | [`chal:risk`](skills/risk/SKILL.md) | Determine content-based risk and required human approvals. |
-| [`chal:recovery`](skills/recovery/SKILL.md) | Define and verify observation, interruption, and recovery conditions. |
+| [`chal:recovery`](skills/recovery/SKILL.md) | Define and verify observation, interruption, recovery conditions, and user-confirmed cleanup of stale sessions/processes from prior runs. |
 | [`chal:review-eval`](skills/review-eval/SKILL.md) | Evaluate review behavior using verified defects, false positives, and normal cases. |
 | [`chal:respond`](skills/respond/SKILL.md) | Produce clear, actionable responses in the user's chosen language and format. |
 | [`chal:update`](skills/update/SKILL.md) | Inspect versions read-only or perform an explicitly authorized pinned upgrade. |
@@ -151,7 +151,7 @@ The default portable root is `~/.agents/skills/`; `--target claude` selects `~/.
 `chal:init` compares the selected source VERSION with both the managed project declaration and actual installed metadata. Successful setup records one line:
 
 ```text
-Chaldea version: 0.11.3
+Chaldea version: 0.11.4
 ```
 
 | Existing declaration | Init behavior |
