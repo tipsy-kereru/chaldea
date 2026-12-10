@@ -1,7 +1,7 @@
 {
   "name": "chal",
   "displayName": "Chaldea",
-  "version": "0.11.2",
+  "version": "0.11.3",
   "description": "Chaldea: a hands-off agentic workflow for development, evaluation and assurance.",
   "author": {"name": "Chaldea contributors"},
   "repository": "https://github.com/tipsy-kereru/chaldea",

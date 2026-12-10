@@ -1,7 +1,7 @@
 ---
 name: optimize
 description: "Improve one approved metric over a bounded series of measured attempts: fix the procedure, repeat the baseline, change one thing per attempt, keep only gains beyond run-to-run variation, and use paper-moon's loop when it is installed."
-metadata: {"version": "0.11.2"}
+metadata: {"version": "0.11.3"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
