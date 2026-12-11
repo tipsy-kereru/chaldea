@@ -1,7 +1,7 @@
 ---
 name: debug
 description: "Narrow observed defects through reproduction conditions, causal hypotheses, and counterevidence; make the smallest root-cause fix and report real regression evidence without speculative defenses or weakened checks."
-metadata: {"version": "0.11.4"}
+metadata: {"version": "0.11.5"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 

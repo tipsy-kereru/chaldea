@@ -1,7 +1,7 @@
 ---
 name: verify
 description: "Collect mandatory project DoD and actual functional, visual, security, and performance evidence at a fixed base/head/dirty identity; distinguish observed PASS from failures, non-execution, and environment limits."
-metadata: {"version": "0.11.4"}
+metadata: {"version": "0.11.5"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
