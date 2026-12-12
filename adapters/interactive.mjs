@@ -46,11 +46,8 @@ export default function interactive(pi, options) {
     const data = { ...roots, session, leaf, branch: leaf, explicit: false };
     if (entry) {
       if (typeof entry.data !== 'string') throw Error('Invalid Chaldea checkpoint');
-      const record = JSON.parse(entry.data);
-      if (record.identity.native_session === session) {
-        data.branch = entry.parentId ?? 'root';
-        data.checkpoint = entry.data;
-      }
+      data.branch = entry.parentId ?? 'root';
+      data.checkpoint = entry.data;
     }
     return data;
   }
@@ -96,10 +93,7 @@ export default function interactive(pi, options) {
     const opened = generation;
     try {
       const data = view(ctx);
-      const input = { ...data, command: line };
-      if (sessionControls === true) {
-        input.event = data.checkpoint ? JSON.parse(data.checkpoint).last_event + 1 : 1;
-      }
+      const input = { ...data, command: line, editable: sessionControls === true };
       let reply = request(binary, input);
       const preview = reply.result.preview;
       if (preview && preview.scope !== 'session') {
@@ -108,7 +102,7 @@ export default function interactive(pi, options) {
       }
       if (reply.checkpoint || preview) {
         pending = true;
-        const change = preview ?? { scope: 'session', command: line, after: reply.result.effective.mode };
+        const change = preview ?? reply.result.change;
         if (!await ctx.ui.confirm('Change Chaldea session?', JSON.stringify(change))) return;
         if (generation !== opened || JSON.stringify(view(ctx)) !== JSON.stringify(data)) {
           throw Error('Session changed during confirmation');

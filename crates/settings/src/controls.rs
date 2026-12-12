@@ -168,11 +168,11 @@ impl Controls {
             let mut next = self.session.clone();
             next.change(key, value.clone())?;
             let effective = snapshot.effective(&next)?;
+            let current = snapshot.effective(&self.session)?;
+            let preview = json!({"scope": target, "target": "current_session", "key": key,
+                "old": self.session.get(key), "new": value,
+                "before": current.get(key), "after": effective.get(key)});
             if value.is_none() {
-                let current = snapshot.effective(&self.session)?;
-                let preview = json!({"scope": target, "target": "current_session", "key": key,
-                    "old": self.session.get(key), "new": null,
-                    "before": current.get(key), "after": effective.get(key)});
                 let Some(access) = confirm(&preview)? else {
                     return Ok(json!({"applied": false, "preview": preview}));
                 };
@@ -186,7 +186,10 @@ impl Controls {
             }
             let changed = self.session != next;
             self.session = next;
-            return Ok(json!({"applied": changed, "scope": target, "effective": effective}));
+            return Ok(
+                json!({"applied": changed, "scope": target, "effective": effective,
+                "change": preview}),
+            );
         }
         let current = snapshot.effective(&self.session)?;
         let edit = snapshot.preview(&self.session, target, key, value)?;

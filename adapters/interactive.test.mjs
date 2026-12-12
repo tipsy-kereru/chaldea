@@ -94,6 +94,43 @@ test('session edits require a fresh dialog; durable operations only preview', as
   assert.equal(status.enforced, null);
 });
 
+test('a set rechecks the displayed inherited value and its source', async t => {
+  const { open, file } = fixture(t);
+  const pi = open('pi');
+  let shown;
+  pi.ctx.ui.confirm = async (_, message) => {
+    shown = JSON.parse(message);
+    writeFileSync(file, '{"version":1,"mode":"off"}');
+    return true;
+  };
+  await pi.call('chal-mode', 'supervised');
+  assert.deepEqual(shown, { scope: 'session', target: 'current_session', key: 'mode',
+    old: null, new: 'supervised', before: { value: 'auto', sources: ['project'] },
+    after: { value: 'supervised', sources: ['session'] } });
+  assert.match(pi.notices.at(-1), /Stale preview/);
+  assert.deepEqual(pi.branch, []);
+});
+
+test('only valid copied history can start clean; damaged latest records block edits', async t => {
+  const { open } = fixture(t);
+  const omp = open('omp');
+  await omp.call('chal-mode', 'off');
+  const event = { systemPrompt: ['base'] };
+  omp.switchTo('fork');
+  assert.match(omp.prepare(event).systemPrompt.at(-1), /Chaldea auto/);
+  const entry = omp.branch.at(-1);
+  const original = JSON.parse(entry.data);
+  for (const damaged of [{ identity: {} }, { ...original, preferences: '{' },
+    { ...original, identity: { ...original.identity, profile: 'another' } }]) {
+    entry.data = JSON.stringify(damaged);
+    assert.equal(omp.prepare(event), undefined);
+    assert.match(omp.notices.at(-1), /Chaldea unavailable/);
+    await omp.call('chal-mode', 'supervised');
+    assert.match(omp.notices.at(-1), /Chaldea unavailable/);
+    assert.deepEqual(omp.branch, [entry]);
+  }
+});
+
 test('no authority from headless, child, read-only or broken inputs', async t => {
   const { open, file } = fixture(t);
   const omp = open('omp', false);
