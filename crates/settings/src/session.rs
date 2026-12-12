@@ -265,6 +265,25 @@ impl Session {
         self.controls.invoke(roots, host, line, confirm)
     }
 
+    fn guidance(&self, roots: Roots<'_>, explicit_or_assigned: bool) -> Result<Option<Guidance>> {
+        self.check_project(roots)?;
+        let view = Snapshot::load(roots)?.effective(self.controls.session())?;
+        let mode = view["mode"].value.as_str().context("missing mode")?;
+        Ok(match mode {
+            "manual" if explicit_or_assigned => Some(Guidance::Manual),
+            "manual" | "off" => None,
+            "auto" => Some(Guidance::Auto),
+            "supervised" => Some(Guidance::Supervised),
+            _ => bail!("unsupported mode"),
+        })
+    }
+
+    /// Render against a fresh host prompt. Preparation can be retried or
+    /// cancelled; it is not a delivery acknowledgement.
+    pub fn prompt_section(&self, roots: Roots<'_>, explicit: bool) -> Result<Option<&'static str>> {
+        Ok(self.guidance(roots, explicit)?.map(Guidance::text))
+    }
+
     /// Call only in an opted-in interactive turn, never a managed headless turn.
     /// The callback must return success only when the host accepted this change.
     pub fn refresh(
@@ -284,15 +303,7 @@ impl Session {
                 ..ContextState::default()
             };
         }
-        let view = Snapshot::load(roots)?.effective(self.controls.session())?;
-        let mode = view["mode"].value.as_str().context("missing mode")?;
-        let next = match mode {
-            "manual" if event.explicit_or_assigned => Some(Guidance::Manual),
-            "manual" | "off" => None,
-            "auto" => Some(Guidance::Auto),
-            "supervised" => Some(Guidance::Supervised),
-            _ => bail!("unsupported mode"),
-        };
+        let next = self.guidance(roots, event.explicit_or_assigned)?;
         let changed = next != self.context.acknowledged;
         if changed {
             let supersedes = event.append_only && self.context.acknowledged.is_some();

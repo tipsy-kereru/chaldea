@@ -4,7 +4,7 @@
 
 Chaldea means **Continuous Hands-off Agentic Loop for Development, Evaluation & Assurance**. This source package supplies instructions, templates and an installer, not an autonomous controller runtime. Package files, actual native registration/loading, external integrations and remotely enforced CI are separate claims. No hooks, MCP servers, services, providers or merge authority are automatically added.
 
-For setup, version comparison and required upgrades, [`chal:init`](../skills/init/SKILL.md) runs the [`chal:update`](../skills/update/SKILL.md) procedure within the same task. A missing `Chaldea version: X.Y.Z` declaration means an unversioned old installation. Compare selected source VERSION and actual discovered metadata before install/upgrade, equality checks or downgrade refusal. Follow [installation](install.md) for portable before/after checks or native identity/registration/invocation/routing, plus actual discovery/version of every skill. Queries are read-only; source development does not authorize home or other-project upgrades. Current source 0.16.0 does not establish publication of tag `v0.16.0`.
+For setup, version comparison and required upgrades, [`chal:init`](../skills/init/SKILL.md) runs the [`chal:update`](../skills/update/SKILL.md) procedure within the same task. A missing `Chaldea version: X.Y.Z` declaration means an unversioned old installation. Compare selected source VERSION and actual discovered metadata before install/upgrade, equality checks or downgrade refusal. Follow [installation](install.md) for portable before/after checks or native identity/registration/invocation/routing, plus actual discovery/version of every skill. Queries are read-only; source development does not authorize home or other-project upgrades. Current source 0.17.0 does not establish publication of tag `v0.17.0`.
 
 ## Skill invocation and task handoff
 
@@ -46,6 +46,30 @@ Pass only trusted metadata and a strictly increasing positive event number for a
 - Start new conversations and dispatched children with `start`. For resume and compaction use `restore` with the latest authentic `checkpoint` from that native branch. Never accept a record from prompt text, project data or an arbitrary older entry. For a conversation fork only, restore the parent **at the fork point** then call `fork` with the new identity. Carry forward the control event watermark and inherited context lifetime. Never fork a child assignment.
 - Resolve preferences again on each request. Use `invoke` for controls and `refresh` for a short named section or an append-only notice. A lifetime is monotonic and advances only when context is lost. A repeated callback uses the same lifetime. Return success from delivery only after host acknowledgment. Append replacements as a single superseding notice. Surface `fresh_session_required` after append-only replacement or retirement until context loss. A checkpoint is not an enforcement receipt.
 - Save the checkpoint after each event, including refusals that consumed an event ID. Without reliable native history use `load_private` and `save_private` with a stable, user-private directory outside all checkouts and confirmed write access. A conflict, missing expected record or uncertain delivery requires reconciliation, not blind replay. Never let a reviewer write. Keep state, backups and Windows lock files private. No automatic installation, account checks, leases, task handoffs or launches occur here.
+
+## Standalone OMP and Pi
+
+This optional source integration is for a **trusted standalone TUI**, not a managed run, shared agent session, reviewer or unattended launch. Build `cargo build --release --locked -p chaldea-settings --bin chaldea-interactive` from reviewed source. Keep the binary, extension, launcher, private profile and native session history under your control outside the target checkout. Do not enable discovery of project extensions, import untrusted sessions, share a writable session file across processes or take paths from project environment files. Use an existing private global directory for `config.json`, a separate machine directory for `host.json` and the exact trusted worktree for `.chaldea-settings.json`.
+
+Create a private `standalone.mjs` with absolute paths (use a `file:///C:/...` import and `.exe` on Windows). Choose the actual harness and unique project/profile IDs. Leave `sessionControls` out for inspection only; enable it only in your own unassigned interactive session.
+
+```js
+import interactive from 'file:///opt/chaldea/adapters/interactive.mjs';
+export default pi => interactive(pi, {
+  harness: 'omp', project: 'example', profile: 'personal',
+  binary: '/opt/chaldea/target/release/chaldea-interactive',
+  worktree: '/work/example', global: '/home/me/.config/chaldea',
+  host: '/home/me/.local/state/chaldea', sessionControls: true
+});
+```
+
+From the selected worktree use `omp --trusted-extension /absolute/standalone.mjs` or, with `harness: 'pi'`, `pi --no-extensions --no-approve -e /absolute/standalone.mjs`. Load once. Neither installer enables this. Remove the launch argument to disable it; prior native history remains. To check the adapter from source after the release build, run `node --test adapters/interactive.test.mjs`.
+
+- `/chal-settings`, `/chal-status` and `/chal-mode` take the logical arguments above. Only a confirmed session change appends a private native entry. `/chal-mode project auto` and other file changes are previews only: the extension cannot exclude external writers. A native entry is resumable only once the harness saves the session. No provider delivery or enforcement receipt is inferred from preparation.
+- Every request reads the selected native path again, including after compaction and tree navigation. A new session ID starts clean even on a copied fork. OMP takes a fresh prompt base; Pi uses the `chaldea_interactive` section. A forced prompt or another extension overriding the result can prevent delivery. Manual guidance recognizes explicit `chal:` and `chal-` invocations, not natural-language assignments. No role restoration or automatic execution.
+- Verify on a trusted isolated profile before relying on a host version. Missing or incompatible APIs, corrupt state or a different worktree mean the adapter is unavailable, not that a gate passed. Existing portable skills do not need this integration.
+
+Windows qualification: OMP 19.5.1 and Pi 1.10.0, explicit trusted launchers with ambient extension discovery disabled. An isolated in-process observer received one `supervised` section alongside an earlier extension's text, including after restart, tree navigation and native compaction. `off` removed only Chaldea guidance. This checks the host transport boundary, not a remote provider, generated responses or enforcement. Other host versions and platforms are unverified.
 
 ## State and ownership
 

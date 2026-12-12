@@ -181,4 +181,23 @@ theorem failure_retries_after_compact (e : Checkpoint) (n : Nat) (m : Mode)
 example : restore (some 2) ⟨2, some .off, 5, 1, none⟩ =
     some ⟨2, some .off, 5, 1, none⟩ := by decide
 
+-- A native dialog can outlive its originating branch or extension instance.
+structure NativeView where
+  generation : Nat
+  session : Nat
+  leaf : Nat
+  deriving DecidableEq
+
+def appendOverride (opened current : NativeView) (interactive editable confirmed : Bool) : Bool :=
+  interactive && editable && confirmed && decide (opened = current)
+
+theorem append_requires_current_control (a b : NativeView) (i e c : Bool)
+    (h : appendOverride a b i e c = true) :
+    a = b ∧ i = true ∧ e = true ∧ c = true := by
+  simp [appendOverride] at h
+  exact ⟨h.2, h.1.1.1, h.1.1.2, h.1.2⟩
+
+example : appendOverride ⟨1, 2, 3⟩ ⟨1, 2, 3⟩ true true true = true := by decide
+example : appendOverride ⟨1, 2, 3⟩ ⟨2, 2, 3⟩ true true true = false := by decide
+
 end Chaldea.Settings

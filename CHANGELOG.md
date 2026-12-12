@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.17.0 - 2026-12-12
+
+- Add an opt-in standalone OMP/Pi extension. Inspect preferences, confirm branch-local mode changes and compose guidance with other extensions. Durable edits remain previews. No hooks, providers, user files or harness permissions are installed or changed automatically.
+
 ## 0.16.0 - 2026-12-12
 
 - Restore explicit preferences and replay protection only for the exact conversation branch. Fork from a selected checkpoint, isolate dispatched children and refresh guidance after genuine context loss. Hosts can keep validated native records or use private storage outside the checkout. No assignment or permission is recovered from a checkpoint.
