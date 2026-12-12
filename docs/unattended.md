@@ -75,6 +75,8 @@ Initial admission precedes scheduling a fresh worker. Already prepared actions, 
 
 An interrupted supervisor or uncertain child exit can leave a reservation (`role.roleCap.heavyCap.supervisorPID.nonce`). Never infer exit from age or a PID alone. Stop admissions, reconcile the owning run, confirm all associated processes exited and obtain operator approval before removing **only** the identified empty slot directory. If ownership is unclear, keep it and investigate. Never remove the shared lock, clear the ledger or override a pending decision to force progress.
 
+Each supervised DoD command also owns an empty `dod-<worktree hash>` directory in the external state directory from spawn through confirmed exit. A replacement manager waits even if the host has spare capacity. A crash may leave this marker without a live manager; apply the same exit confirmation and explicit cleanup approval as for a host reservation. Retry only after reconciling side effects. Worktree mutations stop subsequent commands and count as a failed check.
+
 ## Host restart and OS service note
 
 Chaldea never registers background daemons or OS services automatically. To survive terminal or host restarts on a single machine, invoke `chaldea-runtime resume --run-id <run_id> ...` manually or under a user-configured supervisor (`launchd`, `systemd --user`, or Windows Task Scheduler) pointing at the same external `--state-dir`. Each invocation acquires the next monotonic `owner_epoch`, reconciles any unknown actions, and advances only ready work within approved budgets.

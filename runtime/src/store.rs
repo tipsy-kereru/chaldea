@@ -327,14 +327,26 @@ fn run(conn: &Connection, id: &str) -> Result<RunRecord> {
         .ok_or_else(|| InvariantViolationError(format!("Unknown run_id: {id}")))?)
 }
 
+fn verification_marker(state: &Path, run: &RunRecord) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    let path = &run.worktree_path;
+    #[cfg(windows)]
+    let path = path.to_ascii_lowercase();
+    state.join(format!("dod-{:x}", Sha256::digest(path.as_bytes())))
+}
+
 // Outbox confirmation precedes disk observation. Only the attempt receipt ends a review,
 // even when cancellation or a manager restart has stopped scheduling the run.
 fn worktree_conflict(
+    state: &Path,
     conn: &Connection,
     run: &RunRecord,
     kind: ActionKind,
     tid: i64,
 ) -> Result<Option<String>> {
+    if verification_marker(state, run).try_exists()? {
+        return Ok(Some("Worktree has an in-flight DoD command".into()));
+    }
     let mut occupants = conn.prepare(
         "SELECT run_id,worktree_path,active_writer_attempt_id FROM runs
          WHERE active_writer_attempt_id IS NOT NULL
@@ -890,14 +902,15 @@ impl StateStore {
         })
     }
 
-    pub(crate) fn launch_dod<T>(
+    pub(crate) fn launch_dod(
         &self,
         id: &str,
         epoch: i64,
         tid: i64,
         rev: &str,
-        spawn: impl FnOnce() -> T,
-    ) -> Result<T> {
+        permit: &mut crate::resources::Permit,
+        cmd: &mut std::process::Command,
+    ) -> Result<std::io::Result<std::process::Child>> {
         self.mutate(id, Some(epoch), |conn, run| {
             ensure!(launch_allowed(&run), "Run stopped before DoD");
             let current = task(conn, id, tid)?;
@@ -906,7 +919,8 @@ impl StateStore {
                 "Reported candidate changed before DoD"
             );
             ensure!(
-                worktree_conflict(conn, &run, ActionKind::WorkerTurn, tid)?.is_none(),
+                worktree_conflict(&self.state_dir, conn, &run, ActionKind::WorkerTurn, tid)?
+                    .is_none(),
                 "Worktree occupied before DoD"
             );
             let disk = crate::disk_gate::snapshot_worktree(Path::new(&run.worktree_path))?;
@@ -914,7 +928,13 @@ impl StateStore {
                 disk.git_ok && disk.rev_id == rev,
                 "Worktree changed before DoD"
             );
-            Ok(spawn())
+            // Commit-independent: even a rollback or dead manager cannot free a live child.
+            permit.protect_verification(verification_marker(&self.state_dir, &run))?;
+            let child = cmd.spawn();
+            if child.is_ok() {
+                permit.started();
+            }
+            Ok(child)
         })
     }
 
@@ -924,7 +944,7 @@ impl StateStore {
         kind: ActionKind,
         tid: i64,
     ) -> Result<bool> {
-        Ok(worktree_conflict(&self.connect()?, run, kind, tid)?.is_some())
+        Ok(worktree_conflict(&self.state_dir, &self.connect()?, run, kind, tid)?.is_some())
     }
 
     pub fn dispatch_action(
@@ -999,7 +1019,7 @@ impl StateStore {
             };
             ensure!(role == expected, InvariantViolationError(format!("{} requires role {expected}", act.kind)));
             if act.kind != ActionKind::CoordinatorTurn {
-                if let Some(reason) = worktree_conflict(conn, &run, act.kind, tid)? {
+                if let Some(reason) = worktree_conflict(&self.state_dir,conn, &run, act.kind, tid)? {
                     return Err(InvariantViolationError(reason).into());
                 }
             }

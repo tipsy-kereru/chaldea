@@ -1049,16 +1049,21 @@ impl<'a> TaskGate<'a> {
                     self.epoch,
                     self.task.task_id,
                     &after.rev_id,
-                    || {
-                        let child = cmd.spawn();
-                        if child.is_ok() {
-                            permit.started();
-                        }
-                        child
-                    },
+                    permit,
+                    cmd,
                 )
             },
         );
+        let post = snapshot_worktree(root)?;
+        if !post.git_ok || post.rev_id != after.rev_id {
+            let (count, escalated) = self.failure("dod-mutated-worktree")?;
+            return Ok(format!(
+                "DoD command mutated worktree ({} -> {}); count={count}, escalated={}",
+                after.rev_id,
+                post.rev_id,
+                flag(escalated)
+            ));
+        }
         let dod = match dod {
             Ok(dod) => dod,
             Err(error) => {
@@ -1078,16 +1083,6 @@ impl<'a> TaskGate<'a> {
                 "DoD failed on task {} (sig={}, consecutive={count}, escalated={})",
                 self.task.task_id,
                 sig.unwrap_or("None"),
-                flag(escalated)
-            ));
-        }
-        let post = snapshot_worktree(root)?;
-        if !post.git_ok || post.rev_id != after.rev_id {
-            let (count, escalated) = self.failure("dod-mutated-worktree")?;
-            return Ok(format!(
-                "DoD command mutated worktree ({} -> {}); count={count}, escalated={}",
-                after.rev_id,
-                post.rev_id,
                 flag(escalated)
             ));
         }
@@ -1671,13 +1666,84 @@ mod tests {
                     }
                     Ok(Permit::default())
                 },
-                |cmd, _| f.store.launch_dod(stop, 1, 1, &rev, || cmd.spawn()),
+                |cmd, permit| f.store.launch_dod(stop, 1, 1, &rev, permit, cmd),
             );
             assert!(result.is_err());
             assert!(!f._dir.path().join("unauthorized").exists());
             assert_eq!(f.store.list_outbox(stop)?.len(), 1);
         }
         Ok(())
+    }
+
+    #[test]
+    fn takeover_waits_for_running_dod_even_when_host_has_a_spare_slot() -> Result<()> {
+        let f = Fixture::new()?;
+        let host = f._dir.path().join("host");
+        let global = f._dir.path().join("global");
+        fs::create_dir(&host)?;
+        fs::create_dir(&global)?;
+        fs::write(
+            host.join("host.json"),
+            r#"{"version":1,"max_heavy_jobs":2}"#,
+        )?;
+        let id = "inflight";
+        let run = f.store.create_run(
+            id,
+            &f.repo,
+            &f.repo,
+            &snapshot_worktree(&f.repo)?.rev_id,
+            &[calc_task()],
+            2,
+            2.0,
+            "first",
+            Some((&global, &host)),
+        )?;
+        let attempt = f.interrupted_worker(id, None)?;
+        f.store
+            .reconcile_action(id, 1, attempt.action_id, Some(true), 0.0)?;
+        fs::write(
+            f.repo.join("calc.rs"),
+            "pub const fn add(a:i32,b:i32)->i32 {a+b}\n",
+        )?;
+        let rev = snapshot_worktree(&f.repo)?.rev_id;
+        let task = f.store.get_task(id, 1)?;
+        let mut gate = TaskGate::new(&f.store, 1, &task, "worker");
+        gate.attempt_id = attempt.attempt_id;
+        gate.worker_exited(&rev, true)?;
+        f.store.begin_verification(id, 1, 1, &rev)?;
+        let (_, limits) = preferences(&f.store, &run)?;
+        let mut permit = Permit::reserve(limits.as_ref(), "dod")?;
+        let mut command = git_command();
+        command
+            .current_dir(&f.repo)
+            .args(["hash-object", "--stdin"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null());
+        let mut child = f
+            .store
+            .launch_dod(id, 1, 1, &rev, &mut permit, &mut command)??;
+        let mut next = f.supervisor(
+            policy(),
+            [
+                script("claude", |_| panic!("duplicate worker")),
+                script("codex", pass),
+            ],
+        );
+        let epoch = next.resume_and_reconcile(id, "second")?.epoch;
+        let result = next.step_once(id, epoch);
+        let live = child.try_wait()?.is_none();
+        drop(child.stdin.take());
+        assert!(child.wait()?.success());
+        permit.finished();
+        drop(permit);
+        assert!(live && !result?.progressed);
+        assert!(!f._dir.path().join("calc.rmeta").exists());
+        assert_eq!(f.store.list_outbox(id)?.len(), 1);
+        next.run_until_idle(id, epoch, 4)?;
+        let run = f.store.get_run(id)?;
+        assert_eq!((run.status, run.turns_used), (RunStatus::Completed, 2));
+        assert!(f._dir.path().join("calc.rmeta").is_file());
+        f.review(id)
     }
 
     #[test]
@@ -2926,16 +2992,29 @@ mod tests {
                 .map(String::from)
                 .collect(),
         );
+        spec.dod_commands
+            .push(vec!["git".into(), "init".into(), "../must-not-run".into()]);
         f.start(id, &[spec], 4, 2.0)?;
-        f.supervisor(policy(), [script("claude", fix)])
-            .step_once(id, 1)?;
-        let task = f.store.get_task(id, 1)?;
-        assert_eq!(
-            task.last_failure_sig.as_deref(),
-            Some("dod-mutated-worktree")
-        );
-        assert_eq!(task.status, TaskStatus::Ready);
-        assert_eq!(f.store.list_outbox(id)?.len(), 1);
+        let mut sup = f.supervisor(policy(), [script("claude", fix)]);
+        for count in 1..=3 {
+            sup.step_once(id, 1)?;
+            let task = f.store.get_task(id, 1)?;
+            assert_eq!(
+                task.last_failure_sig.as_deref(),
+                Some("dod-mutated-worktree")
+            );
+            assert_eq!(task.consecutive_failures, count);
+            if count < 3 {
+                assert_eq!(task.status, TaskStatus::Ready);
+            }
+            assert!(!f._dir.path().join("must-not-run").exists());
+        }
+        f.decision(id, "new_scope_decision")?;
+        assert!(f
+            .store
+            .list_outbox(id)?
+            .iter()
+            .all(|a| a.kind == ActionKind::WorkerTurn));
         Ok(())
     }
 

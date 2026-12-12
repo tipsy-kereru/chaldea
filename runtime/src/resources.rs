@@ -132,6 +132,7 @@ impl Drop for Guard {
 #[derive(Default)]
 pub(crate) struct Permit {
     slot: Option<PathBuf>,
+    verification: Option<PathBuf>,
     running: bool,
 }
 
@@ -189,6 +190,7 @@ impl Permit {
         fs::create_dir(&slot)?;
         Ok(Self {
             slot: Some(slot),
+            verification: None,
             running: false,
         })
     }
@@ -206,6 +208,12 @@ impl Permit {
         Ok(())
     }
 
+    pub fn protect_verification(&mut self, path: PathBuf) -> Result<()> {
+        fs::create_dir(&path).context("Cannot reserve worktree for verification")?;
+        self.verification = Some(path);
+        Ok(())
+    }
+
     pub fn started(&mut self) {
         self.running = true;
     }
@@ -216,6 +224,13 @@ impl Permit {
 
 impl Drop for Permit {
     fn drop(&mut self) {
+        if !self.running {
+            if let Some(path) = &self.verification {
+                if let Err(error) = fs::remove_dir(path) {
+                    eprintln!("Verification reservation not released: {error}");
+                }
+            }
+        }
         if let Some(slot) = &self.slot {
             if !self.running {
                 if let Ok(_guard) = Guard::lock(slot.parent().unwrap()) {

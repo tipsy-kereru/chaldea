@@ -403,4 +403,13 @@ theorem denied_after_wait (active : Bool) (owner expected reported disk : Nat)
 example : verifyLaunch true 3 3 9 9 = true := by decide
 example : verifyLaunch true 4 3 9 9 = false := by decide
 
+-- Takeover changes the epoch, not the worktree's in-flight reservation.
+def mayRetry (occupied active : Bool) (epoch owner candidate disk : Nat) : Bool :=
+  !occupied && verifyLaunch active owner epoch candidate disk
+
+theorem takeover_waits (active : Bool) (e owner c d : Nat) :
+    mayRetry true active e owner c d = false := by simp [mayRetry]
+
+example : mayRetry false true 4 4 9 9 = true := by decide
+
 end Chaldea.Settings
