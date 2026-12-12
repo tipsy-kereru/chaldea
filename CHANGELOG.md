@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.18.0 - 2026-12-12
+
+- Add optional standalone Claude Code command hooks for session start, resume, compaction, submitted turns and isolated children. Repeated events do not repeat unchanged guidance. Submitted text never saves a preference or confers authority. No automatic hook registration.
+
 ## 0.17.0 - 2026-12-12
 
 - Add an opt-in standalone OMP/Pi extension. Inspect preferences, confirm branch-local mode changes and compose guidance with other extensions. Durable edits remain previews. No hooks, providers, user files or harness permissions are installed or changed automatically.

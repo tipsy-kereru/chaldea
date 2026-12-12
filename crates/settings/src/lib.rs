@@ -29,6 +29,7 @@
 //! roots throughout save. If it cannot establish this, allow previews only.
 //! Filesystem rename is not a compare-and-swap against independent writers.
 pub mod controls;
+pub mod hooks;
 mod schema;
 pub mod session;
 mod storage;

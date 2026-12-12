@@ -57,7 +57,7 @@ impl Identity {
         Ok(())
     }
 
-    fn private_path(&self, root: &Path) -> Result<PathBuf> {
+    pub(crate) fn private_path(&self, root: &Path) -> Result<PathBuf> {
         self.validate()?;
         ensure!(root.is_absolute(), "private root must be absolute");
         let tree = self.worktree.canonicalize()?;
@@ -73,20 +73,27 @@ impl Identity {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Guidance {
+pub(crate) enum Guidance {
     Manual,
     Auto,
     Supervised,
 }
 
 impl Guidance {
-    fn text(self) -> &'static str {
+    pub(crate) fn text(self) -> &'static str {
         match self {
             Self::Manual => "Chaldea manual: use only the explicit request or trusted assignment. No new authority.",
             Self::Auto => "Chaldea auto: route relevant requests to the narrowest skill. Explanations remain read-only. No new authority.",
             Self::Supervised => "Chaldea supervised: reuse the coordinator for approved work. Never launch or resume without authority.",
         }
     }
+}
+
+pub(crate) const RETIREMENT: &str =
+    "Retire prior automatic Chaldea guidance. Existing rules, assignments and gates still apply.";
+
+pub(crate) fn replacement(text: &str) -> String {
+    format!("Supersede the previous Chaldea guidance section only. Keep existing rules, assignments and gates. {text}")
 }
 
 /// A new lifetime means the host actually lost previous context. Repeated
@@ -265,7 +272,11 @@ impl Session {
         self.controls.invoke(roots, host, line, confirm)
     }
 
-    fn guidance(&self, roots: Roots<'_>, explicit_or_assigned: bool) -> Result<Option<Guidance>> {
+    pub(crate) fn guidance(
+        &self,
+        roots: Roots<'_>,
+        explicit_or_assigned: bool,
+    ) -> Result<Option<Guidance>> {
         self.check_project(roots)?;
         let view = Snapshot::load(roots)?.effective(self.controls.session())?;
         let mode = view["mode"].value.as_str().context("missing mode")?;
@@ -308,12 +319,11 @@ impl Session {
         if changed {
             let supersedes = event.append_only && self.context.acknowledged.is_some();
             let action = match next {
-                Some(section) if supersedes => Delivery::AppendReplacement(format!(
-                    "Supersede the previous Chaldea guidance section only. Keep existing rules, assignments and gates. {}",
-                    section.text()
-                )),
+                Some(section) if supersedes => {
+                    Delivery::AppendReplacement(replacement(section.text()))
+                }
                 Some(section) => Delivery::Set(section.text()),
-                None if event.append_only => Delivery::AppendRetirement("Retire prior automatic Chaldea guidance. Existing rules, assignments and gates still apply."),
+                None if event.append_only => Delivery::AppendRetirement(RETIREMENT),
                 None => Delivery::Remove,
             };
             deliver(action)?;

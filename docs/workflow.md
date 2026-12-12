@@ -4,7 +4,7 @@
 
 Chaldea means **Continuous Hands-off Agentic Loop for Development, Evaluation & Assurance**. This source package supplies instructions, templates and an installer, not an autonomous controller runtime. Package files, actual native registration/loading, external integrations and remotely enforced CI are separate claims. No hooks, MCP servers, services, providers or merge authority are automatically added.
 
-For setup, version comparison and required upgrades, [`chal:init`](../skills/init/SKILL.md) runs the [`chal:update`](../skills/update/SKILL.md) procedure within the same task. A missing `Chaldea version: X.Y.Z` declaration means an unversioned old installation. Compare selected source VERSION and actual discovered metadata before install/upgrade, equality checks or downgrade refusal. Follow [installation](install.md) for portable before/after checks or native identity/registration/invocation/routing, plus actual discovery/version of every skill. Queries are read-only; source development does not authorize home or other-project upgrades. Current source 0.17.0 does not establish publication of tag `v0.17.0`.
+For setup, version comparison and required upgrades, [`chal:init`](../skills/init/SKILL.md) runs the [`chal:update`](../skills/update/SKILL.md) procedure within the same task. A missing `Chaldea version: X.Y.Z` declaration means an unversioned old installation. Compare selected source VERSION and actual discovered metadata before install/upgrade, equality checks or downgrade refusal. Follow [installation](install.md) for portable before/after checks or native identity/registration/invocation/routing, plus actual discovery/version of every skill. Queries are read-only; source development does not authorize home or other-project upgrades. Current source 0.18.0 does not establish publication of tag `v0.18.0`.
 
 ## Skill invocation and task handoff
 
@@ -70,6 +70,34 @@ From the selected worktree use `omp --trusted-extension /absolute/standalone.mjs
 - Verify on a trusted isolated profile before relying on a host version. Missing or incompatible APIs, corrupt state or a different worktree mean the adapter is unavailable, not that a gate passed. Existing portable skills do not need this integration.
 
 Windows qualification: OMP 19.5.1 and Pi 1.10.0, explicit trusted launchers with ambient extension discovery disabled. An isolated in-process observer received one `supervised` section alongside an earlier extension's text, including after restart, tree navigation and native compaction. `off` removed only Chaldea guidance. This checks the host transport boundary, not a remote provider, generated responses or enforcement. Other host versions and platforms are unverified.
+
+## Standalone Claude Code
+
+The optional `chaldea-claude` binary maps [Claude Code command hooks](https://code.claude.com/docs/en/hooks) to `additionalContext`. Build with `cargo build --locked --release -p chaldea-settings --bin chaldea-claude`. Use only in your own trusted, standalone interactive session. Do not register globally, in project settings, in a plugin, under `--agent` or for managed/headless execution. A hook cannot distinguish all non-human prompt sources or verify a dispatch. Keep portable skills for explicit commands.
+
+For an approved launch only, pass `claude --settings /absolute/private/launch.json` from the exact worktree. Use the following command entry under **each** of `SessionStart`, `UserPromptSubmit` and `SubagentStart` in that file. Use the real absolute executable path (`.exe` on Windows), native absolute directory spellings, stable project ID and profile ID. Use exec form with `args`, never a shell string or a path supplied by the project.
+
+```json
+{
+  "type": "command",
+  "command": "/opt/chaldea/target/release/chaldea-claude",
+  "args": ["/work/example", "/private/global", "/private/machine", "/private/emissions", "example", "personal"]
+}
+```
+
+To create the launch file from that command object saved as `command.json`, run the following in a private directory with a new destination:
+
+```sh
+jq '{hooks: ( . as $cmd | ["SessionStart","UserPromptSubmit","SubagentStart"] | map({key: ., value: [{hooks: [$cmd]}]}) | from_entries )}' command.json > launch.json
+```
+
+All three events are required. Use the same settings roots as OMP/Pi and an existing dedicated private emission directory outside every checkout. Serialize events and keep other writers out. The launcher, history and state directory must be trusted. Remove the launch option to disable the adapter.
+
+- Session start and compaction refresh lost guidance. Resume keeps the previous emission; a fork or unknown resume supersedes potentially retained reminders. A compact callback needs a distinct `prompt_id` per context loss. The main session and each `agent_id` have separate journals. A child gets only a fixed restriction, never a parent's role, controls or assignment.
+- Submitted turns re-read settings. A leading `chal:` or `/chal:` can request manual guidance but never changes a setting. A change supersedes previous guidance; turning it off retires it once. Start a fresh conversation to remove earlier reminders completely. Warnings use `systemMessage`, not model instructions.
+- Journals contain identity and emission bookkeeping, not prompt content, secrets or approval. They record stdout, **not** provider receipt. A missing start, corrupt journal, interrupted output or unsupported payload makes guidance unavailable. Stop dependent actions, preserve the journal and its backups, and reconcile the actual context; if uncertain use a new session ID. Do not delete a live journal to retry. Claude may continue without optional guidance; no hook enforces a gate.
+
+Windows qualification: Claude Code 2.1.332, `--restricted --strict-mcp-config` with an isolated trusted worktree, private launch settings and a loopback-only observer. Startup, submitted changes, `SubagentStart`, `/compact`, `--continue` and `/clear` reached the native hooks. Only child guidance reached the test subagent. Remote models, other versions, other platforms and dispatch enforcement are unverified.
 
 ## State and ownership
 

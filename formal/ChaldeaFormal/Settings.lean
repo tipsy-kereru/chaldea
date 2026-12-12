@@ -200,4 +200,33 @@ theorem append_requires_current_control (a b : NativeView) (i e c : Bool)
 example : appendOverride ⟨1, 2, 3⟩ ⟨1, 2, 3⟩ true true true = true := by decide
 example : appendOverride ⟨1, 2, 3⟩ ⟨2, 2, 3⟩ true true true = false := by decide
 
+-- Hook output is an emission, never an acknowledgement or a grant.
+structure Emission where
+  guidance : Option Mode
+  compact : Option Nat
+  deriving DecidableEq
+
+def emit (prior : Emission) (compact : Option Nat) (guidance : Option Mode) :
+    Emission × Bool :=
+  let lost := compact.isSome && decide (compact ≠ prior.compact)
+  (⟨guidance, compact.or prior.compact⟩,
+   if lost then guidance.isSome else decide (prior.guidance ≠ guidance))
+
+theorem repeated_hook_silent (j : Emission) (c : Option Nat) (s : Option Mode) :
+    (emit (emit j c s).1 c s).2 = false := by
+  cases c <;> simp [emit, Option.or]
+
+theorem compact_restores (j : Emission) (id : Nat) (m : Mode)
+    (fresh : some id ≠ j.compact) : (emit j (some id) (some m)).2 = true := by
+  simp [emit, fresh]
+
+def recordFor (parent child : Emission) (isChild : Bool) : Emission :=
+  if isChild then child else parent
+
+theorem no_parent_inheritance (a b child : Emission) :
+    recordFor a child true = recordFor b child true := by rfl
+
+example : emit ⟨some .auto, none⟩ (some 1) (some .auto) =
+    (⟨some .auto, some 1⟩, true) := by decide
+
 end Chaldea.Settings
