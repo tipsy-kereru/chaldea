@@ -1,5 +1,5 @@
 //! Logical controls for a trusted host, not a parser for arbitrary prompt events.
-use crate::{Document, Roots, Scope, Snapshot, WriteAccess};
+use crate::{resolve, Document, Preview, Roots, Scope, Snapshot, WriteAccess};
 use anyhow::{bail, ensure, Context, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -60,6 +60,22 @@ fn scope(name: &str) -> Result<Scope> {
         "host" => Ok(Scope::Host),
         _ => bail!("unknown settings scope"),
     }
+}
+
+// Show the edited baseline as well as this session's possibly masked result.
+// A user default must not inherit from the currently open project.
+fn baseline(edit: &Preview<'_>) -> Result<Value> {
+    let global = Document::empty(Scope::Global);
+    let project = Document::empty(Scope::Project);
+    let host = Document::empty(Scope::Host);
+    let (g, p, h) = match edit.scope() {
+        Scope::Global => (&edit.after, &project, &host),
+        Scope::Project => (&edit.snapshot.global.document, &edit.after, &host),
+        Scope::Host => (&global, &project, &edit.after),
+        Scope::Session => unreachable!("session overrides are not persistent previews"),
+    };
+    let mut view = resolve(g, p, &Document::empty(Scope::Session), h, true)?;
+    Ok(json!(view.remove(edit.key())))
 }
 
 impl Controls {
@@ -176,7 +192,8 @@ impl Controls {
         let edit = snapshot.preview(&self.session, target, key, value)?;
         let preview = json!({"scope": target, "target": edit.path(), "key": key,
             "old": edit.old(), "new": edit.new_value(),
-            "before": current.get(key), "after": edit.effective().get(key)});
+            "before": current.get(key), "after": edit.effective().get(key),
+            "scope_after": baseline(&edit)?});
         let Some(access) = confirm(&preview)? else {
             return Ok(json!({"applied": false, "preview": preview}));
         };

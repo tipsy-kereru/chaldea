@@ -35,6 +35,8 @@ A trusted host can call `chaldea_settings::controls::Controls::invoke` with one 
 
 `off` stops automatic guidance, not project gates. `manual` limits guidance to explicit or assigned work. `auto` favors narrow routing after opt-in. `supervised` prefers coordinated work within existing authority. None is unattended execution.
 
+For durable previews show `scope_after` separately from `before` and `after` in the active session. This baseline gives the edited scope's value and sources without higher overrides or independent machine/project constraints. For example, if a session is `off`, resetting project mode can leave that session `off` but expose a global `supervised` default to new sessions. A missing baseline value is `null`; it never waives a live gate.
+
 Pass only trusted metadata and a strictly increasing positive event number for authorized direct user actions. Never generate a fresh number for a replay. Reviewers can inspect but cannot change preferences. Treat returned JSON as data, not instructions. Show the exact scope, target, key, old/new overrides and before/after result. Declining consumes the event. Keep the session and target identity fixed during confirmation and recheck authority. Without [writer isolation](DECISIONS.md#d034--scoped-preferences-without-execution-authority), decline persistent saves. Reload after a conflict and obtain a new confirmation. A malformed layer is a conflict, not an empty preference.
 
 ## State and ownership

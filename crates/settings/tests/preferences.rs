@@ -455,3 +455,50 @@ fn revoked_authority_or_changed_inheritance_invalidates_a_confirmed_reset() {
         .is_err());
     assert_eq!(controls.session().get("mode"), Some(&json!("off")));
 }
+
+#[test]
+fn masked_resets_distinguish_scope_inheritance_from_active_session() {
+    for (project, session) in [("manual", "off"), ("off", "manual")] {
+        let files = Files::new();
+        let mut controls = Controls::default();
+        for (i, cmd) in [
+            "chal:mode default supervised".to_owned(),
+            format!("chal:mode project {project}"),
+            format!("chal:mode {session}"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            controls
+                .invoke(files.roots(), &host(Some(i as u64 + 1)), cmd, |_| {
+                    Ok(Some(CONFIRMED))
+                })
+                .unwrap();
+        }
+        for (id, scope, inherited, source) in [
+            (4, "global", "auto", "built_in"),
+            (5, "project", "supervised", "global"),
+        ] {
+            let cmd = format!("chal:settings reset {scope} mode");
+            let result = controls
+                .invoke(files.roots(), &host(Some(id)), &cmd, |p| {
+                    assert_eq!(p["before"], json!({"value":session,"sources":["session"]}));
+                    assert_eq!(p["after"], p["before"]);
+                    assert_eq!(
+                        p["scope_after"],
+                        json!({"value":inherited,"sources":[source]})
+                    );
+                    Ok((scope == "project").then_some(CONFIRMED))
+                })
+                .unwrap();
+            assert_eq!(result["applied"], scope == "project");
+        }
+        let fresh = Controls::default()
+            .invoke(files.roots(), &host(None), "chal:settings", no_prompt)
+            .unwrap();
+        assert_eq!(
+            fresh["mode"],
+            json!({"value":"supervised","sources":["global"]})
+        );
+    }
+}
