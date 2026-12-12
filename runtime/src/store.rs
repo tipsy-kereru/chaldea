@@ -327,7 +327,7 @@ fn run(conn: &Connection, id: &str) -> Result<RunRecord> {
         .ok_or_else(|| InvariantViolationError(format!("Unknown run_id: {id}")))?)
 }
 
-fn verification_marker(state: &Path, run: &RunRecord) -> PathBuf {
+pub(crate) fn verification_marker(state: &Path, run: &RunRecord) -> PathBuf {
     use sha2::{Digest, Sha256};
     let path = &run.worktree_path;
     #[cfg(windows)]

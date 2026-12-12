@@ -1039,6 +1039,7 @@ impl<'a> TaskGate<'a> {
             root,
             &self.task.dod_commands,
             Duration::from_secs(300),
+            Some(&after.rev_id),
             || {
                 let (_, limits) = preferences(self.store, &run)?;
                 Permit::reserve(limits.as_ref(), "dod")
@@ -1054,16 +1055,6 @@ impl<'a> TaskGate<'a> {
                 )
             },
         );
-        let post = snapshot_worktree(root)?;
-        if !post.git_ok || post.rev_id != after.rev_id {
-            let (count, escalated) = self.failure("dod-mutated-worktree")?;
-            return Ok(format!(
-                "DoD command mutated worktree ({} -> {}); count={count}, escalated={}",
-                after.rev_id,
-                post.rev_id,
-                flag(escalated)
-            ));
-        }
         let dod = match dod {
             Ok(dod) => dod,
             Err(error) => {
@@ -1085,6 +1076,17 @@ impl<'a> TaskGate<'a> {
                 sig.unwrap_or("None"),
                 flag(escalated)
             ));
+        }
+        if self.task.dod_commands.is_empty() {
+            let disk = snapshot_worktree(root)?;
+            if !disk.git_ok || disk.rev_id != after.rev_id {
+                self.block(
+                    "candidate_changed",
+                    &after.rev_id,
+                    "Worktree changed before review",
+                )?;
+                return Ok("Blocked stale review candidate".into());
+            }
         }
         if !self.requirements_met(&after.rev_id)? {
             return Ok("Settings blocked review scheduling".into());
@@ -1559,7 +1561,7 @@ mod tests {
 
     #[test]
     fn dod_retry_preserves_report_after_normal_exit_and_recovery() -> Result<()> {
-        for scenario in ["normal", "restart", "changed"] {
+        for scenario in ["normal", "restart", "changed", "marker", "concurrent"] {
             let f = Fixture::new()?;
             let peer = Fixture::new()?;
             let host = f._dir.path().join("host");
@@ -1586,7 +1588,9 @@ mod tests {
             start(&f)?;
             let other = start(&peer)?;
             let (_, limits) = preferences(&peer.store, &other)?;
-            let occupied = Permit::reserve(limits.as_ref(), "worker")?;
+            let occupied = (scenario != "marker")
+                .then(|| Permit::reserve(limits.as_ref(), "worker"))
+                .transpose()?;
             let report = f.store.state_dir.join("worker.json");
             let attempt = f.interrupted_worker(scenario, report.to_str())?;
             fs::write(
@@ -1602,20 +1606,49 @@ mod tests {
             )?;
             let worker = script("claude", |_| panic!("retried paid worker"));
             let mut sup = f.supervisor(policy(), [worker, script("codex", pass)]);
-            let epoch = if scenario == "normal" {
+            let epoch = if matches!(scenario, "normal" | "marker" | "concurrent") {
                 f.store
                     .reconcile_action(scenario, 1, attempt.action_id, Some(true), 0.0)?;
                 let task = f.store.get_task(scenario, 1)?;
-                let mut gate = TaskGate::new(&f.store, 1, &task, "worker");
+                let mut store = f.store.clone();
+                if scenario == "marker" {
+                    // Keep SQLite writable but make creation of the marker fail on every OS.
+                    store.state_dir.push("missing-parent");
+                }
+                let mut gate = TaskGate::new(&store, 1, &task, "worker");
                 gate.attempt_id = attempt.attempt_id;
                 gate.worker_exited(&disk.rev_id, true)?;
                 gate.attempt_id = 0;
-                gate.verify_and_enqueue_review(&f.repo, &disk, true)?;
+                if scenario == "concurrent" {
+                    f.store.begin_verification(scenario, 1, 1, &disk.rev_id)?;
+                    f.start("writer", &[calc_task()], 2, 2.0)?;
+                    let writer = f.interrupted_worker("writer", None)?;
+                    let path = f.repo.join("calc.rs");
+                    let saved = fs::read(&path)?;
+                    fs::write(&path, "temporary peer edit")?;
+                    gate.verify_and_enqueue_review(&f.repo, &disk, true)?;
+                    fs::write(path, saved)?;
+                    f.store
+                        .reconcile_action("writer", 1, writer.action_id, Some(true), 0.0)?;
+                    let task = f.store.get_task("writer", 1)?;
+                    let mut peer = TaskGate::new(&f.store, 1, &task, "worker");
+                    peer.attempt_id = writer.attempt_id;
+                    peer.worker_exited(&disk.rev_id, false)?;
+                } else {
+                    gate.verify_and_enqueue_review(&f.repo, &disk, true)?;
+                }
                 1
             } else {
                 sup.resume_and_reconcile(scenario, "next")?.epoch
             };
-            f.decision(scenario, "verification_resources")?;
+            let denial = f.decision(scenario, "verification_resources")?;
+            if scenario == "marker" {
+                assert!(denial
+                    .reason
+                    .contains("Cannot reserve worktree for verification"));
+            }
+            assert_eq!(f.store.get_task(scenario, 1)?.consecutive_failures, 0);
+            assert_eq!(f.store.get_run(scenario)?.turns_used, 1);
             assert!(!f._dir.path().join("calc.rmeta").exists());
             assert_eq!(f.store.list_outbox(scenario)?.len(), 1);
             drop(occupied);
@@ -1658,6 +1691,7 @@ mod tests {
                 &f.repo,
                 &commands,
                 Duration::from_secs(5),
+                Some(&rev),
                 || {
                     if stop == "cancel" {
                         f.store.cancel_run(stop)?;
@@ -1730,12 +1764,16 @@ mod tests {
             ],
         );
         let epoch = next.resume_and_reconcile(id, "second")?.epoch;
+        let status = || crate::orca_bridge::observe_run_snapshot(&f.store, id, false, None);
         let result = next.step_once(id, epoch);
         let live = child.try_wait()?.is_none();
         drop(child.stdin.take());
         assert!(child.wait()?.success());
         permit.finished();
+        assert_eq!(status()?["waiting_reason"], "verification_hold");
+        assert!(!next.step_once(id, epoch)?.progressed);
         drop(permit);
+        assert_eq!(status()?["waiting_reason"], "ready");
         assert!(live && !result?.progressed);
         assert!(!f._dir.path().join("calc.rmeta").exists());
         assert_eq!(f.store.list_outbox(id)?.len(), 1);
@@ -1762,6 +1800,7 @@ mod tests {
             dir.path(),
             &commands,
             Duration::from_secs(5),
+            None,
             || {
                 count += 1;
                 ensure!(count == 1, "capacity unavailable");

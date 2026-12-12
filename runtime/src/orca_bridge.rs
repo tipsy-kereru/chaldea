@@ -176,6 +176,11 @@ pub fn observe_run_snapshot(
             let ids: Vec<_> = held.iter().map(|a| a.action_id).collect();
             format!("reconcile_hold:{ids:?}")
         }
+        RunStatus::Active
+            if crate::store::verification_marker(&store.state_dir, &run).try_exists()? =>
+        {
+            "verification_hold".into()
+        }
         RunStatus::Active => {
             if let Some(a) = &worker {
                 format!("worker_running:task={},attempt={}", a.task_id, a.attempt_id)

@@ -412,4 +412,31 @@ theorem takeover_waits (active : Bool) (e owner c d : Nat) :
 
 example : mayRetry false true 4 4 9 9 = true := by decide
 
+-- Only observations made under the command's reservation can count against it.
+inductive Audit where
+  | retry | failure | verified
+  deriving DecidableEq
+
+def audit (admitted held passed : Bool) (candidate disk : Nat) : Audit :=
+  if admitted && held then
+    if passed && candidate == disk then .verified else .failure
+  else .retry
+
+theorem denial_preserves_retry (admitted held passed : Bool) (candidate disk : Nat)
+    (denied : admitted = false ∨ held = false) :
+    audit admitted held passed candidate disk = .retry := by
+  rcases denied with h | h <;> simp [audit, h]
+
+theorem audited_revision (admitted held passed : Bool) (candidate disk : Nat)
+    (ok : audit admitted held passed candidate disk = .verified) :
+    admitted ∧ held ∧ passed ∧ candidate = disk := by
+  unfold audit at ok
+  split at ok
+  · split at ok <;> simp_all
+  · contradiction
+
+example : audit true true true 7 8 = .failure := by decide
+example : audit true true true 7 7 = .verified := by decide
+example : audit false false false 7 8 = .retry := by decide
+
 end Chaldea.Settings

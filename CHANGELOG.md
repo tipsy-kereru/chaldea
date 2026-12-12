@@ -3,6 +3,7 @@
 ## 0.22.0 - 2026-12-13
 
 - Enforce shared host and project resource limits for opted-in unattended turns and DoD commands. Unconfirmed exits retain their reservations until reconciled.
+- Report verification holds and retry denied verification without charging another worker. Check for mutations before releasing each command's reservation.
 
 ## 0.21.0 - 2026-12-13
 
