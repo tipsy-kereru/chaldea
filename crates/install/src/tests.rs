@@ -11,6 +11,8 @@ mod python;
 mod state;
 mod transaction;
 
+const FUTURE: &str = "999.0.0";
+
 // No test event, environment switch, or alternate move implementation is linked into the binary.
 pub enum Event<'a> {
     Home,

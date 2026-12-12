@@ -18,6 +18,7 @@ while IFS= read -r path; do
     cp -P "$path" "$stage/$name/$path"
     [[ -f "$stage/$name/$path" && ! -L "$stage/$name/$path" ]]
 done < "$stage/inputs"
+chmod +x "$stage/$name/install.sh"
 for binary in chaldea-install chaldea-runtime; do
     [[ -f "target/release/$binary$suffix" && ! -L "target/release/$binary$suffix" ]]
 done

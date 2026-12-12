@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.0 - 2026-12-12
 
 - Replace the Python package verifier, installer, unattended runtime, tests and experiments with Rust workspace crates. `bash install.sh` uses a prebuilt installer or a local release build; it no longer invokes Python. See [installation](docs/install.md#new-installation-or-explicitly-requested-package-upgrade) for prerequisites.
 - Keep the runtime optional and its existing SQLite state format. Use `chaldea-runtime` instead of `python3 -m chaldea_runtime`. The [runtime guide](docs/unattended.md) covers switching and offline verification.

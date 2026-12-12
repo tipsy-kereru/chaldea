@@ -197,15 +197,15 @@ fn upgrade_declares_selected_package_not_previous_version() {
     f.install();
     let previous = read(&f.agents);
     let next = f.package_copy("next-version");
-    write(next.join("VERSION"), "0.13.0\n");
+    write(next.join("VERSION"), format!("{FUTURE}\n"));
     for name in names() {
-        change_version(&next.join(format!("skills/{name}/SKILL.md")), "0.13.0");
+        change_version(&next.join(format!("skills/{name}/SKILL.md")), FUTURE);
     }
     f.invoke(&next, &["--check"], 1, false);
     assert_eq!(read(&f.agents), previous);
     f.invoke(&next, &[], 0, false);
     f.invoke(&next, &["--check"], 0, false);
-    assert_version(&f.agents, "0.13.0");
+    assert_version(&f.agents, FUTURE);
     assert!(backups(&f.agents).contains(&previous));
     let before = f.snapshot();
     f.invoke(&next, &[], 0, false);
@@ -577,14 +577,14 @@ fn newer_declared_or_installed_versions_never_downgrade() {
         (OLD_START, OLD_END, "Caldea version:"),
         (OLD_START, OLD_END, "Caldea 버전:"),
     ] {
-        write(&f.agents, format!("{first}\n{label} 0.13.0\n{last}\n"));
+        write(&f.agents, format!("{first}\n{label} {FUTURE}\n{last}\n"));
         f.preflight_refused();
         assert!(!f.skills.exists());
     }
     for label in ["패키지 버전:", "패키지 소스 버전:"] {
         write(
             &f.agents,
-            format!("{OLD_START}\n{label} 0.13.0. 설명 문장\n{OLD_END}\n"),
+            format!("{OLD_START}\n{label} {FUTURE}. 설명 문장\n{OLD_END}\n"),
         );
         f.preflight_refused();
         assert!(!f.skills.exists());
@@ -596,7 +596,7 @@ fn newer_declared_or_installed_versions_never_downgrade() {
         ("milestone-loop", OLD_OWNER),
     ] {
         let path = f.skills.join(name).join("SKILL.md");
-        write(&path, legacy(name, "0.13.0", owner));
+        write(&path, legacy(name, FUTURE, owner));
         f.preflight_refused();
         assert!(!f.agents.exists());
         unlink(path);

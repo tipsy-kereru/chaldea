@@ -214,8 +214,8 @@ fn state_only_conflicts_and_newer_declarations_never_write() {
     let f = Fixture::new();
     write(f.project.join(".caldea"), "original state");
     for declaration in [
-        format!("{START}\nChaldea version: 0.13.0\n{END}"),
-        format!("{OLD_START}\nCaldea version: 0.13.0\n{OLD_END}"),
+        format!("{START}\nChaldea version: {FUTURE}\n{END}"),
+        format!("{OLD_START}\nCaldea version: {FUTURE}\n{OLD_END}"),
         format!("{START}\nChaldea version: invalid\n{END}"),
         format!("{START}\n{OLD_END}"),
     ] {
