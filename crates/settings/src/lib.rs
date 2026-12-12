@@ -53,9 +53,9 @@ struct Layer {
 }
 
 impl Layer {
-    fn load(scope: Scope, path: PathBuf) -> Result<Self> {
+    fn load(reads: &mut storage::ReadSet, scope: Scope, path: PathBuf) -> Result<Self> {
         ensure!(path.is_absolute(), "settings root must be absolute");
-        let original = storage::read(&path)?;
+        let original = reads.read(&path)?;
         let document = match &original {
             Some(bytes) => Document::parse(scope, bytes)
                 .with_context(|| format!("invalid {scope:?} settings at {}", path.display()))?,
@@ -78,14 +78,17 @@ pub struct Snapshot {
 
 impl Snapshot {
     pub fn load(roots: Roots<'_>) -> Result<Self> {
-        Ok(Self {
-            global: Layer::load(Scope::Global, roots.global.join("config.json"))?,
+        let mut reads = storage::ReadSet::default();
+        let snapshot = Self {
+            global: Layer::load(&mut reads, Scope::Global, roots.global.join("config.json"))?,
             project: roots
                 .project
-                .map(|p| Layer::load(Scope::Project, p.join(".chaldea-settings.json")))
+                .map(|p| Layer::load(&mut reads, Scope::Project, p.join(".chaldea-settings.json")))
                 .transpose()?,
-            host: Layer::load(Scope::Host, roots.host.join("host.json"))?,
-        })
+            host: Layer::load(&mut reads, Scope::Host, roots.host.join("host.json"))?,
+        };
+        reads.finish()?;
+        Ok(snapshot)
     }
 
     fn layers(&self) -> impl Iterator<Item = (Scope, &Layer)> {

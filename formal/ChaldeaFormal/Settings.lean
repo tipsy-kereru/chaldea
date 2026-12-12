@@ -69,4 +69,24 @@ example : (save resetProject initial).project = 0 := by decide
 example : (save resetProject {initial with personal := 0}).project = 1 := by decide
 example : resolve none (some .supervised) (some .auto) true = .supervised := by decide
 
+-- A read either holds a shared lock or observes no writer marker. The first
+-- writer must publish a permanent marker before changing an unlocked layer.
+structure ReadFence where
+  shared : Bool
+  appeared : Bool
+  writes : Nat
+  excluded : shared = true → writes = 0
+  announced : shared = false → writes ≠ 0 → appeared = true
+
+theorem accepted_read_is_stable (f : ReadFence) (ok : f.appeared = false) :
+    f.writes = 0 := by
+  cases h : f.shared with
+  | true => exact f.excluded h
+  | false =>
+    apply Classical.byContradiction
+    intro changed
+    exact Bool.false_ne_true (ok.symm.trans (f.announced h changed))
+
+example : ReadFence := ⟨false, true, 2, by simp, by simp⟩
+
 end Chaldea.Settings

@@ -18,6 +18,51 @@ pub(crate) fn read(path: &Path) -> Result<Option<Vec<u8>>> {
     dir.read(name)
 }
 
+/// Hold shared locks through the last layer read. A read-only client must
+/// not create a missing directory or Windows lock file. Cooperating writers
+/// never remove either marker, so a final absence check also catches ABA.
+#[derive(Default)]
+pub(crate) struct ReadSet {
+    held: Vec<File>,
+    absent: Vec<std::path::PathBuf>,
+}
+
+fn reader_lock(path: &Path) -> Result<Option<File>> {
+    let (parent, _name) = split(path)?;
+    let Some(dir) = optional(Directory::pin(parent))? else {
+        return Ok(None);
+    };
+    #[cfg(unix)]
+    let file = dir.fd;
+    #[cfg(windows)]
+    let file = {
+        let Some(file) = optional(dir.open(&format!("{_name}.lock")))? else {
+            return Ok(None);
+        };
+        ensure!(checked_len(&file)? == 0, "occupied settings lock");
+        file
+    };
+    file.try_lock_shared()?;
+    Ok(Some(file))
+}
+
+impl ReadSet {
+    pub fn read(&mut self, path: &Path) -> Result<Option<Vec<u8>>> {
+        match reader_lock(path)? {
+            Some(lock) => self.held.push(lock),
+            None => self.absent.push(path.to_owned()),
+        }
+        read(path)
+    }
+
+    pub fn finish(self) -> Result<()> {
+        for path in &self.absent {
+            ensure!(reader_lock(path)?.is_none(), "settings changed during read");
+        }
+        Ok(())
+    }
+}
+
 pub(crate) struct Locked<'a> {
     pub path: &'a Path,
     dir: Directory<'a>,
@@ -671,6 +716,78 @@ mod tests {
         assert!(staged.publish("occupied", false).is_err());
         assert_eq!(fs::read(path).unwrap(), b"original");
         assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn interrupted_read_cannot_lose_a_gate_transferred_between_scopes() {
+        use crate::{Document, Roots, Scope, Snapshot, WriteAccess};
+        let (_g, global) = fixture();
+        let (_p, project) = fixture();
+        let (_h, host) = fixture();
+        let personal = global.join("config.json");
+        let shared = project.join(".chaldea-settings.json");
+        let extra = br#"{"version":1,"required_gates":["security"]}"#;
+        fs::write(&shared, extra).unwrap();
+        let roots = Roots {
+            global: &global,
+            project: Some(&project),
+            host: &host,
+        };
+        let session = Document::empty(Scope::Session);
+        let access = WriteAccess {
+            authorized_control: true,
+            reviewer: false,
+            trusted_target: true,
+            confirmed: true,
+            coordinated_writers: true,
+        };
+        let mut reading = ReadSet::default();
+        assert_eq!(reading.read(&personal).unwrap(), None);
+        let original = Snapshot::load(roots).unwrap();
+        let add = original
+            .preview(
+                &session,
+                Scope::Global,
+                "required_gates",
+                Some(serde_json::json!(["security"])),
+            )
+            .unwrap();
+        // Unix pins the existing directory. Windows has no marker until the
+        // first write, so allow the complete transfer and reject the torn read.
+        #[cfg(unix)]
+        {
+            assert!(add.save(access, &session).is_err());
+            assert_eq!(
+                reading.read(&shared).unwrap().as_deref(),
+                Some(extra.as_slice())
+            );
+            reading.finish().unwrap();
+        }
+        #[cfg(windows)]
+        {
+            assert!(add.save(access, &session).unwrap());
+            let updated = Snapshot::load(roots).unwrap();
+            let reset = updated
+                .preview(&session, Scope::Project, "required_gates", None)
+                .unwrap();
+            assert!(reset.save(access, &session).unwrap());
+            let bytes = reading.read(&shared).unwrap().unwrap();
+            assert_eq!(
+                Document::parse(Scope::Project, &bytes)
+                    .unwrap()
+                    .get("required_gates"),
+                None
+            );
+            assert!(reading.finish().is_err());
+        }
+        let actual = Snapshot::load(roots).unwrap().effective(&session).unwrap();
+        assert!(actual["required_gates"]
+            .value
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("security")));
+        let _writer = lock(&personal).unwrap();
+        assert!(Snapshot::load(roots).is_err());
     }
 
     #[test]
