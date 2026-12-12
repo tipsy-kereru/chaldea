@@ -121,4 +121,45 @@ theorem no_replay (last : Nat) (c : Control) :
 example : accept 0 ⟨1, true, false, true, true⟩ = (1, true) := by decide
 example : accept 0 ⟨1, true, false, true, false⟩ = (1, false) := by decide
 
+-- A checkpoint stores preferences and delivery bookkeeping, never authority.
+structure Checkpoint where
+  identity : Nat
+  preference : Option Mode
+  cursor : Nat
+  lifetime : Nat
+  acknowledged : Option Mode
+  deriving DecidableEq
+
+def restore (identity : Option Nat) (entry : Checkpoint) : Option Checkpoint :=
+  if identity = some entry.identity then some entry else none
+
+theorem exact_only (key : Option Nat) (entry : Checkpoint)
+    (h : restore key entry ≠ none) : key = some entry.identity := by
+  unfold restore at h
+  split at h <;> simp_all
+
+theorem ambiguous_never_restored (entry : Checkpoint) : restore none entry = none := by
+  simp [restore]
+
+def acknowledge (entry : Checkpoint) (epoch : Nat) (mode : Option Mode) (ok : Bool) : Checkpoint :=
+  if ok ∧ entry.lifetime ≤ epoch then
+    {entry with lifetime := epoch, acknowledged := mode}
+  else entry
+
+theorem duplicate_ack (e : Checkpoint) (n : Nat) (m : Option Mode) (ok : Bool) :
+    acknowledge (acknowledge e n m ok) n m ok = acknowledge e n m ok := by
+  unfold acknowledge
+  split <;> simp_all
+
+theorem stale_ack (e : Checkpoint) (n : Nat) (m : Option Mode) (h : n < e.lifetime) :
+    acknowledge e n m true = e := by simp [acknowledge, Nat.not_le.mpr h]
+
+theorem unchanged_cursor (e : Checkpoint) (n : Nat) (m : Option Mode) (ok : Bool) :
+    (acknowledge e n m ok).cursor = e.cursor := by
+  unfold acknowledge
+  split <;> rfl
+
+example : restore (some 2) ⟨2, some .off, 5, 1, none⟩ =
+    some ⟨2, some .off, 5, 1, none⟩ := by decide
+
 end Chaldea.Settings

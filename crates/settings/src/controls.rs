@@ -39,8 +39,8 @@ pub struct Host<'a> {
 
 /// One instance per exact conversation branch, never shared by child agents.
 pub struct Controls {
-    session: Document,
-    last_event: u64,
+    pub(crate) session: Document,
+    pub(crate) last_event: u64,
 }
 
 impl Default for Controls {

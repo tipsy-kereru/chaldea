@@ -30,6 +30,7 @@
 //! Filesystem rename is not a compare-and-swap against independent writers.
 pub mod controls;
 mod schema;
+pub mod session;
 mod storage;
 
 pub use schema::*;

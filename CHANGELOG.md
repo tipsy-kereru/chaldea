@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.16.0 - 2026-12-12
+
+- Restore explicit preferences and replay protection only for the exact conversation branch. Fork from a selected checkpoint, isolate dispatched children and refresh guidance after genuine context loss. Hosts can keep validated native records or use private storage outside the checkout. No assignment or permission is recovered from a checkpoint.
+
 ## 0.15.0 - 2026-12-12
 
 - Add host-neutral `chal:settings`, `chal:mode` and `chal:status` operations. Preview resets and durable changes before confirmation, reject duplicate control events and distinguish configured settings from delivery and enforcement evidence. No hooks or native commands are installed.
