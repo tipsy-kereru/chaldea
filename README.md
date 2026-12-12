@@ -123,11 +123,13 @@ A local-only task can finish without creating a commit or PR when the project pe
 
 ## Installation
 
-Portable installation requires **Bash 3.2+, Python 3.9+, and an existing target project**. Git and remote access are needed for pinned checkouts and authorized repository operations. Native plugin requirements depend on the selected harness.
+Portable installation requires **Bash 3.2+, the matching `chaldea-install` executable, and an existing target project**. Use the [platform archive or build from source](docs/install.md#new-installation-or-explicitly-requested-package-upgrade). Neither Rust nor Python is required on a host using a prebuilt archive. Git and remote access are needed for pinned checkouts and authorized repository operations. Native plugin requirements depend on the selected harness.
 
 For a published release, resolve a stable remote tag and read that checkout's instructions before installing. The following commands demonstrate an **explicitly approved portable installation from the current local source**, not publication or native activation:
 
 ```bash
+# Source checkout only, before using the read-only installer:
+cargo build --release --locked -p chaldea-install
 bash install.sh --version
 bash install.sh --project /absolute/project --target agents --skills-dir /absolute/approved/skills --check
 bash install.sh --project /absolute/project --target agents --skills-dir /absolute/approved/skills
@@ -177,12 +179,21 @@ Native-plugin-only setup can use `bash install.sh --project <approved-project> -
 - [Decisions](docs/DECISIONS.md) and [verification records](docs/VERIFICATION.md): recorded authority, actual outcomes, and unverified boundaries.
 - [Roadmap](docs/ROADMAP.md) and [research notes](docs/00-research.md): trust progression and source provenance.
 - [Formal model](formal/README.md) (D022): Lean, Chaldea's default formal-methods tool, proves part of the `chal:run` safety invariants and drives a trace checker; the CI job `formal` builds it; not part of the installed package. [Lean toolchain](docs/install.md#6-lean-toolchain) covers agent install and upgrade.
-- [Unattended runtime (optional)](docs/unattended.md) (D032): opt-in single-host Python 3.9+/SQLite run manager (`runtime/chaldea_runtime/`) with Lean-proved fencing/outbox invariants (`formal/ChaldeaFormal/Runtime.lean`), pre-verified Codex/Claude role permissions, consolidated decision gates, and read-only Orca observation; not bundled by `install.sh`.
+- [Unattended runtime (optional)](docs/unattended.md) (D032): opt-in single-host Rust/SQLite run manager (`runtime/src/`) with Lean-proved fencing/outbox invariants (`formal/ChaldeaFormal/Runtime.lean`), harness permission checks, consolidated decision gates, and read-only Orca observation; not bundled by `install.sh`.
 
 ```bash
 bash -n install.sh
-python3 scripts/verify.py
-python3 scripts/test_install.py
+cargo run --locked -p chaldea-verify
+cargo test --workspace --locked
+```
+
+To replay supervisor traces and build a platform archive:
+
+```bash
+(cd formal && lake build)
+cargo run --locked -p chaldea-runtime --bin chaldea-experiments -- --mode subprocess-cli --stability-seconds 0.05
+cargo build --release --workspace --locked
+bash scripts/package.sh
 ```
 
 Package verification checks skill inventory, metadata, links, manifests, Bash syntax, whitespace, and seeded-source SHA-256 values. Installation checks exercise isolated upgrades, backups, idempotence, read-only behavior, rollback, and conflicts. These results do not establish native invocation, remote merge enforcement, external-service success, or uninterrupted autonomous operation.

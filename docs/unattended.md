@@ -1,6 +1,6 @@
 # Optional single-host unattended orchestration runtime (Issue #9 / D032)
 
-This document defines the responsibility split, code contracts, and operating rules for Chaldea's **optional** single-host unattended run manager (`runtime/chaldea_runtime/`). Like [`formal/`](../formal/README.md), it is an opt-in source component and is **not** installed or started automatically by [`install.sh`](../install.sh).
+This document defines the responsibility split, code contracts, and operating rules for Chaldea's **optional** single-host unattended run manager (`runtime/src/`). Like [`formal/`](../formal/README.md), it is an opt-in component and is **not** installed or started automatically by [`install.sh`](../install.sh).
 
 ## Four-layer responsibility split
 
@@ -8,8 +8,8 @@ This document defines the responsibility split, code contracts, and operating ru
 |---|---|---|---|
 | **1. Rules & workflow contract** | [`skills/run/SKILL.md`](../skills/run/SKILL.md), [`skills/recovery/SKILL.md`](../skills/recovery/SKILL.md), [`docs/workflow.md`](workflow.md), [`docs/DECISIONS.md`](DECISIONS.md) | 3-round review cap, same-revision three-party completion, independent read-only reviewer, authority boundaries, opt-in unattended contract, consolidated decision reporting | Process supervision, SQLite I/O, hardcoded harness CLI flags (D028), implicit authority grants |
 | **2. Formal safety model** | [`formal/ChaldeaFormal/Run.lean`](../formal/ChaldeaFormal/Run.lean), [`formal/ChaldeaFormal/Runtime.lean`](../formal/ChaldeaFormal/Runtime.lean), [`formal/ChaldeaFormal/RuntimeTrace.lean`](../formal/ChaldeaFormal/RuntimeTrace.lean) | Machine-checked proofs of coordinator and unattended-runtime invariants (monotonic lease epoch, single-writer exclusion, receive-before-ACK atomicity, unknown-outcome hold, budget/cancel stop, permission isolation, Orca decoupling) and trace replay (`chaldea-trace`) | OS processes, disk I/O, CLI invocation |
-| **3. Run manager core (code)** | `runtime/chaldea_runtime/` (`store.py`, `scheduler.py`, `decisions.py`, `disk_gate.py`, `process_fence.py`, `supervisor.py`, `trace_export.py`) | External SQLite WAL persistence outside the worktree, transactional receive+outbox commit before ACK, lease fencing (`owner_epoch`), single-target PID exit checks, 5s two-observation disk gate, D025 `allowed_paths` check, F3 failure signatures, budget/cancel enforcement, consolidated decision queue | Writing code or issuing review verdicts (LLM roles), auto-merging, editing global harness configs |
-| **4. Harness adapters & Orca observer** | `runtime/chaldea_runtime/adapters/`, `runtime/chaldea_runtime/orca_bridge.py`, `runtime/chaldea_runtime/cli.py` | Pre-assignment read-only capability preflight, non-interactive `claude` / `codex` / `agy` invocation and session resume, role-scoped permission flags, outcome classification (`completed`, `permission_denied`, `rate_limit`, `unknown`), read-only Orca projection decoupled from run cancellation | Editing `~/.codex/`, `~/.claude/`, or `~/.gemini/antigravity-cli/settings.json`, auto-running `orca open` or `orca terminal switch` (D031), treating Orca window closure as cancellation |
+| **3. Run manager core (code)** | `runtime/src/` (`store`, `scheduler`, `decisions`, `disk_gate`, `process_fence`, `supervisor`, `trace_export`) | External SQLite WAL persistence outside the worktree, transactional receive+outbox commit before ACK, lease fencing (`owner_epoch`), single-target PID exit checks, 5s two-observation disk gate, D025 `allowed_paths` check, F3 failure signatures, budget/cancel enforcement, consolidated decision queue | Writing code or issuing review verdicts (LLM roles), auto-merging, editing global harness configs |
+| **4. Harness adapters & Orca observer** | `runtime/src/adapters/`, `runtime/src/orca_bridge.rs`, `runtime/src/main.rs` | Pre-assignment read-only capability preflight, non-interactive `claude` / `codex` / `agy` invocation and session resume, role-scoped permission flags, outcome classification (`completed`, `permission_denied`, `rate_limit`, `unknown`), read-only Orca projection decoupled from run cancellation | Editing `~/.codex/`, `~/.claude/`, or `~/.gemini/antigravity-cli/settings.json`, auto-running `orca open` or `orca terminal switch` (D031), treating Orca window closure as cancellation |
 
 ## Core safety contracts
 
@@ -25,20 +25,25 @@ This document defines the responsibility split, code contracts, and operating ru
    - Permission denials open at most **one** consolidated open decision per blocked task (`UNIQUE(run_id, task_id) WHERE status = 'open'`), while independent ready tasks continue. Rejecting a blocked decision moves the task to terminal `rejected` (never `done`), so `complete_run` requires three-party evidence for every task.
    - `resume --agents-md` reads baseline committed `AGENTS.md` from `base_rev` (failing closed if dirty inside the worktree) and re-verifies external DB isolation against `repo_root`, `worktree_path`, and linked git common dirs.
 6. **Budget, cancellation, and Orca decoupling.** Reaching `budget_max_turns` or `budget_max_usd`, or running `cancel`, blocks all new turns. Starting without Orca is supported; `orca-attach` / `orca-detach` toggle read-only observation only and never cancel a run.
+   - A Git baseline reserves the worktree but does not authorize launch. Cancellation or takeover retires unstarted reservations; a failed baseline records the failed action, decision and release together. Native launches recheck the lease and run before spawn and at stdin handoff. After spawn, recovery requires confirmed exit; a missing PID on an uncertain dispatch is not evidence of a non-send. Cancellation does not retract a prompt already handed off.
+   - No role may edit the worktree before receiving its prompt. If a process exits during startup, compare the worktree to the persisted launch revision before releasing its slot. Changed or unverifiable evidence blocks the task for a write violation. A crash before the PID receipt stays uncertain and retains the slot.
+   - A failed first write counts as startup, so the same worktree audit applies even to allowed worker paths. A partial prompt has an unknown outcome: discard any verdict, retain the dispatch for reconciliation and do not retry automatically.
 
 ## CLI quick reference
 
-Run from `runtime/` (or with `PYTHONPATH=runtime`):
+Build with `cargo build --release --locked -p chaldea-runtime --bin chaldea-runtime` from the repository root, or use the matching prebuilt runtime. The examples assume its directory is on `PATH`. Use an approved task specification: `dod_commands` execute locally with the supervisor's authority. Stop the old supervisor and back up the external database with SQLite's backup API before switching versions. Never run two implementations against the same live state.
+
+Pass the Git worktree **root**, not a subdirectory. Dirty submodules block verification: the parent Git diff cannot certify changes inside them. Use one trusted external state directory per worktree across all run IDs: the database coordinates writers and reviewers, not separate state databases. Use an unambiguous policy path without `..` or redirects. Trace exports must name a regular output outside the database and its sidecars, without linked ancestors.
 
 ```bash
-python3 -m chaldea_runtime preflight --worktree /abs/worktree --harness all --role worker
-python3 -m chaldea_runtime --state-dir /abs/outside/state start --worktree /abs/worktree --spec /abs/tasks.json --budget-turns 6 --budget-usd 5.0
-python3 -m chaldea_runtime --state-dir /abs/outside/state resume --run-id <run_id> --agents-md /abs/worktree/AGENTS.md
-python3 -m chaldea_runtime --state-dir /abs/outside/state status --run-id <run_id> --json
-python3 -m chaldea_runtime --state-dir /abs/outside/state decisions --run-id <run_id>
-python3 -m chaldea_runtime --state-dir /abs/outside/state decide --run-id <run_id> --task-id 1 --approve --note "Granted"
-python3 -m chaldea_runtime --state-dir /abs/outside/state cancel --run-id <run_id>
-python3 -m chaldea_runtime --state-dir /abs/outside/state export-trace --run-id <run_id> --output /abs/trace.json
+chaldea-runtime preflight --worktree /abs/worktree --harness all --role worker
+chaldea-runtime --state-dir /abs/outside/state start --worktree /abs/worktree --spec /abs/tasks.json --budget-turns 6 --budget-usd 5.0
+chaldea-runtime --state-dir /abs/outside/state resume --run-id <run_id> --agents-md /abs/worktree/AGENTS.md
+chaldea-runtime --state-dir /abs/outside/state status --run-id <run_id> --json
+chaldea-runtime --state-dir /abs/outside/state decisions --run-id <run_id>
+chaldea-runtime --state-dir /abs/outside/state decide --run-id <run_id> --task-id 1 --approve --note "Granted"
+chaldea-runtime --state-dir /abs/outside/state cancel --run-id <run_id>
+chaldea-runtime --state-dir /abs/outside/state export-trace --run-id <run_id> --output /abs/trace.json
 ```
 
 Replay any exported trace against the Lean 4 runtime model:
@@ -49,11 +54,11 @@ cd formal && .lake/build/bin/chaldea-trace --runtime-single /abs/trace.json
 
 ## Host restart and OS service note
 
-Chaldea never registers background daemons or OS services automatically. To survive terminal or host restarts on a single machine, invoke `chaldea_runtime resume --run-id <run_id> ...` manually or under a user-configured supervisor (`launchd`, `systemd --user`, or Windows Task Scheduler) pointing at the same external `--state-dir`. Each invocation acquires the next monotonic `owner_epoch`, reconciles any unknown actions, and advances only ready work within approved budgets.
+Chaldea never registers background daemons or OS services automatically. To survive terminal or host restarts on a single machine, invoke `chaldea-runtime resume --run-id <run_id> ...` manually or under a user-configured supervisor (`launchd`, `systemd --user`, or Windows Task Scheduler) pointing at the same external `--state-dir`. Each invocation acquires the next monotonic `owner_epoch`, reconciles any unknown actions, and advances only ready work within approved budgets.
 
 ## Verification and limits
 
-- Unit tests: `python3 -m unittest discover -s runtime/tests -v`
-- Synthetic-repo experiments: `runtime/experiments/run_experiments.py`
+- Unit tests: `cargo test --locked -p chaldea-runtime`
+- Synthetic-repo experiments (after the formal build): `cargo run --locked -p chaldea-runtime --bin chaldea-experiments -- --mode subprocess-cli --stability-seconds 0.05`
 - Formal proofs and fixtures: `cd formal && lake build && .lake/build/bin/chaldea-trace fixtures expected.json && .lake/build/bin/chaldea-trace --runtime fixtures/runtime expected-runtime.json`
-- Not included in this first implementation: `codex app-server` transport (deferred), multi-host coordination, automatic Stage-3 PR merging, automatic OS service installation, and porting existing Python scripts (`install.sh`, `scripts/verify.py`, `scripts/test_install.py`) to Rust (deferred per D032).
+- Not included: `codex app-server` transport, multi-host coordination, automatic Stage-3 PR merging, or automatic OS service installation.

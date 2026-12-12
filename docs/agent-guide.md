@@ -72,7 +72,7 @@ The ladder handles each new correction; without a backward pass, prose still onl
 3. Move mechanically enforceable lines down the ladder (architecture, type, lint, test, CI), then delete the prose.
 4. Keep only concise judgment prose, and check that it earns its bytes with [review-eval](../skills/review-eval/SKILL.md#blind-ablation-and-prose-pruning)'s blind ablation and probes. Safety and authority guardrails stay until a failure-mode probe or a mechanical check covers them.
 
-Chaldea applies this to itself: `scripts/verify.py` caps its always-loaded managed block, skill descriptions and skill sizes ([D021](DECISIONS.md#d021--prose-diet-meta-lints-and-blind-ablation-pruning)).
+Chaldea applies this to itself: `chaldea-verify` caps its always-loaded managed block, skill descriptions and skill sizes ([D021](DECISIONS.md#d021--prose-diet-meta-lints-and-blind-ablation-pruning)).
 
 ## Not adopted, and why
 

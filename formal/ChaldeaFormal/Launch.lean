@@ -1,0 +1,62 @@
+import ChaldeaFormal.Runtime
+
+namespace Chaldea.Runtime.Launch
+
+-- Refine dispatchAction: a reservation alone is not permission to spawn or send.
+inductive Phase where
+  | reserved | spawnIntent | started | sendIntent | sent | failed
+  deriving DecidableEq
+
+def advance (owner caller : Nat) (stopped : Bool) (p : Phase) : Phase :=
+  if stopped || owner != caller then p else
+    match p with
+    | .reserved => .spawnIntent
+    | .spawnIntent => .started
+    | .started => .sendIntent
+    | .sendIntent => .sent
+    | other => other
+
+theorem stopped_fenced (owner caller : Nat) (p : Phase) :
+    advance owner caller true p = p := by simp [advance]
+
+theorem stale_fenced (owner caller : Nat) (p : Phase) (h : owner ≠ caller) :
+    advance owner caller false p = p := by simp [advance, h]
+
+-- One transaction records the failure, releases the slot and opens the decision.
+def recover (p : Phase) : Phase × Bool × Bool :=
+  if p = .reserved then (.failed, false, true) else (p, true, false)
+
+theorem release_only_reserved (p : Phase) (h : (recover p).2.1 = false) :
+    p = .reserved ∧ recover p = (.failed, false, true) := by
+  cases p <;> simp_all [recover]
+
+example : recover .spawnIntent = (.spawnIntent, true, false) := by decide
+example : recover .sendIntent = (.sendIntent, true, false) := by decide
+example : let go := advance 1 1 false; go (go (go (go .reserved))) = .sent := by decide
+
+-- A missing prompt is not proof that native process startup was read-only.
+def startupDecision (exited audited unchanged : Bool) : Option Bool :=
+  if exited && audited then some (!unchanged) else none
+
+theorem startup_release_requires_audit (e a u violation : Bool)
+    (h : startupDecision e a u = some violation) :
+    e = true ∧ a = true ∧ violation = !u := by
+  cases e <;> cases a <;> simp_all [startupDecision]
+
+example : startupDecision true true false = some true := by decide
+
+-- Only a complete write may supply verdict evidence. Zero bytes return to
+-- startup audit, while a prefix keeps the uncertain send intent.
+def delivery (written required : Nat) : Phase :=
+  if written = 0 then .started else if written = required then .sent else .sendIntent
+
+theorem verdict_requires_complete (n total : Nat) (h : delivery n total = .sent) :
+    n ≠ 0 ∧ n = total := by
+  unfold delivery at h
+  split at h <;> simp_all
+
+example : delivery 0 100 = .started := by decide
+example : delivery 1 100 = .sendIntent := by decide
+example : delivery 100 100 = .sent := by decide
+
+end Chaldea.Runtime.Launch

@@ -1,0 +1,494 @@
+mod fsops;
+mod package;
+mod state;
+#[cfg(test)]
+mod tests;
+
+use anyhow::{bail, ensure, Context, Result};
+use chrono::{DateTime, Utc};
+use clap::{builder::OsStringValueParser, Arg, ArgAction, Command};
+use fsops::{absolute, backup_file, home, inspect, read_file, same_path, update_if_unchanged};
+use package::COUNT;
+use state::Migration;
+use std::ffi::OsString;
+use std::fs::{self, Permissions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::SystemTime;
+
+const LOCKS: [&str; 2] = [".caldea-install.lock", ".chaldea-install.lock"];
+
+struct Options {
+    package: PathBuf,
+    version: String,
+    project: PathBuf,
+    skills: Option<PathBuf>,
+    legacy_python: Option<fsops::RetirementDir>,
+    check: bool,
+}
+
+impl Options {
+    fn parse(package: &Path, args: impl IntoIterator<Item = OsString>) -> Result<Self> {
+        let package = absolute(package)?;
+        let version =
+            read_file(&package.join("VERSION"))?.context("Cannot read package VERSION")?;
+        let version = std::str::from_utf8(&version)?.trim().to_owned();
+        ensure!(
+            package::valid_version(&version),
+            "VERSION must use major.minor.patch format."
+        );
+        let args = Command::new("Chaldea")
+            .about("Install Chaldea skills and merge its managed AGENTS block")
+            .after_help("State migration requires atomic no-replace moves: native Windows, Linux renameat2, or macOS renamex_np. Unsupported systems/filesystems fail closed; there is no overwriting fallback. Symlinks and redirecting Windows reparse points are refused.")
+            .version(version.clone()).no_binary_name(true).infer_long_args(true).args_override_self(true)
+            .disable_version_flag(true)
+            .arg(Arg::new("version").long("version").action(ArgAction::Version).help("Print version"))
+            .arg(Arg::new("project").long("project").value_parser(OsStringValueParser::new()).default_value(".").help("Existing target project directory"))
+            .arg(Arg::new("target").long("target").value_parser(["agents", "claude"]).default_value("agents"))
+            .arg(Arg::new("skills-dir").long("skills-dir").value_parser(OsStringValueParser::new()).help("Override the target skill root"))
+            .arg(Arg::new("legacy-python-root").long("legacy-python-root").value_parser(OsStringValueParser::new())
+                .conflicts_with("project-state-only").help("Back up and retire verified scripts in this separate, stopped Chaldea v0.12.0 Python package"))
+            .arg(Arg::new("check").long("check").action(ArgAction::SetTrue).help("Read-only installation comparison"))
+            .arg(Arg::new("project-state-only").long("project-state-only").action(ArgAction::SetTrue).help("Migrate project state only; preserve AGENTS and ignore skill-target options"))
+            .try_get_matches_from(args)?;
+        let project = absolute(Path::new(args.get_one::<OsString>("project").unwrap()))?;
+        ensure!(
+            inspect(&project)?.is_some_and(|metadata| metadata.is_dir()),
+            "Target project does not exist: {}",
+            project.display()
+        );
+        let skills = if args.get_flag("project-state-only") {
+            None
+        } else {
+            let root = match args
+                .get_one::<OsString>("skills-dir")
+                .filter(|s| !s.is_empty())
+            {
+                Some(path) => absolute(Path::new(path))?,
+                None => absolute(
+                    &home()?
+                        .join(format!(".{}", args.get_one::<String>("target").unwrap()))
+                        .join("skills"),
+                )?,
+            };
+            inspect(&root)?;
+            ensure!(
+                !package::MARKERS
+                    .iter()
+                    .any(|marker| root.to_string_lossy().contains(marker)),
+                "The skill root cannot contain managed AGENTS markers."
+            );
+            Some(root)
+        };
+        let legacy_python = args
+            .get_one::<OsString>("legacy-python-root")
+            .map(|value| {
+                ensure!(
+                    !value.is_empty(),
+                    "Specify the retired Python package directory"
+                );
+                ensure!(
+                    !Path::new(value)
+                        .components()
+                        .any(|c| c == std::path::Component::ParentDir),
+                    "Use a retired package path without '..' components"
+                );
+                fsops::RetirementDir::pin(&absolute(Path::new(value))?)
+            })
+            .transpose()?;
+        Ok(Self {
+            package,
+            version,
+            project,
+            skills,
+            legacy_python,
+            check: args.get_flag("check"),
+        })
+    }
+
+    fn plan(&self) -> Result<Plan> {
+        inspect(&self.package.join("VERSION"))?;
+        let mut files = package::plan_files(self)?;
+        let migration = Migration::plan(&self.project, self.skills.as_deref())?;
+        if let Some(pinned) = &self.legacy_python {
+            let root = &pinned.path;
+            pinned.check()?;
+            for other in [&self.package, &self.project, self.skills.as_ref().unwrap()] {
+                ensure!(
+                    !fsops::contains_directory(root, other)?
+                        && !fsops::contains_directory(other, root)?,
+                    "Retired Python package must be separate from source, project and skills: {}",
+                    root.display()
+                );
+            }
+            package::plan_python_cleanup(pinned, &self.version, &mut files)?;
+            pinned.check()?;
+        }
+        Ok(Plan { files, migration })
+    }
+
+    fn execute(&self, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8> {
+        let plan = self.plan()?;
+        let mut locks = Vec::new();
+        for root in std::iter::once(&self.project)
+            .chain(self.skills.as_ref())
+            .chain(self.legacy_python.as_ref().map(|d| &d.path))
+        {
+            for name in LOCKS {
+                let lock = root.join(name);
+                ensure!(
+                    inspect(&lock)?.is_none(),
+                    "Concurrent installation or stale lock requires inspection: {}",
+                    lock.display()
+                );
+                if !locks.iter().any(|p: &PathBuf| same_path(p, &lock)) {
+                    locks.push(lock);
+                }
+            }
+        }
+        if self.check {
+            return plan.check(out, self.skills.is_none());
+        }
+        drop(plan);
+        locks.sort();
+        let mut created = Vec::new();
+        let mut held = Vec::new();
+        let result = (|| -> Result<bool> {
+            if let Some(root) = &self.skills {
+                let missing: Vec<_> = root.ancestors().take_while(|p| !p.exists()).collect();
+                for dir in missing.into_iter().rev() {
+                    inspect(dir)?;
+                    match fs::create_dir(dir) {
+                        Ok(()) => created.push(dir),
+                        Err(e)
+                            if e.kind() == io::ErrorKind::AlreadyExists
+                                && inspect(dir)?.is_some_and(|m| m.is_dir()) => {}
+                        Err(e) => return Err(e.into()),
+                    }
+                }
+            }
+            for lock in &locks {
+                inspect(lock)?;
+                let retired = self
+                    .legacy_python
+                    .as_ref()
+                    .filter(|root| lock.parent() == Some(root.path.as_path()));
+                let acquired = match retired {
+                    Some(root) => root.lock(lock, true),
+                    None => fs::create_dir(lock),
+                };
+                if let Err(e) = acquired {
+                    if e.kind() == io::ErrorKind::AlreadyExists {
+                        bail!(
+                            "Concurrent installation or stale lock requires inspection: {}",
+                            lock.display()
+                        );
+                    }
+                    return Err(e.into());
+                }
+                held.push((lock, retired));
+            }
+            // All plans used for writes are rebuilt with the project and shared-root locks held.
+            let plan = self.plan()?;
+            #[cfg(test)]
+            tests::inject(tests::Event::LockedPlan)?;
+            if let Some(root) = &self.legacy_python {
+                root.check()?;
+            }
+            if plan.is_empty() {
+                return Ok(false);
+            }
+            plan.apply(out, err, self.legacy_python.as_ref())?;
+            Ok(true)
+        })();
+        let mut failures = Vec::new();
+        for (lock, retired) in held.into_iter().rev() {
+            let release = match retired {
+                Some(root) => root.lock(lock, false).map_err(anyhow::Error::from),
+                None => inspect(lock).and_then(|_| Ok(fs::remove_dir(lock)?)),
+            };
+            if let Err(e) = release {
+                failures.push(e.to_string());
+                let _ = writeln!(err, "LOCK_RELEASE_FAILED: {}: {e:#}", lock.display());
+            }
+        }
+        for dir in created.into_iter().rev() {
+            // Installed content or a concurrent writer may now own the directory.
+            if inspect(dir).is_ok() {
+                let _ = fs::remove_dir(dir);
+            }
+        }
+        let changed = result?;
+        ensure!(
+            failures.is_empty(),
+            "Cannot release installation locks: {}",
+            failures.join("; ")
+        );
+        if !changed {
+            writeln!(out, "UNCHANGED: installation already matches.")?;
+        } else if self.skills.is_none() {
+            writeln!(
+                out,
+                "PASS: project state migration complete; AGENTS and skill roots unchanged."
+            )?;
+        } else {
+            writeln!(out, "PASS: installed {COUNT} skills. External services/MCP/hooks remain unchanged; see docs/install.md.")?;
+        }
+        Ok(0)
+    }
+}
+
+struct Change {
+    path: PathBuf,
+    old: Option<Vec<u8>>,
+    new: Option<Vec<u8>>,
+    retired_parent: Option<fsops::RetirementDir>,
+}
+
+impl Change {
+    fn apply(&self, stamp: &str, out: &mut dyn Write) -> Result<Option<Permissions>> {
+        let path = &self.path;
+        let local;
+        let retirement = if let Some(parent) = self.retired_parent.as_ref() {
+            parent.check()?;
+            Some(parent)
+        } else if self.new.is_none() {
+            local = fsops::RetirementDir::pin(path.parent().unwrap())?;
+            Some(&local)
+        } else {
+            None
+        };
+        ensure!(
+            read_file(path)? == self.old,
+            "File changed after preflight: {}",
+            path.display()
+        );
+        if self.old.is_none() {
+            fs::create_dir_all(path.parent().unwrap())?;
+        }
+        let mode = if let Some(bytes) = &self.old {
+            let metadata = inspect(path)?.context("File disappeared after preflight")?;
+            let suffix = getrandom::u32()?;
+            let backup = path.with_file_name(format!(
+                "{}.bak-{stamp}-{suffix:08x}",
+                path.file_name().unwrap().to_string_lossy()
+            ));
+            if let Some(parent) = retirement {
+                // Capture the actual directory entry, not a copy followed by a
+                // racy unlink. Never replace a concurrent edit on restoration.
+                #[cfg(test)]
+                tests::inject(tests::Event::Remove(path))?;
+                parent.capture(path, &backup)?;
+                let result = (|| -> Result<()> {
+                    ensure!(
+                        parent.read(&backup)? == *bytes,
+                        "File changed after preflight: {}",
+                        path.display()
+                    );
+                    writeln!(out, "BACKUP: {}", backup.display())?;
+                    Ok(())
+                })();
+                if let Err(error) = result {
+                    parent.rename(&backup, path).with_context(|| {
+                        format!(
+                            "{error:#}; cannot restore {}, preserved at {}",
+                            path.display(),
+                            backup.display()
+                        )
+                    })?;
+                    // Preserve the approved snapshot as well as the restored concurrent edit.
+                    parent.restore(
+                        &backup,
+                        bytes,
+                        &metadata.permissions(),
+                        metadata.modified()?,
+                    )?;
+                    return Err(error);
+                }
+                return Ok(Some(metadata.permissions()));
+            }
+            backup_file(
+                &backup,
+                bytes,
+                &metadata.permissions(),
+                metadata.modified()?,
+            )?;
+            writeln!(out, "BACKUP: {}", backup.display())?;
+            Some(metadata.permissions())
+        } else {
+            None
+        };
+        ensure!(
+            update_if_unchanged(
+                path,
+                self.old.as_deref(),
+                self.new.as_deref(),
+                mode.as_ref()
+            )?,
+            "File changed after preflight: {}",
+            path.display()
+        );
+        Ok(mode)
+    }
+
+    fn rollback(&self, mode: Option<&Permissions>, err: &mut dyn Write) -> Result<()> {
+        if let Some(parent) = &self.retired_parent {
+            return parent.restore(
+                &self.path,
+                self.old.as_deref().unwrap(),
+                mode.unwrap(),
+                SystemTime::now(),
+            );
+        }
+        if !update_if_unchanged(&self.path, self.new.as_deref(), self.old.as_deref(), mode)? {
+            writeln!(
+                err,
+                "ROLLBACK_SKIPPED: concurrent change: {}",
+                self.path.display()
+            )?;
+        }
+        Ok(())
+    }
+}
+
+struct Plan {
+    files: Vec<Change>,
+    migration: Option<Migration>,
+}
+
+impl Plan {
+    fn is_empty(&self) -> bool {
+        self.files.is_empty() && self.migration.is_none()
+    }
+
+    fn check(&self, out: &mut dyn Write, state_only: bool) -> Result<u8> {
+        for change in &self.files {
+            let status = if change.new.is_some() {
+                "MISSING_OR_DRIFT"
+            } else {
+                "LEGACY_MANAGED"
+            };
+            writeln!(out, "{status}: {}", change.path.display())?;
+        }
+        if let Some(m) = &self.migration {
+            writeln!(
+                out,
+                "STATE_MIGRATION: {} -> {}",
+                m.source.display(),
+                m.destination.display()
+            )?;
+        }
+        if !self.is_empty() {
+            return Ok(1);
+        }
+        if state_only {
+            writeln!(out, "PASS: project state matches (read-only check).")?;
+        } else {
+            writeln!(
+                out,
+                "PASS: {COUNT} skills, LICENSE, and AGENTS match (read-only check)."
+            )?;
+        }
+        Ok(0)
+    }
+
+    fn apply(
+        &self,
+        out: &mut dyn Write,
+        err: &mut dyn Write,
+        root: Option<&fsops::RetirementDir>,
+    ) -> Result<()> {
+        if let Some(migration) = &self.migration {
+            migration.apply()?;
+        }
+        let mut written = Vec::with_capacity(self.files.len());
+        let result = (|| -> Result<()> {
+            if let Some(m) = &self.migration {
+                writeln!(out, "BACKUP: {}", m.backup.display())?;
+                writeln!(
+                    out,
+                    "MIGRATED: {} -> {}",
+                    m.source.display(),
+                    m.destination.display()
+                )?;
+            }
+            let now = DateTime::<Utc>::from(SystemTime::now());
+            let stamp = now.format("%Y%m%dT%H%M%S.%6fZ").to_string();
+            for change in &self.files {
+                if let (Some(root), Some(_)) = (root, &change.retired_parent) {
+                    root.check()?;
+                }
+                let mode = change
+                    .apply(&stamp, out)
+                    .with_context(|| change.path.display().to_string())?;
+                written.push((change, mode));
+                #[cfg(test)]
+                if change.retired_parent.is_some() {
+                    tests::inject(tests::Event::AfterRetirement)?;
+                }
+                let status = if change.new.is_some() {
+                    "INSTALLED"
+                } else {
+                    "REMOVED_LEGACY"
+                };
+                writeln!(out, "{status}: {}", change.path.display())?;
+            }
+            if let Some(root) = root {
+                root.check()?;
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            for (change, mode) in written.into_iter().rev() {
+                if let Err(e) = change.rollback(mode.as_ref(), err) {
+                    let _ = writeln!(err, "ROLLBACK_FAILED: {}: {e:#}", change.path.display());
+                }
+            }
+            if let Some(m) = &self.migration {
+                if let Err(e) = m.rollback() {
+                    let _ = writeln!(
+                        err,
+                        "ROLLBACK_FAILED: {}: {e:#}; backup: {}",
+                        m.destination.display(),
+                        m.backup.display()
+                    );
+                }
+            }
+        }
+        result
+    }
+}
+
+fn run(
+    package: &Path,
+    args: impl IntoIterator<Item = OsString>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<u8> {
+    let options = Options::parse(package, args)?;
+    let code = options.execute(out, err)?;
+    if options.skills.is_some() && which::which("elan").is_err() {
+        writeln!(out, "NOTICE: Lean toolchain manager elan not found on PATH; agents install it per https://github.com/tipsy-kereru/chaldea/blob/v{}/docs/install.md#6-lean-toolchain", options.version)?;
+    }
+    Ok(code)
+}
+
+fn main() -> ExitCode {
+    let package = std::env::var_os("CHALDEA_PACKAGE_ROOT").unwrap_or_else(|| OsString::from("."));
+    match run(
+        Path::new(&package),
+        std::env::args_os().skip(1),
+        &mut io::stdout(),
+        &mut io::stderr(),
+    ) {
+        Ok(code) => ExitCode::from(code),
+        Err(error) => {
+            if let Some(cli) = error.downcast_ref::<clap::Error>() {
+                cli.exit();
+            }
+            eprintln!("ERROR: {error:#}");
+            ExitCode::from(2)
+        }
+    }
+}

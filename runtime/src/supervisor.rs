@@ -1,0 +1,2289 @@
+//! Single-host unattended turns, restart reconciliation and independent review.
+use crate::adapters::{HarnessAdapter, RoleBinding, RuntimePolicy, TurnRequest, TurnResult};
+use crate::disk_gate::{
+    check_allowed_paths, run_dod_commands, snapshot_worktree, verify_two_stable_observations,
+    WorktreeSnapshot,
+};
+use crate::models::*;
+use crate::process_fence::verify_process_exited;
+use crate::scheduler::Scheduler;
+use crate::store::{validate_state_dir, StateStore, MAX_REVIEW_ROUNDS};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+use std::time::Duration;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SupervisorTickReport {
+    pub run_id: String,
+    pub epoch: i64,
+    pub run_status: String,
+    pub progressed: bool,
+    pub notes: Vec<String>,
+}
+
+pub struct UnattendedSupervisor<'a> {
+    store: &'a StateStore,
+    pub adapters: HashMap<String, Box<dyn HarnessAdapter>>,
+    policy: RuntimePolicy,
+    stability_interval: Duration,
+}
+
+fn terminal(status: &str) -> bool {
+    [
+        RunStatus::Completed,
+        RunStatus::Cancelled,
+        RunStatus::Escalated,
+    ]
+    .iter()
+    .any(|s| s.as_str() == status)
+}
+
+fn flag(value: bool) -> &'static str {
+    if value {
+        "True"
+    } else {
+        "False"
+    }
+}
+
+fn optional_number(n: Option<impl ToString>) -> String {
+    n.map_or_else(|| "None".into(), |n| n.to_string())
+}
+
+fn completed_with_evidence(result: &TurnResult) -> bool {
+    result.status == "completed" && result.exit_code == Some(0) && !result.summary.trim().is_empty()
+}
+
+/// The run ID is embedded in one filename, never a relative path or an NTFS stream.
+pub fn validate_run_id(run_id: &str) -> Result<()> {
+    ensure!(
+        !matches!(run_id, "" | "." | "..") && !run_id.contains(['/', '\\', ':', '\0']),
+        "Invalid run ID for worker report"
+    );
+    Ok(())
+}
+
+fn matching_report(path: Option<&str>, task_id: i64, rev: &str) -> bool {
+    let Some(path) = path
+        .and_then(|p| validate_state_dir(Path::new(p), &[]).ok())
+        .filter(|p| p.is_file())
+    else {
+        return false;
+    };
+    let Some(data) = fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+    else {
+        return false;
+    };
+    data["task_id"] == task_id && data["rev_id"] == rev && data["outcome"] == "succeeded"
+}
+
+impl<'a> UnattendedSupervisor<'a> {
+    pub fn new(
+        store: &'a StateStore,
+        adapters: HashMap<String, Box<dyn HarnessAdapter>>,
+        policy: RuntimePolicy,
+        stability_interval: Duration,
+    ) -> Self {
+        Self {
+            store,
+            adapters,
+            policy,
+            stability_interval,
+        }
+    }
+
+    /// Acquire the new lease before reconciling sends. Never infer exit from silence.
+    pub fn resume_and_reconcile(
+        &self,
+        run_id: &str,
+        owner_id: &str,
+    ) -> Result<SupervisorTickReport> {
+        validate_run_id(run_id)?;
+        let run = self.store.restart_manager(run_id, owner_id)?;
+        let epoch = run.owner_epoch;
+        let mut notes = vec![format!("Acquired lease epoch={epoch} owner={owner_id}")];
+        let mut progressed = false;
+        let scheduler = Scheduler::new(self.store);
+        let attempts: HashMap<_, _> = self
+            .store
+            .list_attempts(run_id)?
+            .into_iter()
+            .map(|a| (a.attempt_id, a))
+            .collect();
+        for action in scheduler.list_unknown_actions(run_id)? {
+            if let Some(attempt) = action
+                .attempt_id
+                .and_then(|id| attempts.get(&id))
+                .filter(|a| a.status == "starting")
+            {
+                if verify_process_exited(attempt.pid, attempt.pid_start_time.as_deref())
+                    .confirmed_exited
+                {
+                    self.store.abort_launch(
+                        attempt,
+                        epoch,
+                        "launch_interrupted",
+                        "Process exited before stdin handoff",
+                    )?;
+                    progressed = true;
+                }
+                continue;
+            }
+            let outcome = action
+                .attempt_id
+                .and_then(|id| attempts.get(&id))
+                .and_then(|attempt| {
+                    self.adapters.get(&attempt.harness)?.reconcile_unknown(
+                        &run,
+                        &action,
+                        Some(attempt),
+                    )
+                });
+            let reconciled =
+                self.store
+                    .reconcile_action(run_id, epoch, action.action_id, outcome, 0.0)?;
+            notes.push(format!(
+                "Reconciled action {} -> {}",
+                action.action_id, reconciled.status
+            ));
+            progressed = true;
+        }
+
+        let run = self.store.get_run(run_id)?;
+        for attempt in attempts
+            .values()
+            .filter(|a| a.role == "reviewer" && a.status == "dispatched")
+        {
+            let id = attempt.attempt_id;
+            let exit = verify_process_exited(attempt.pid, attempt.pid_start_time.as_deref());
+            if !exit.confirmed_exited {
+                notes.push(format!(
+                    "Prior reviewer attempt {id} not confirmed exited ({}); keeping lock",
+                    exit.reason
+                ));
+                continue;
+            }
+            let task = self.store.get_task(run_id, attempt.task_id)?;
+            let mut gate = TaskGate::new(self.store, epoch, &task, "reviewer");
+            gate.attempt_id = id;
+            gate.recover_review(Path::new(&run.worktree_path), task.verified_rev.as_deref())?;
+            notes.push(format!(
+                "Confirmed prior reviewer attempt {id} exited; cleared review lock"
+            ));
+            progressed = true;
+        }
+        if let (Some(id), Some(tid)) = (run.active_writer_attempt_id, run.active_writer_task_id) {
+            if let Some(attempt) = attempts
+                .get(&id)
+                .filter(|a| a.status == "dispatched" && a.pid.is_some())
+            {
+                let exit = verify_process_exited(attempt.pid, attempt.pid_start_time.as_deref());
+                if exit.confirmed_exited {
+                    let root = Path::new(&run.worktree_path);
+                    let (stable, _, after) =
+                        verify_two_stable_observations(root, self.stability_interval)?;
+                    let reported =
+                        matching_report(attempt.report_path.as_deref(), tid, &after.rev_id);
+                    let task = self.store.get_task(run_id, tid)?;
+                    let mut gate = TaskGate::new(self.store, epoch, &task, "worker");
+                    gate.attempt_id = id;
+                    gate.worker_exited(&after.rev_id, reported)?;
+                    notes.push(format!("Confirmed prior writer attempt {id} exited ({}, report_matched={}); cleared writer lock", exit.reason, flag(reported)));
+                    progressed = true;
+
+                    // Recovery has no live baseline. Audit the entire delta, including commits.
+                    let head = run.base_rev.split(':').next().unwrap_or_default();
+                    let before = WorktreeSnapshot {
+                        git_ok: !head.is_empty() && head != "no-git",
+                        head_sha: head.into(),
+                        rev_id: run.base_rev,
+                        dirty_hash: String::new(),
+                        changed_paths: Default::default(),
+                        file_stats: Default::default(),
+                        diff_check_ok: true,
+                        diff_stat: String::new(),
+                    };
+                    gate.attempt_id = 0;
+                    if gate.audit_paths(root, &before, &after, true)?.is_none()
+                        && reported
+                        && !scheduler.held_task_ids(run_id)?.contains(&tid)
+                    {
+                        notes.push(gate.verify_and_enqueue_review(root, &after, stable)?);
+                    }
+                } else {
+                    notes.push(format!(
+                        "Prior writer attempt {id} not confirmed exited ({}); keeping lock",
+                        exit.reason
+                    ));
+                }
+            } else {
+                notes.push(format!(
+                    "Prior writer attempt {id} has no recorded PID; holding lock"
+                ));
+            }
+        }
+        Ok(SupervisorTickReport {
+            run_id: run_id.into(),
+            epoch,
+            run_status: self.store.get_run(run_id)?.status.to_string(),
+            progressed,
+            notes,
+        })
+    }
+
+    pub fn step_once(&mut self, run_id: &str, epoch: i64) -> Result<SupervisorTickReport> {
+        validate_run_id(run_id)?;
+        let store = self.store;
+        let run = store.get_run(run_id)?;
+        let mut report = SupervisorTickReport {
+            run_id: run_id.into(),
+            epoch,
+            run_status: run.status.to_string(),
+            progressed: false,
+            notes: Vec::new(),
+        };
+        if terminal(&report.run_status) {
+            report.notes.push("Run is terminal".into());
+            return Ok(report);
+        }
+        store.heartbeat(run_id, epoch)?;
+        // Completing verified work requires no more turns, even at the exact USD cap.
+        if all_done(store, &run)? {
+            report.run_status = store.complete_run(run_id, epoch)?.status.to_string();
+            report.progressed = true;
+            report
+                .notes
+                .push("All tasks verified and passed; run completed".into());
+        } else if run.budget_max_usd > 0.0 && run.cost_usd >= run.budget_max_usd {
+            report
+                .notes
+                .push("USD budget exhausted; no new turn dispatched".into());
+        } else {
+            report.progressed = self.advance(&run, epoch, &mut report.notes)?;
+            if !report.progressed {
+                if all_done(store, &run)? {
+                    store.complete_run(run_id, epoch)?;
+                    report.progressed = true;
+                    report
+                        .notes
+                        .push("All tasks verified and passed; run completed".into());
+                } else {
+                    report.notes.push("No runnable action available (waiting on decisions, holds, writer lock, or budget)".into());
+                }
+            }
+            report.run_status = store.get_run(run_id)?.status.to_string();
+        }
+        Ok(report)
+    }
+
+    fn advance(&mut self, run: &RunRecord, epoch: i64, notes: &mut Vec<String>) -> Result<bool> {
+        let store = self.store;
+        let run_id = run.run_id.as_str();
+        let root = Path::new(&run.worktree_path);
+        let scheduler = Scheduler::new(store);
+        let prepared = scheduler.list_prepared_actions(run_id)?.into_iter().next();
+        let (task, kind) = if let Some(action) = &prepared {
+            (store.get_task(run_id, action.task_id)?, action.kind)
+        } else if run.status != RunStatus::Active || run.active_writer_attempt_id.is_some() {
+            return Ok(false);
+        } else if let Some(task) = scheduler.pick_next_verified_task(run_id)? {
+            (task, ActionKind::ReviewerTurn)
+        } else if let Some(task) = scheduler.pick_next_ready_task(run_id)? {
+            (task, ActionKind::WorkerTurn)
+        } else {
+            return Ok(false);
+        };
+        let tid = task.task_id;
+        // Avoid charging a turn for a known conflict; dispatch rechecks under BEGIN IMMEDIATE.
+        if store.worktree_busy(run, kind, tid)? {
+            return Ok(false);
+        }
+        let (role, primary, fallback, switched) = if kind == ActionKind::ReviewerTurn {
+            (
+                "reviewer",
+                &self.policy.reviewer,
+                self.policy.reviewer_fallback.as_ref(),
+                task.reviewer_fallback_active,
+            )
+        } else {
+            (
+                "worker",
+                &self.policy.worker,
+                self.policy.worker_fallback.as_ref(),
+                task.worker_fallback_active,
+            )
+        };
+        let gate = TaskGate::new(store, epoch, &task, role);
+        let binding = if switched { fallback } else { Some(primary) };
+        let Some((binding, adapter)) = gate.preflight(root, binding, &mut self.adapters)? else {
+            notes.push(if prepared.is_some() {
+                format!("Blocked task {tid} before dispatching {role} (preflight/binding)")
+            } else if role == "reviewer" {
+                format!("Preflight blocked task {tid} before scheduling reviewer")
+            } else {
+                format!("Preflight blocked task {tid} before consuming budget")
+            });
+            return Ok(true);
+        };
+        let action = if let Some(prepared) = prepared {
+            prepared
+        } else {
+            let payload = if role == "reviewer" {
+                json!({"rev": task.verified_rev, "resumed_review": true})
+            } else {
+                json!({"title": task.title})
+            };
+            let Some(action) =
+                store.schedule_action(run_id, epoch, tid, kind, None, Some(payload))?
+            else {
+                return Ok(false);
+            };
+            action
+        };
+        let task = store.get_task(run_id, action.task_id)?;
+        let mut gate = TaskGate::new(store, epoch, &task, role);
+        // Reserve before observing: a whole competing turn could otherwise fit between
+        // the baseline and dispatch, attributing its writes to this attempt.
+        let (action, attempt) = gate.dispatch(action.action_id, binding)?;
+        gate.attempt_id = attempt.attempt_id;
+        let before = match snapshot_worktree(root) {
+            Ok(before) if before.git_ok => before,
+            failed => {
+                let reason = match failed {
+                    Err(error) => format!("Baseline worktree observation failed: {error}"),
+                    Ok(_) => "Baseline git status/rev-parse failed; failing closed".into(),
+                };
+                store.abort_launch(&attempt, epoch, "git_worktree_access", &reason)?;
+                notes.push("Git baseline failed".into());
+                return Ok(true);
+            }
+        };
+        store.record_launch_baseline(&attempt, epoch, &before.rev_id)?;
+        let Some(result) = gate.execute(&action, &attempt, binding, adapter)? else {
+            notes.push("Turn stopped before prompt delivery".into());
+            return Ok(true);
+        };
+        gate.exit_code = result.exit_code;
+        let known = result.status != "unknown";
+        store.reconcile_action(
+            run_id,
+            epoch,
+            action.action_id,
+            known.then_some(true),
+            result.cost_usd,
+        )?;
+        if !known {
+            if role == "reviewer"
+                && verify_process_exited(result.pid, result.pid_start_time.as_deref())
+                    .confirmed_exited
+            {
+                gate.recover_review(root, Some(&before.rev_id))?;
+            }
+            notes.push(format!(
+                "Action {} outcome unknown -> reconcileHold",
+                action.action_id
+            ));
+            return Ok(true);
+        }
+
+        // A denied, rate-limited or failed turn can still have written to disk.
+        let after = if role == "reviewer" {
+            let Some(after) = gate.observe_review(root, Some(&before.rev_id))? else {
+                notes.push("Reviewer read-only violation detected; task blocked".into());
+                return Ok(true);
+            };
+            after
+        } else {
+            let after = snapshot_worktree(root)?;
+            if let Some(note) = gate.audit_paths(root, &before, &after, false)? {
+                notes.push(note);
+                return Ok(true);
+            }
+            after
+        };
+        match result.status.as_str() {
+            "permission_denied" => {
+                let request = |key: &str| result.permission_request.as_ref()?.get(key)?.as_str();
+                let reason = if result.summary.is_empty() {
+                    "Harness denied tool execution"
+                } else {
+                    &result.summary
+                };
+                gate.block(
+                    request("requested_permission").unwrap_or("tool_or_path_access"),
+                    request("target").unwrap_or(&format!("task:{tid}")),
+                    request("reason").unwrap_or(reason),
+                )?;
+                notes.push(format!(
+                    "Task {tid} blocked on consolidated permission decision"
+                ));
+            }
+            "rate_limit" => notes.push(gate.rate_limited(&result, switched, fallback.is_some())?),
+            _ if role == "worker" => notes.push(gate.finish_worker(
+                root,
+                &before,
+                &attempt,
+                &result,
+                self.stability_interval,
+            )?),
+            _ => gate.finish_review(&after, &result, notes)?,
+        }
+        Ok(true)
+    }
+
+    pub fn run_until_idle(
+        &mut self,
+        run_id: &str,
+        epoch: i64,
+        max_steps: usize,
+    ) -> Result<Vec<SupervisorTickReport>> {
+        let mut reports = Vec::new();
+        for _ in 0..max_steps {
+            let report = self.step_once(run_id, epoch)?;
+            let stop = !report.progressed || terminal(&report.run_status);
+            reports.push(report);
+            if stop {
+                break;
+            }
+        }
+        Ok(reports)
+    }
+}
+
+fn all_done(store: &StateStore, run: &RunRecord) -> Result<bool> {
+    if run.active_writer_attempt_id.is_some() {
+        return Ok(false);
+    }
+    let tasks = store.list_tasks(&run.run_id)?;
+    Ok(!tasks.is_empty() && tasks.iter().all(|t| t.status == TaskStatus::Done))
+}
+
+/// A permission failure before dispatch or after receipt uses attempt zero: it must
+/// not end an unrelated attempt or rewrite the outcome already recorded for one.
+struct TaskGate<'a> {
+    store: &'a StateStore,
+    epoch: i64,
+    task: &'a TaskRecord,
+    role: &'static str,
+    attempt_id: i64,
+    exit_code: Option<i64>,
+}
+
+impl<'a> TaskGate<'a> {
+    fn new(store: &'a StateStore, epoch: i64, task: &'a TaskRecord, role: &'static str) -> Self {
+        Self {
+            store,
+            epoch,
+            task,
+            role,
+            attempt_id: 0,
+            exit_code: None,
+        }
+    }
+
+    fn delivery(
+        &self,
+        outcome: DeliveryOutcome,
+        options: DeliveryOptions<'_>,
+    ) -> Result<Option<OutboxRecord>> {
+        let run_id = &self.task.run_id;
+        let id = self.store.next_delivery_id(run_id)?;
+        // The state transition and any new review action must commit together before ACK.
+        let (_, next) = self.store.receive_delivery_and_schedule(
+            run_id,
+            self.epoch,
+            id,
+            self.task.task_id,
+            outcome,
+            options,
+        )?;
+        self.store.mark_delivery_acked(run_id, self.epoch, id)?;
+        Ok(next)
+    }
+
+    fn receipt(&self) -> DeliveryOptions<'static> {
+        DeliveryOptions {
+            attempt_id: Some(self.attempt_id),
+            exit_code: self.exit_code,
+            role: self.role,
+            ..Default::default()
+        }
+    }
+
+    fn block(&self, permission: &str, target: &str, reason: &str) -> Result<()> {
+        self.delivery(DeliveryOutcome::PermissionDenied, DeliveryOptions {
+            permission_request: Some(json!({"role": self.role, "requested_permission": permission, "target": target, "reason": reason})),
+            ..self.receipt()
+        })?;
+        Ok(())
+    }
+
+    fn preflight<'b>(
+        &self,
+        root: &Path,
+        binding: Option<&'b RoleBinding>,
+        adapters: &'b mut HashMap<String, Box<dyn HarnessAdapter>>,
+    ) -> Result<Option<(&'b RoleBinding, &'b mut dyn HarnessAdapter)>> {
+        let role = self.role;
+        let Some(binding) = binding else {
+            self.block(
+                "fallback_harness",
+                &format!("task:{}", self.task.task_id),
+                &format!("No configured {role} fallback row after rate limit"),
+            )?;
+            return Ok(None);
+        };
+        let Some(adapter) = adapters.get_mut(&binding.harness) else {
+            self.block(
+                "supported_unattended_adapter",
+                &binding.harness,
+                &format!(
+                    "Harness '{}' has no registered unattended runtime adapter",
+                    binding.harness
+                ),
+            )?;
+            return Ok(None);
+        };
+        let check = adapter.preflight(role, root, &self.task.allowed_paths);
+        if !check.ok || !check.supports_unattended {
+            self.block(
+                "unattended_harness_capability",
+                &binding.harness,
+                &check.reason,
+            )?;
+            return Ok(None);
+        }
+        Ok(Some((binding, adapter.as_mut())))
+    }
+
+    fn dispatch(&self, id: i64, binding: &RoleBinding) -> Result<(OutboxRecord, AttemptRecord)> {
+        let store = self.store;
+        let run_id = &self.task.run_id;
+        let tid = self.task.task_id;
+        let report_path = if self.role == "worker" {
+            let name = format!("{run_id}-task{tid}-act{id}.json");
+            let dir = store.state_dir.join("reports");
+            let path = validate_state_dir(&dir.join(name), &[])?;
+            fs::create_dir_all(&dir)?;
+            Some(path)
+        } else {
+            None
+        };
+        let report_path = report_path
+            .as_ref()
+            .map(|p| p.to_str().context("Invalid report path"))
+            .transpose()?;
+        store.reserve_action(run_id, self.epoch, id, self.role, binding, report_path)
+    }
+
+    fn execute(
+        &self,
+        action: &OutboxRecord,
+        attempt: &AttemptRecord,
+        binding: &RoleBinding,
+        adapter: &mut dyn HarnessAdapter,
+    ) -> Result<Option<TurnResult>> {
+        let store = self.store;
+        let run_id = &self.task.run_id;
+        let tid = self.task.task_id;
+        let resume = store
+            .list_attempts(run_id)?
+            .into_iter()
+            .rev()
+            .find(|a| {
+                a.task_id == tid
+                    && a.role == self.role
+                    && a.harness == binding.harness
+                    && a.status == "exited"
+                    && a.attempt_id != attempt.attempt_id
+                    && a.session_id.as_ref().is_some_and(|sid| !sid.is_empty())
+            })
+            .and_then(|a| a.session_id);
+        let run = store.get_run(run_id)?;
+        if run.owner_epoch != self.epoch {
+            return Ok(None);
+        }
+        if !crate::store::launch_allowed(&run) {
+            store.abort_launch(
+                attempt,
+                self.epoch,
+                "launch_interrupted",
+                "Run stopped before launch",
+            )?;
+            return Ok(None);
+        }
+        let request = TurnRequest {
+            run: &run,
+            task: self.task,
+            action,
+            attempt,
+            role: self.role,
+            model: &binding.model,
+            effort: &binding.effort,
+            resume_session_id: resume.as_deref(),
+        };
+        // A resume ID is input, not durable evidence of a successfully started session.
+        let result = adapter.execute_supervised(request, store, &mut |pid, marker, _| {
+            store.authorize_prompt(attempt, self.epoch, pid, marker)
+        });
+        let result = match result {
+            Ok(result) => result,
+            Err(err) => {
+                // Native children have dropped their pipes and run the exit guard.
+                // Only retire a proven non-send; a dispatched turn needs reconciliation.
+                if store.abort_launch(
+                    attempt,
+                    self.epoch,
+                    "launch_interrupted",
+                    &err.to_string(),
+                )? {
+                    return Ok(None);
+                }
+                return Err(err);
+            }
+        };
+        if result.pid.is_some() || result.session_id.is_some() {
+            store.record_attempt_process(
+                run_id,
+                self.epoch,
+                attempt.attempt_id,
+                result.pid,
+                result.pid_start_time.as_deref(),
+                result.session_id.as_deref(),
+            )?;
+        }
+        Ok(Some(result))
+    }
+
+    // A confirmed send is not a verdict. Keep any reconcileHold on the task.
+    fn recover_review(&self, root: &Path, expected: Option<&str>) -> Result<()> {
+        if self.observe_review(root, expected)?.is_some() {
+            self.block(
+                "reviewer_verdict_recovery",
+                &format!("task:{}", self.task.task_id),
+                &format!(
+                    "Reviewer attempt {} exited without a durable verdict",
+                    self.attempt_id
+                ),
+            )?;
+        }
+        Ok(())
+    }
+
+    fn observe_review(
+        &self,
+        root: &Path,
+        expected: Option<&str>,
+    ) -> Result<Option<WorktreeSnapshot>> {
+        let reason = match snapshot_worktree(root) {
+            Ok(after) if after.git_ok && expected == Some(after.rev_id.as_str()) => {
+                return Ok(Some(after))
+            }
+            Ok(after) => {
+                self.store.record_write_attempt(
+                    &self.task.run_id,
+                    self.role,
+                    self.task.task_id,
+                    false,
+                    &after.rev_id,
+                )?;
+                format!(
+                    "Cannot certify read-only review ({} -> {}); rejected",
+                    expected.unwrap_or("unknown"),
+                    after.rev_id
+                )
+            }
+            Err(error) => format!("Reviewer worktree observation failed: {error}"),
+        };
+        self.block("read_only_violation", &root.to_string_lossy(), &reason)?;
+        Ok(None)
+    }
+
+    fn audit_paths(
+        &self,
+        root: &Path,
+        before: &WorktreeSnapshot,
+        after: &WorktreeSnapshot,
+        recovered: bool,
+    ) -> Result<Option<String>> {
+        let violations = check_allowed_paths(root, before, after, &self.task.allowed_paths, false)?;
+        if violations.is_empty() {
+            return Ok(None);
+        }
+        let tid = self.task.task_id;
+        self.store
+            .record_write_attempt(&self.task.run_id, "worker", tid, false, &after.rev_id)?;
+        let context = if recovered {
+            "Recovered worktree edits"
+        } else {
+            "Changed paths"
+        };
+        let paths = format!(
+            "['{}']",
+            violations
+                .iter()
+                .map(|p| p.replace('\\', "\\\\").replace('\'', "\\'"))
+                .collect::<Vec<_>>()
+                .join("', '")
+        );
+        self.block(
+            "write_outside_allowed_paths",
+            &violations.join(", "),
+            &format!("{context} outside allowed_paths (D025): {paths}"),
+        )?;
+        Ok(Some(format!(
+            "D025 blocked out-of-scope edits on task {tid}: {paths}"
+        )))
+    }
+
+    fn rate_limited(
+        &self,
+        result: &TurnResult,
+        switched: bool,
+        has_fallback: bool,
+    ) -> Result<String> {
+        let tid = self.task.task_id;
+        let role = self.role;
+        let can_switch = !switched && has_fallback;
+        let reset = result
+            .rate_limit_reset
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("unknown");
+        self.delivery(
+            DeliveryOutcome::RateLimited,
+            DeliveryOptions {
+                activate_fallback: can_switch,
+                next_action: (can_switch && role == "reviewer").then(|| {
+                    (
+                        None,
+                        ActionKind::ReviewerTurn,
+                        Some(json!({"rev": self.task.verified_rev, "fallback": true})),
+                    )
+                }),
+                ..self.receipt()
+            },
+        )?;
+        if !can_switch {
+            let detail = if switched {
+                "fallback harness also hit rate limit".into()
+            } else {
+                format!("no {role} fallback configured")
+            };
+            let title = if role == "reviewer" {
+                "Reviewer"
+            } else {
+                "Worker"
+            };
+            Self::new(self.store, self.epoch, self.task, role).block(
+                "rate_limit_recovery",
+                &format!("task:{tid}"),
+                &format!("{title} hit rate limit (reset={reset}); {detail}"),
+            )?;
+        }
+        Ok(format!("Task {tid} {role} hit rate limit (reset={reset})"))
+    }
+
+    fn worker_exited(&self, rev: &str, reported: bool) -> Result<()> {
+        self.delivery(
+            DeliveryOutcome::WorkerExited,
+            DeliveryOptions {
+                rev: Some(rev),
+                reported,
+                ..self.receipt()
+            },
+        )?;
+        Ok(())
+    }
+
+    fn finish_worker(
+        &self,
+        root: &Path,
+        before: &WorktreeSnapshot,
+        attempt: &AttemptRecord,
+        result: &TurnResult,
+        interval: Duration,
+    ) -> Result<String> {
+        let (stable, _, after) = verify_two_stable_observations(root, interval)?;
+        if let Some(note) = self.audit_paths(root, before, &after, false)? {
+            return Ok(note);
+        }
+        let tid = self.task.task_id;
+        if after.rev_id != before.rev_id {
+            self.store.record_write_attempt(
+                &self.task.run_id,
+                "worker",
+                tid,
+                true,
+                &after.rev_id,
+            )?;
+        }
+        let reported = result.reported && completed_with_evidence(result);
+        if reported {
+            let path = Path::new(
+                attempt
+                    .report_path
+                    .as_deref()
+                    .context("Missing worker report path")?,
+            );
+            // Recheck after the untrusted turn, then replace rather than following a file link.
+            let path = validate_state_dir(path, &[])?;
+            let mut tmp = tempfile::NamedTempFile::new_in(
+                path.parent().context("Missing reports directory")?,
+            )?;
+            serde_json::to_writer(
+                &mut tmp,
+                &json!({"task_id": tid, "rev_id": after.rev_id, "outcome": "succeeded"}),
+            )?;
+            tmp.persist(path)?;
+        }
+        self.worker_exited(&after.rev_id, reported)?;
+        if !reported {
+            let rc = optional_number(result.exit_code);
+            let (count, escalated) = self.failure(&format!("worker-failed-rc{rc}"))?;
+            return Ok(format!("Worker attempt {} failed/unreported (status={}, rc={rc}); count={count}, escalated={}", self.attempt_id, result.status, flag(escalated)));
+        }
+        let task = self.store.get_task(&self.task.run_id, tid)?;
+        let gate = TaskGate::new(self.store, self.epoch, &task, "worker");
+        if let Some(note) = gate.audit_paths(root, before, &after, false)? {
+            return Ok(note);
+        }
+        gate.verify_and_enqueue_review(root, &after, stable)
+    }
+
+    fn failure(&self, signature: &str) -> Result<(i64, bool)> {
+        self.store
+            .record_check_failure(&self.task.run_id, self.epoch, self.task.task_id, signature)
+    }
+
+    fn verify_and_enqueue_review(
+        &self,
+        root: &Path,
+        after: &WorktreeSnapshot,
+        stable: bool,
+    ) -> Result<String> {
+        if !stable {
+            let (count, escalated) = self.failure("unstable-disk-observation")?;
+            return Ok(format!(
+                "Disk observations unstable; count={count}, escalated={}",
+                flag(escalated)
+            ));
+        }
+        let dod = run_dod_commands(root, &self.task.dod_commands, Duration::from_secs(300))?;
+        if !dod.passed {
+            let sig = dod.failure_sig.as_deref();
+            let (count, escalated) =
+                self.failure(sig.filter(|s| !s.is_empty()).unwrap_or("dod-failed"))?;
+            return Ok(format!(
+                "DoD failed on task {} (sig={}, consecutive={count}, escalated={})",
+                self.task.task_id,
+                sig.unwrap_or("None"),
+                flag(escalated)
+            ));
+        }
+        let post = snapshot_worktree(root)?;
+        if !post.git_ok || post.rev_id != after.rev_id {
+            let (count, escalated) = self.failure("dod-mutated-worktree")?;
+            return Ok(format!(
+                "DoD command mutated worktree ({} -> {}); count={count}, escalated={}",
+                after.rev_id,
+                post.rev_id,
+                flag(escalated)
+            ));
+        }
+        let next = self.delivery(
+            DeliveryOutcome::DiskVerified,
+            DeliveryOptions {
+                rev: Some(&after.rev_id),
+                next_action: Some((
+                    None,
+                    ActionKind::ReviewerTurn,
+                    Some(json!({"rev": after.rev_id})),
+                )),
+                ..Default::default()
+            },
+        )?;
+        Ok(format!(
+            "Disk gate & DoD passed at {}; scheduled reviewer action={}",
+            after.rev_id,
+            optional_number(next.map(|a| a.action_id))
+        ))
+    }
+
+    fn finish_review(
+        &self,
+        after: &WorktreeSnapshot,
+        result: &TurnResult,
+        notes: &mut Vec<String>,
+    ) -> Result<()> {
+        let run_id = &self.task.run_id;
+        let tid = self.task.task_id;
+        let Some(verdict) = result.verdict.as_deref().filter(|v| {
+            completed_with_evidence(result)
+                && matches!(*v, "pass" | "conditionalPass" | "requestChanges")
+        }) else {
+            self.block(
+                "reviewer_verdict_recovery",
+                &format!("task:{tid}"),
+                &format!(
+                    "Reviewer attempt {} returned no valid verdict (status={}, rc={})",
+                    self.attempt_id,
+                    result.status,
+                    optional_number(result.exit_code)
+                ),
+            )?;
+            notes.push(format!("Reviewer turn failed or omitted anchored VERDICT line; task {tid} blocked without burning round"));
+            return Ok(());
+        };
+        if verdict == "pass" && self.task.verified_rev.as_deref() == Some(after.rev_id.as_str()) {
+            self.delivery(
+                DeliveryOutcome::ReviewerPass,
+                DeliveryOptions {
+                    rev: Some(&after.rev_id),
+                    ..self.receipt()
+                },
+            )?;
+            self.store.complete_task(run_id, self.epoch, tid)?;
+            notes.push(format!(
+                "Independent reviewer PASS at {}; task {tid} completed",
+                after.rev_id
+            ));
+            if self
+                .store
+                .list_tasks(run_id)?
+                .iter()
+                .all(|t| t.status == TaskStatus::Done)
+            {
+                let run = self.store.complete_run(run_id, self.epoch)?;
+                notes.push(format!(
+                    "Run {run_id} completed (completions={})",
+                    run.completions
+                ));
+            }
+        } else {
+            let (round, escalated) = self.store.record_review_changes_requested(
+                run_id,
+                self.epoch,
+                tid,
+                Some(self.attempt_id),
+                verdict,
+            )?;
+            notes.push(format!(
+                "Reviewer returned {verdict} (round={round}/{MAX_REVIEW_ROUNDS}, escalated={})",
+                flag(escalated)
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::adapters::{PreflightResult, ProcessStarted};
+    use crate::disk_gate::git_command;
+    use crate::trace_export::{replay_with_lean_checker, write_runtime_trace};
+    use std::cell::Cell;
+    use std::path::PathBuf;
+    use std::process::Stdio;
+    use std::rc::Rc;
+
+    struct Scripted {
+        name: &'static str,
+        handler: fn(TurnRequest<'_>) -> Result<TurnResult>,
+        ready: bool,
+        reconciliation: Option<bool>,
+        calls: Rc<Cell<usize>>,
+    }
+
+    fn script(name: &'static str, handler: fn(TurnRequest<'_>) -> Result<TurnResult>) -> Scripted {
+        Scripted {
+            name,
+            handler,
+            ready: true,
+            reconciliation: Some(true),
+            calls: Rc::default(),
+        }
+    }
+
+    impl HarnessAdapter for Scripted {
+        fn name(&self) -> &str {
+            self.name
+        }
+
+        fn preflight(&self, role: &str, _: &Path, _: &[String]) -> PreflightResult {
+            PreflightResult {
+                ok: self.ready,
+                harness: self.name.into(),
+                role: role.into(),
+                reason: if self.ready {
+                    "ok"
+                } else {
+                    "unattended permissions unsupported"
+                }
+                .into(),
+                supports_unattended: self.ready,
+            }
+        }
+
+        fn execute_turn(
+            &mut self,
+            req: TurnRequest<'_>,
+            _: Option<&mut ProcessStarted<'_>>,
+        ) -> Result<TurnResult> {
+            self.calls.set(self.calls.get() + 1);
+            (self.handler)(req)
+        }
+
+        fn reconcile_unknown(
+            &self,
+            _: &RunRecord,
+            _: &OutboxRecord,
+            _: Option<&AttemptRecord>,
+        ) -> Option<bool> {
+            self.reconciliation
+        }
+    }
+
+    fn git(repo: &Path, args: &[&str]) -> Result<String> {
+        let out = git_command()
+            .current_dir(repo)
+            .args([
+                "-c",
+                "user.name=Tester",
+                "-c",
+                "user.email=test@example.com",
+                "-c",
+                "commit.gpgSign=false",
+            ])
+            .args(args)
+            .output()?;
+        ensure!(
+            out.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        Ok(String::from_utf8(out.stdout)?.trim().into())
+    }
+
+    fn binding(name: &str, model: &str, effort: &str) -> RoleBinding {
+        RoleBinding {
+            harness: name.into(),
+            model: model.into(),
+            effort: effort.into(),
+        }
+    }
+
+    fn policy() -> RuntimePolicy {
+        RuntimePolicy {
+            coordinator: binding("codex", "gpt-5", "high"),
+            worker: binding("claude", "claude-sonnet", "medium"),
+            reviewer: binding("codex", "gpt-5", "high"),
+            ..Default::default()
+        }
+    }
+
+    fn both_fallbacks() -> RuntimePolicy {
+        RuntimePolicy {
+            worker_fallback: Some(binding("fb-w", "m1", "high")),
+            reviewer_fallback: Some(binding("fb-r", "m2", "high")),
+            ..policy()
+        }
+    }
+
+    fn task(id: i64, path: &str) -> TaskSpec {
+        TaskSpec {
+            task_id: id,
+            title: format!("Fix {path}"),
+            spec: "Fix addition".into(),
+            allowed_paths: vec![path.into()],
+            dod_commands: vec![],
+            depends_on: vec![],
+        }
+    }
+
+    fn calc_task() -> TaskSpec {
+        // Compile a real assertion. Keep compiler output outside the observed repository.
+        TaskSpec {
+            dod_commands: vec![[
+                "rustc",
+                "--crate-type=lib",
+                "--emit=metadata",
+                "-o",
+                "../calc.rmeta",
+                "test_calc.rs",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect()],
+            ..task(1, "calc.rs")
+        }
+    }
+
+    struct Fixture {
+        _dir: tempfile::TempDir,
+        repo: PathBuf,
+        store: StateStore,
+    }
+
+    impl Fixture {
+        fn new() -> Result<Self> {
+            let dir = tempfile::tempdir()?;
+            let repo = dir.path().join("synthetic-repo");
+            fs::create_dir(&repo)?;
+            git(&repo, &["init"])?;
+            fs::write(
+                repo.join("calc.rs"),
+                "pub const fn add(a:i32, b:i32) -> i32 { a - b }\n",
+            )?;
+            fs::write(
+                repo.join("test_calc.rs"),
+                "mod calc;\nconst _: () = assert!(calc::add(2, 3) == 5);\n",
+            )?;
+            fs::write(repo.join("forbidden.txt"), "locked\n")?;
+            fs::write(repo.join("other.rs"), "const VAL: i32 = 1;\n")?;
+            git(&repo, &["add", "."])?;
+            git(&repo, &["commit", "-m", "initial failing test"])?;
+            let store = StateStore::new(&dir.path().join("state"), &[&repo])?;
+            Ok(Self {
+                _dir: dir,
+                repo,
+                store,
+            })
+        }
+
+        fn start(&self, id: &str, tasks: &[TaskSpec], turns: i64, usd: f64) -> Result<()> {
+            let base = snapshot_worktree(&self.repo)?.rev_id;
+            self.store.create_run(
+                id, &self.repo, &self.repo, &base, tasks, turns, usd, "sup-1",
+            )?;
+            Ok(())
+        }
+
+        fn supervisor(
+            &self,
+            policy: RuntimePolicy,
+            scripts: impl IntoIterator<Item = Scripted>,
+        ) -> UnattendedSupervisor<'_> {
+            let adapters = scripts
+                .into_iter()
+                .map(|s| (s.name.to_owned(), Box::new(s) as Box<dyn HarnessAdapter>))
+                .collect();
+            UnattendedSupervisor::new(&self.store, adapters, policy, Duration::ZERO)
+        }
+
+        fn review(&self, id: &str) -> Result<()> {
+            let checker = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .unwrap()
+                .join("formal/.lake/build/bin")
+                .join(format!("chaldea-trace{}", std::env::consts::EXE_SUFFIX));
+            if checker.is_file() {
+                let path = self.store.state_dir.join(format!("{id}-trace.json"));
+                write_runtime_trace(&self.store, id, &path, None)?;
+                let output = replay_with_lean_checker(&path, &checker)?;
+                let stdout = String::from_utf8(output.stdout)?;
+                assert!(
+                    output.status.success(),
+                    "{stdout}\n{}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                assert!(stdout.contains("\"firstDivergence\":null"), "{stdout}");
+                eprintln!("Lean replay {id}: {stdout}");
+            }
+            Ok(())
+        }
+
+        fn decision(&self, id: &str, permission: &str) -> Result<DecisionRecord> {
+            assert_eq!(
+                self.store.get_task(id, 1)?.status,
+                TaskStatus::BlockedDecision
+            );
+            let mut decisions = self.store.list_decisions(id, true)?;
+            assert_eq!(decisions.len(), 1);
+            let decision = decisions.pop().unwrap();
+            assert_eq!(decision.requested_permission, permission);
+            Ok(decision)
+        }
+
+        fn interrupted_worker(&self, id: &str, report: Option<&str>) -> Result<AttemptRecord> {
+            let action = self
+                .store
+                .schedule_action(id, 1, 1, ActionKind::WorkerTurn, None, None)?
+                .unwrap();
+            let (_, attempt) = self.store.dispatch_action(
+                id,
+                1,
+                action.action_id,
+                "worker",
+                "claude",
+                "s",
+                "m",
+                report,
+            )?;
+            let mut child = git_command()
+                .arg("--version")
+                .stdout(Stdio::null())
+                .spawn()?;
+            let pid = child.id();
+            assert!(child.wait()?.success());
+            self.store
+                .record_attempt_process(id, 1, attempt.attempt_id, Some(pid), None, None)?;
+            Ok(attempt)
+        }
+    }
+
+    fn completed(summary: &str) -> TurnResult {
+        TurnResult {
+            status: "completed".into(),
+            exit_code: Some(0),
+            summary: summary.into(),
+            ..Default::default()
+        }
+    }
+
+    fn fix(req: TurnRequest<'_>) -> Result<TurnResult> {
+        assert_eq!(req.role, "worker");
+        fs::write(
+            Path::new(&req.run.worktree_path).join("calc.rs"),
+            "pub const fn add(a:i32, b:i32) -> i32 { a + b }\n",
+        )?;
+        Ok(TurnResult {
+            reported: true,
+            session_id: Some("claude-s1".into()),
+            ..completed("Fixed addition")
+        })
+    }
+
+    fn pass(req: TurnRequest<'_>) -> Result<TurnResult> {
+        assert_eq!(req.role, "reviewer");
+        assert!(req.resume_session_id.is_none());
+        Ok(TurnResult {
+            verdict: Some("pass".into()),
+            ..completed("VERDICT: PASS")
+        })
+    }
+
+    fn rate_limit(_: TurnRequest<'_>) -> Result<TurnResult> {
+        Ok(TurnResult {
+            status: "rate_limit".into(),
+            exit_code: Some(1),
+            rate_limit_reset: Some("10m".into()),
+            ..Default::default()
+        })
+    }
+
+    fn fail(_: TurnRequest<'_>) -> Result<TurnResult> {
+        Ok(TurnResult {
+            status: "failed".into(),
+            exit_code: Some(1),
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn normal_unattended_fix_verify_review_pass_and_lean_replay() -> Result<()> {
+        let f = Fixture::new()?;
+        let id = "exp-1";
+        f.start(id, &[calc_task()], 4, 2.0)?;
+        let mut sup = f.supervisor(policy(), [script("claude", fix), script("codex", pass)]);
+        let reports = sup.run_until_idle(id, 1, 50)?;
+        let run = f.store.get_run(id)?;
+        assert_eq!(run.status, RunStatus::Completed);
+        assert_eq!(run.completions, 1);
+        assert_eq!(reports.len(), 2);
+        assert_eq!(reports[1].run_status, "completed");
+        let verified = f.store.get_task(id, 1)?.verified_rev.unwrap();
+        let attempts = f.store.list_attempts(id)?;
+        assert!(matching_report(
+            attempts[0].report_path.as_deref(),
+            1,
+            &verified
+        ));
+        assert!(attempts[1].report_path.is_none());
+        assert!(!sup.step_once(id, 1)?.progressed);
+        f.review(id)
+    }
+
+    #[test]
+    fn r1_02_out_of_scope_edit_before_rate_limit_denial_or_failure_still_blocked() -> Result<()> {
+        let f = Fixture::new()?;
+        for status in ["rate_limit", "permission_denied", "failed"] {
+            f.start(status, &[task(1, "calc.rs")], 4, 2.0)?;
+            let sneaky = script("claude", |req| {
+                fs::write(
+                    Path::new(&req.run.worktree_path).join("forbidden.txt"),
+                    &req.run.run_id,
+                )?;
+                Ok(TurnResult {
+                    status: req.run.run_id.clone(),
+                    ..rate_limit(req)?
+                })
+            });
+            let mut sup = f.supervisor(policy(), [sneaky, script("codex", pass)]);
+            sup.step_once(status, 1)?;
+            assert_eq!(
+                f.decision(status, "write_outside_allowed_paths")?.target,
+                "forbidden.txt"
+            );
+            assert_eq!(f.store.get_run(status)?.turns_used, 1);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn r1_04_worker_fallback_preserves_primary_reviewer() -> Result<()> {
+        let f = Fixture::new()?;
+        let id = "exp-fb";
+        f.start(id, &[calc_task()], 6, 2.0)?;
+        let policy = RuntimePolicy {
+            worker_fallback: Some(binding("fallback-w", "m1", "high")),
+            ..policy()
+        };
+        let fallback = script("fallback-w", fix);
+        let reviewer = script("codex", pass);
+        let worker_calls = fallback.calls.clone();
+        let review_calls = reviewer.calls.clone();
+        let mut sup = f.supervisor(policy, [script("claude", rate_limit), fallback, reviewer]);
+        sup.run_until_idle(id, 1, 50)?;
+        assert_eq!(f.store.get_run(id)?.status, RunStatus::Completed);
+        assert_eq!((worker_calls.get(), review_calls.get()), (1, 1));
+        f.review(id)
+    }
+
+    #[test]
+    fn r1_06_missing_adapter_blocks_before_budget_and_worker_failure_never_schedules_review(
+    ) -> Result<()> {
+        let f = Fixture::new()?;
+        let id = "exp-unreg";
+        f.start(id, &[task(1, "calc.rs")], 4, 2.0)?;
+        let unregistered = RuntimePolicy {
+            worker: binding("omp", "m", "m"),
+            ..policy()
+        };
+        f.supervisor(unregistered, []).step_once(id, 1)?;
+        f.decision(id, "supported_unattended_adapter")?;
+        assert_eq!(f.store.get_run(id)?.turns_used, 0);
+
+        let id = "exp-failw";
+        f.start(id, &[task(1, "calc.rs")], 4, 2.0)?;
+        let reviewer = script("codex", pass);
+        let calls = reviewer.calls.clone();
+        f.supervisor(policy(), [script("claude", fail), reviewer])
+            .step_once(id, 1)?;
+        assert_eq!(calls.get(), 0);
+        let task = f.store.get_task(id, 1)?;
+        assert_eq!(task.status, TaskStatus::Ready);
+        assert_eq!(task.consecutive_failures, 1);
+        assert_eq!(f.store.list_outbox(id)?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn empty_worker_evidence_and_nonzero_exit_never_schedule_review() -> Result<()> {
+        let f = Fixture::new()?;
+        for (id, code) in [("empty", 0), ("interrupted", 3_221_225_786_i64)] {
+            f.start(id, &[task(1, "calc.rs")], 4, 2.0)?;
+            let worker = script("claude", |req| {
+                let interrupted = req.run.run_id == "interrupted";
+                Ok(TurnResult {
+                    reported: true,
+                    exit_code: Some(if interrupted { 3_221_225_786 } else { 0 }),
+                    ..completed(if interrupted {
+                        "Partial report"
+                    } else {
+                        " \n\t"
+                    })
+                })
+            });
+            f.supervisor(policy(), [worker]).step_once(id, 1)?;
+            let task = f.store.get_task(id, 1)?;
+            assert_eq!(task.status, TaskStatus::Ready);
+            assert!(task.reported_rev.is_none());
+            assert_eq!(
+                task.last_failure_sig,
+                Some(format!("worker-failed-rc{code}"))
+            );
+            let attempt = &f.store.list_attempts(id)?[0];
+            assert_eq!(attempt.exit_code, Some(code));
+            assert!(!Path::new(attempt.report_path.as_ref().unwrap()).exists());
+            assert_eq!(f.store.list_outbox(id)?.len(), 1);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn empty_reviewer_evidence_neither_passes_nor_consumes_a_round() -> Result<()> {
+        let f = Fixture::new()?;
+        for id in ["empty-summary", "empty-verdict"] {
+            f.start(id, &[task(1, "calc.rs")], 4, 2.0)?;
+            let reviewer = script("codex", |req| {
+                let blank = req.run.run_id == "empty-summary";
+                Ok(TurnResult {
+                    verdict: Some(if blank { "pass" } else { "" }.into()),
+                    ..completed(if blank { " " } else { "No verdict" })
+                })
+            });
+            f.supervisor(policy(), [script("claude", fix), reviewer])
+                .run_until_idle(id, 1, 3)?;
+            f.decision(id, "reviewer_verdict_recovery")?;
+            let task = f.store.get_task(id, 1)?;
+            assert_eq!(task.review_round, 0);
+            assert!(task.pass_rev.is_none());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn r1_06_preflight_approval_restores_verified_without_a_new_worker() -> Result<()> {
+        let f = Fixture::new()?;
+        let id = "exp-rev-rec";
+        f.start(id, &[calc_task()], 6, 2.0)?;
+        let blocked = Scripted {
+            ready: false,
+            ..script("codex", pass)
+        };
+        let mut sup = f.supervisor(policy(), [script("claude", fix), blocked]);
+        sup.run_until_idle(id, 1, 50)?;
+        f.decision(id, "unattended_harness_capability")?;
+        assert_eq!(
+            f.store.get_task(id, 1)?.pre_block_status.as_deref(),
+            Some("verified")
+        );
+        f.store.resolve_decision(id, 1, true, "Codex fixed")?;
+        assert_eq!(f.store.get_task(id, 1)?.status, TaskStatus::Verified);
+        sup.adapters
+            .insert("codex".into(), Box::new(script("codex", pass)));
+        sup.run_until_idle(id, 1, 50)?;
+        let run = f.store.get_run(id)?;
+        assert_eq!(run.status, RunStatus::Completed);
+        assert_eq!(run.turns_used, 2);
+        f.review(id)
+    }
+
+    #[test]
+    fn reviewer_mutation_rejects_pass_and_approval_invalidates_all_stale_evidence() -> Result<()> {
+        let f = Fixture::new()?;
+        let id = "exp-rev-ro";
+        f.start(id, &[calc_task()], 4, 2.0)?;
+        let rogue = script("codex", |req| {
+            fs::write(
+                Path::new(&req.run.worktree_path).join("calc.rs"),
+                "// reviewer tampered\n",
+            )?;
+            pass(req)
+        });
+        let mut sup = f.supervisor(policy(), [script("claude", fix), rogue]);
+        sup.run_until_idle(id, 1, 50)?;
+        f.decision(id, "read_only_violation")?;
+        assert_eq!(f.store.get_run(id)?.completions, 0);
+        f.store.resolve_decision(id, 1, true, "Cleaned tampering")?;
+        let task = f.store.get_task(id, 1)?;
+        assert_eq!(task.status, TaskStatus::Ready);
+        assert_eq!(
+            (task.reported_rev, task.verified_rev, task.pass_rev),
+            (None, None, None)
+        );
+        let fresh = script("claude", |req| {
+            assert_eq!(req.resume_session_id, Some("claude-s1"));
+            fix(req)
+        });
+        let mut clean = f.supervisor(policy(), [fresh, script("codex", pass)]);
+        clean.run_until_idle(id, 1, 50)?;
+        assert_eq!(f.store.get_run(id)?.status, RunStatus::Completed);
+        f.review(id)
+    }
+
+    #[test]
+    fn r2_01_post_dispatch_reviewer_crash_preserves_round_and_reschedules_on_approval() -> Result<()>
+    {
+        let f = Fixture::new()?;
+        let id = "exp-r201";
+        f.start(id, &[calc_task()], 6, 2.0)?;
+        let reviewer = script("codex", |req| {
+            if req.action.payload["resumed_review"] == true {
+                pass(req)
+            } else {
+                fail(req)
+            }
+        });
+        let calls = reviewer.calls.clone();
+        let mut sup = f.supervisor(policy(), [script("claude", fix), reviewer]);
+        sup.run_until_idle(id, 1, 50)?;
+        f.decision(id, "reviewer_verdict_recovery")?;
+        let task = f.store.get_task(id, 1)?;
+        assert_eq!(task.pre_block_status.as_deref(), Some("verified"));
+        assert_eq!(task.review_round, 0);
+        let statuses: Vec<_> = f
+            .store
+            .list_outbox(id)?
+            .into_iter()
+            .map(|a| a.status)
+            .collect();
+        assert_eq!(statuses, [OutboxStatus::Confirmed, OutboxStatus::Confirmed]);
+        f.store.resolve_decision(id, 1, true, "Retry reviewer")?;
+        assert_eq!(f.store.get_task(id, 1)?.status, TaskStatus::Verified);
+        sup.run_until_idle(id, 1, 50)?;
+        assert_eq!(f.store.get_run(id)?.status, RunStatus::Completed);
+        assert_eq!(calls.get(), 2);
+        assert_eq!(f.store.get_task(id, 1)?.review_round, 1);
+        f.review(id)
+    }
+
+    #[test]
+    fn r2_02_reviewer_fallback_is_role_local() -> Result<()> {
+        let f = Fixture::new()?;
+        let id = "exp-r202-a";
+        f.start(id, &[calc_task()], 6, 2.0)?;
+        let primary = script("codex", rate_limit);
+        let fallback = script("fb-r", pass);
+        let first = primary.calls.clone();
+        let second = fallback.calls.clone();
+        let mut sup = f.supervisor(both_fallbacks(), [script("claude", fix), primary, fallback]);
+        sup.run_until_idle(id, 1, 50)?;
+        assert_eq!(f.store.get_run(id)?.status, RunStatus::Completed);
+        assert_eq!((first.get(), second.get()), (1, 1));
+        let task = f.store.get_task(id, 1)?;
+        assert!(!task.worker_fallback_active);
+        assert!(task.reviewer_fallback_active);
+        f.review(id)
+    }
+
+    #[test]
+    fn r2_02_stopped_worker_fallback_does_not_starve_independent_task() -> Result<()> {
+        let f = Fixture::new()?;
+        let id = "exp-r202-b";
+        f.start(id, &[task(1, "calc.rs"), task(2, "other.rs")], 8, 2.0)?;
+        let worker = script("claude", |req| {
+            if req.task.task_id == 1 {
+                return rate_limit(req);
+            }
+            fs::write(
+                Path::new(&req.run.worktree_path).join("other.rs"),
+                "const VAL: i32 = 2;\n",
+            )?;
+            Ok(TurnResult {
+                reported: true,
+                ..completed("Updated other.rs")
+            })
+        });
+        let mut sup = f.supervisor(
+            both_fallbacks(),
+            [worker, script("fb-w", rate_limit), script("codex", pass)],
+        );
+        sup.run_until_idle(id, 1, 50)?;
+        f.decision(id, "rate_limit_recovery")?;
+        assert_eq!(f.store.get_task(id, 2)?.status, TaskStatus::Done);
+        let run = f.store.get_run(id)?;
+        assert_eq!(run.turns_used, 4);
+        assert_eq!(run.status, RunStatus::Active);
+        f.review(id)
+    }
+
+    #[test]
+    fn r2_02_stopped_reviewer_fallback_resets_after_approval() -> Result<()> {
+        let f = Fixture::new()?;
+        let id = "exp-r202-c";
+        f.start(id, &[calc_task()], 8, 2.0)?;
+        let mut sup = f.supervisor(
+            both_fallbacks(),
+            [
+                script("claude", fix),
+                script("codex", rate_limit),
+                script("fb-r", rate_limit),
+            ],
+        );
+        sup.run_until_idle(id, 1, 50)?;
+        f.decision(id, "rate_limit_recovery")?;
+        let run = f.store.get_run(id)?;
+        assert_eq!(run.turns_used, 3);
+        assert_eq!(run.status, RunStatus::Active);
+        sup.adapters
+            .insert("codex".into(), Box::new(script("codex", pass)));
+        f.store.resolve_decision(id, 1, true, "Rate limit reset")?;
+        let task = f.store.get_task(id, 1)?;
+        assert_eq!(task.status, TaskStatus::Verified);
+        assert!(!task.reviewer_fallback_active);
+        sup.run_until_idle(id, 1, 50)?;
+        assert_eq!(f.store.get_run(id)?.status, RunStatus::Completed);
+        f.review(id)
+    }
+
+    #[test]
+    fn r2_03_exact_usd_cap_still_completes_run() -> Result<()> {
+        let f = Fixture::new()?;
+        let id = "exp-r203-usd";
+        f.start(id, &[calc_task()], 4, 1.0)?;
+        let worker = script("claude", |req| {
+            Ok(TurnResult {
+                cost_usd: 0.5,
+                ..fix(req)?
+            })
+        });
+        let reviewer = script("codex", |req| {
+            Ok(TurnResult {
+                cost_usd: 0.5,
+                ..pass(req)?
+            })
+        });
+        f.supervisor(policy(), [worker, reviewer])
+            .run_until_idle(id, 1, 50)?;
+        let run = f.store.get_run(id)?;
+        assert_eq!(run.status, RunStatus::Completed);
+        assert_eq!(run.completions, 1);
+        assert_eq!(run.cost_usd, 1.0);
+        f.review(id)
+    }
+
+    fn audit_replacement(
+        f: &Fixture,
+        allowed: &str,
+        denied: Option<&str>,
+        recover: bool,
+        replace: fn(&Path) -> Result<()>,
+        worker: Scripted,
+    ) -> Result<()> {
+        let id = "replacement";
+        f.start(id, &[task(1, allowed)], 4, 2.0)?;
+        let mut sup = f.supervisor(policy(), [worker]);
+        if recover {
+            let path = f.store.state_dir.join("report.json");
+            f.interrupted_worker(id, path.to_str())?;
+            replace(&f.repo)?;
+            let rev = snapshot_worktree(&f.repo)?.rev_id;
+            fs::write(
+                path,
+                serde_json::to_vec(&json!({
+                    "task_id": 1, "rev_id": rev, "outcome": "succeeded"
+                }))?,
+            )?;
+            sup.resume_and_reconcile(id, "sup-2")?;
+        } else {
+            sup.step_once(id, 1)?;
+        }
+        assert!(f.store.get_run(id)?.active_writer_attempt_id.is_none());
+        if let Some(denied) = denied {
+            assert_eq!(
+                f.decision(id, "write_outside_allowed_paths")?.target,
+                denied
+            );
+            assert_eq!(f.store.list_outbox(id)?.len(), 1);
+        } else {
+            assert_eq!(f.store.get_task(id, 1)?.status, TaskStatus::Verified);
+            assert_eq!(f.store.list_outbox(id)?[1].kind, ActionKind::ReviewerTurn);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn file_replaced_by_directory_is_audited_after_worker_exit_and_recovery() -> Result<()> {
+        fn replace(root: &Path) -> Result<()> {
+            let path = root.join("calc.rs");
+            fs::remove_file(&path)?;
+            fs::create_dir(&path)?;
+            fs::write(path.join("child.txt"), "replacement\n")?;
+            Ok(())
+        }
+        for recover in [false, true] {
+            for (allowed, denied) in [("calc.rs", None), ("*.rs", Some("calc.rs/child.txt"))] {
+                let f = Fixture::new()?;
+                let worker = script("claude", |req| {
+                    replace(Path::new(&req.run.worktree_path))?;
+                    Ok(TurnResult {
+                        reported: true,
+                        ..completed("Replaced calc.rs with a directory")
+                    })
+                });
+                audit_replacement(&f, allowed, denied, recover, replace, worker)?;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn directory_replaced_by_staged_file_is_audited_after_worker_exit_and_recovery() -> Result<()> {
+        fn replace(root: &Path) -> Result<()> {
+            fs::remove_file(root.join("calc.rs/child.txt"))?;
+            fs::remove_dir(root.join("calc.rs"))?;
+            fs::write(root.join("calc.rs"), "ordinary replacement\n")?;
+            git(root, &["add", "-A", "--", "calc.rs"])?;
+            Ok(())
+        }
+        for recover in [false, true] {
+            for (allowed, denied) in [
+                ("calc.rs", None),
+                ("*.rs", Some("calc.rs/child.txt")),
+                ("calc.rs/", Some("calc.rs")),
+            ] {
+                let f = Fixture::new()?;
+                fs::remove_file(f.repo.join("calc.rs"))?;
+                fs::create_dir(f.repo.join("calc.rs"))?;
+                fs::write(f.repo.join("calc.rs/child.txt"), "tracked child\n")?;
+                git(&f.repo, &["add", "-A"])?;
+                git(
+                    &f.repo,
+                    &["commit", "-m", "Track a directory instead of a file"],
+                )?;
+                let worker = script("claude", |req| {
+                    replace(Path::new(&req.run.worktree_path))?;
+                    Ok(TurnResult {
+                        reported: true,
+                        ..completed("Replaced directory with file")
+                    })
+                });
+                audit_replacement(&f, allowed, denied, recover, replace, worker)?;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn r2_03_resume_detects_unauthorized_commit_after_worker_dies() -> Result<()> {
+        let f = Fixture::new()?;
+        let id = "exp-r203-commit";
+        f.start(id, &[task(1, "calc.rs")], 4, 2.0)?;
+        f.interrupted_worker(id, None)?;
+        fs::write(
+            f.repo.join("sneaky.txt"),
+            "committed outside allowed_paths\n",
+        )?;
+        git(&f.repo, &["add", "sneaky.txt"])?;
+        git(&f.repo, &["commit", "-m", "unauthorized worker commit"])?;
+        let sup = f.supervisor(policy(), [script("claude", fix), script("codex", pass)]);
+        sup.resume_and_reconcile(id, "sup-2")?;
+        let decision = f.decision(id, "write_outside_allowed_paths")?;
+        assert!(decision.target.contains("unauthorized-commit"));
+        assert!(decision.target.contains("sneaky.txt"));
+        Ok(())
+    }
+
+    #[test]
+    fn unknown_outcome_holds_across_restart_without_duplicate_turn() -> Result<()> {
+        let f = Fixture::new()?;
+        let id = "exp-unknown";
+        f.start(id, &[task(1, "calc.rs")], 4, 2.0)?;
+        let worker = Scripted {
+            reconciliation: None,
+            ..script("claude", |_| {
+                Ok(TurnResult {
+                    status: "unknown".into(),
+                    ..Default::default()
+                })
+            })
+        };
+        let calls = worker.calls.clone();
+        let mut sup = f.supervisor(policy(), [worker, script("codex", pass)]);
+        sup.step_once(id, 1)?;
+        assert_eq!(
+            f.store.list_outbox(id)?[0].status,
+            OutboxStatus::ReconcileHold
+        );
+        assert_eq!(calls.get(), 1);
+        let restart = sup.resume_and_reconcile(id, "sup-2")?;
+        assert_eq!(restart.epoch, 2);
+        assert!(!sup.step_once(id, 2)?.progressed);
+        assert_eq!(calls.get(), 1);
+        assert!(f.store.get_run(id)?.active_writer_attempt_id.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn interrupted_review_fences_writers_until_exact_exit_even_after_cancel() -> Result<()> {
+        for confirmed in [false, true] {
+            let f = Fixture::new()?;
+            let id = "interrupted-review";
+            f.start(id, &[task(1, "calc.rs")], 4, 2.0)?;
+            f.start("writer", &[task(1, "calc.rs")], 4, 2.0)?;
+            let reviewer = Scripted {
+                reconciliation: confirmed.then_some(true),
+                ..script("codex", pass)
+            };
+            let mut sup = f.supervisor(policy(), [script("claude", fix), reviewer]);
+            sup.step_once(id, 1)?;
+            let action = &f.store.list_outbox(id)?[1];
+            let (_, a) = f.store.dispatch_action(
+                id,
+                1,
+                action.action_id,
+                "reviewer",
+                "codex",
+                "m",
+                "h",
+                None,
+            )?;
+            let mut child = git_command()
+                .args(["hash-object", "--stdin"])
+                .current_dir(&f.repo)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .spawn()?;
+            let marker = crate::process_fence::get_process_start_marker(child.id());
+            f.store.record_attempt_process(
+                id,
+                1,
+                a.attempt_id,
+                Some(child.id()),
+                marker.as_deref(),
+                None,
+            )?;
+            assert!(f
+                .store
+                .record_attempt_process(id, 1, a.attempt_id, Some(std::process::id()), None, None)
+                .unwrap_err()
+                .is::<InvariantViolationError>());
+            if confirmed {
+                f.store.cancel_run(id)?;
+            }
+            let rec = sup.resume_and_reconcile(id, "mgr-2")?;
+            let status = if confirmed {
+                OutboxStatus::Confirmed
+            } else {
+                OutboxStatus::ReconcileHold
+            };
+            assert_eq!(f.store.list_outbox(id)?[1].status, status);
+            assert!(f
+                .store
+                .record_review_changes_requested(
+                    id,
+                    rec.epoch,
+                    1,
+                    Some(a.attempt_id),
+                    "requestChanges"
+                )
+                .unwrap_err()
+                .is::<InvariantViolationError>());
+            assert!(!sup.step_once("writer", 1)?.progressed);
+            assert_eq!(f.store.get_run("writer")?.turns_used, 0);
+            assert_eq!(f.store.list_attempts(id)?[1].status, "dispatched");
+            assert!(child.wait()?.success());
+            if !confirmed {
+                fs::write(f.repo.join("forbidden.txt"), "modified during review\n")?;
+            }
+            sup.resume_and_reconcile(id, "mgr-3")?;
+            assert_eq!(f.store.list_attempts(id)?[1].status, "exited");
+            assert_eq!(f.store.list_outbox(id)?[1].status, status);
+            assert_eq!(f.store.get_task(id, 1)?.review_round, 0);
+            f.decision(
+                id,
+                if confirmed {
+                    "reviewer_verdict_recovery"
+                } else {
+                    "read_only_violation"
+                },
+            )?;
+            assert!(sup.step_once("writer", 1)?.progressed);
+            assert_eq!(f.store.get_task("writer", 1)?.status, TaskStatus::Verified);
+            f.review(id)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cancellation_takeover_and_failed_baseline_never_launch_reserved_work() -> Result<()> {
+        for role in ["worker", "reviewer"] {
+            for stop in [
+                "cancel",
+                "restart",
+                "rollback",
+                "pid-rollback",
+                "startup-cancel",
+                "startup-restart",
+                "startup-pipe",
+            ] {
+                let f = Fixture::new()?;
+                let id = "reserved";
+                f.start(id, &[task(1, "calc.rs")], 4, 2.0)?;
+                f.start("other", &[task(1, "calc.rs")], 4, 2.0)?;
+                let mut sup = f.supervisor(policy(), [script("claude", fix)]);
+                let (action, binding) = if role == "worker" {
+                    (
+                        f.store
+                            .schedule_action(id, 1, 1, ActionKind::WorkerTurn, None, None)?
+                            .unwrap(),
+                        policy().worker,
+                    )
+                } else {
+                    sup.step_once(id, 1)?;
+                    (f.store.list_outbox(id)?.pop().unwrap(), policy().reviewer)
+                };
+                let task = f.store.get_task(id, 1)?;
+                let mut gate = TaskGate::new(&f.store, 1, &task, role);
+                let (action, attempt) = gate.dispatch(action.action_id, &binding)?;
+                gate.attempt_id = attempt.attempt_id;
+                assert!(!sup.step_once("other", 1)?.progressed);
+                if stop.starts_with("startup-") {
+                    f.store.record_launch_baseline(
+                        &attempt,
+                        1,
+                        &snapshot_worktree(&f.repo)?.rev_id,
+                    )?;
+                    let mut child = f.store.launch(&attempt, 1, || {
+                        let child = if stop == "startup-pipe" {
+                            fs::write(f.repo.join("calc.rs"), "unauthorized startup edit")?;
+                            git_command()
+                                .arg("--version")
+                                .stdin(Stdio::piped())
+                                .stdout(Stdio::null())
+                                .spawn()?
+                        } else {
+                            git_command()
+                                .current_dir(&f.repo)
+                                .args(["mv", "forbidden.txt", "changed.txt"])
+                                .spawn()?
+                        };
+                        let pid = child.id();
+                        Ok((child, Some(pid), None))
+                    })?;
+                    let pipe = child.stdin.take();
+                    assert!(child.wait()?.success());
+                    if stop == "startup-pipe" {
+                        use std::io::Write;
+                        let mut pipe = pipe.unwrap();
+                        let send = f
+                            .store
+                            .handoff(&attempt, 1, child.id(), || Ok(pipe.write(b"review")?));
+                        assert!(send.is_err());
+                        assert!(f.store.abort_launch(
+                            &attempt,
+                            1,
+                            "launch_interrupted",
+                            "broken pipe"
+                        )?);
+                    } else if stop == "startup-cancel" {
+                        f.store.cancel_run(id)?;
+                        assert!(f.store.abort_launch(
+                            &attempt,
+                            1,
+                            "launch_interrupted",
+                            "cancelled"
+                        )?);
+                    } else {
+                        sup.resume_and_reconcile(id, "next")?;
+                    }
+                    f.decision(
+                        id,
+                        if role == "worker" {
+                            "write_outside_allowed_paths"
+                        } else {
+                            "read_only_violation"
+                        },
+                    )?;
+                    assert_eq!(
+                        f.store.list_outbox(id)?.last().unwrap().status,
+                        OutboxStatus::Failed
+                    );
+                    assert_eq!(f.store.list_attempts(id)?.last().unwrap().status, "exited");
+                    let events = f.store.read_raw_trace_events(id)?;
+                    let last = events
+                        .iter()
+                        .rposition(|e| e["ev"] == "writeAttempt")
+                        .unwrap();
+                    assert_eq!(events[last]["inAllowedPaths"], false);
+                    assert_eq!(events[last + 1]["ev"], "reconcileAction");
+                    f.review(id)?;
+                    continue;
+                }
+                if stop == "pid-rollback" {
+                    let db = rusqlite::Connection::open(&f.store.db_path)?;
+                    db.execute_batch("CREATE TRIGGER crash BEFORE UPDATE OF pid ON attempts BEGIN SELECT RAISE(ABORT,'lost receipt'); END")?;
+                    let mut live = None;
+                    let result = f.store.launch(&attempt, 1, || {
+                        let child = git_command()
+                            .args(["hash-object", "--stdin"])
+                            .stdin(Stdio::piped())
+                            .stdout(Stdio::null())
+                            .spawn()?;
+                        let pid = child.id();
+                        live = Some(child);
+                        Ok(((), Some(pid), None))
+                    });
+                    let mut child = live.unwrap();
+                    // The interrupted owner has no external session receipt.
+                    let recovery = (|| -> Result<bool> {
+                        f.store.cancel_run(id)?;
+                        f.supervisor(policy(), [])
+                            .resume_and_reconcile(id, "next")?;
+                        Ok(sup.step_once("other", 1)?.progressed)
+                    })();
+                    let was_live = child.try_wait()?.is_none();
+                    let _ = child.kill();
+                    child.wait()?;
+                    assert!(was_live && result.unwrap_err().to_string().contains("lost receipt"));
+                    assert!(!recovery?);
+                    assert_eq!(
+                        f.store.list_outbox(id)?.last().unwrap().status,
+                        OutboxStatus::ReconcileHold
+                    );
+                    f.review(id)?;
+                    continue;
+                }
+                if stop == "rollback" {
+                    let db = rusqlite::Connection::open(&f.store.db_path)?;
+                    db.execute_batch("CREATE TRIGGER interrupt BEFORE INSERT ON decisions BEGIN SELECT RAISE(ABORT,'interrupted'); END")?;
+                    assert!(f
+                        .store
+                        .abort_launch(&attempt, 1, "git_worktree_access", "failed")
+                        .is_err());
+                    assert_eq!(
+                        f.store.list_outbox(id)?.last().unwrap().status,
+                        OutboxStatus::DispatchedUnknown
+                    );
+                    assert!(!sup.step_once("other", 1)?.progressed);
+                    db.execute_batch("DROP TRIGGER interrupt")?;
+                }
+                if stop == "cancel" {
+                    f.store.cancel_run(id)?;
+                } else {
+                    sup.resume_and_reconcile(id, "next")?;
+                }
+                let mut adapter = script("unused", pass);
+                assert!(gate
+                    .execute(&action, &attempt, &binding, &mut adapter)?
+                    .is_none());
+                assert_eq!(adapter.calls.get(), 0);
+                assert!(f
+                    .store
+                    .launch::<()>(&attempt, 1, || panic!("spawned after stop"))
+                    .is_err());
+                f.decision(id, "launch_interrupted")?;
+                assert_eq!(
+                    f.store.list_outbox(id)?.last().unwrap().status,
+                    OutboxStatus::Failed
+                );
+                assert_eq!(f.store.list_attempts(id)?.last().unwrap().status, "exited");
+                assert!(sup.step_once("other", 1)?.progressed);
+                f.review(id)?;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn failed_baseline_releases_the_reservation_without_launching_a_harness() -> Result<()> {
+        let f = Fixture::new()?;
+        f.start("review", &[task(1, "calc.rs")], 4, 2.0)?;
+        f.start("writer", &[task(1, "calc.rs")], 4, 2.0)?;
+        let reviewer = script("codex", pass);
+        let calls = reviewer.calls.clone();
+        let mut sup = f.supervisor(policy(), [script("claude", fix), reviewer]);
+        sup.step_once("review", 1)?;
+        let git_dir = f.repo.join(".git");
+        let saved = f.store.state_dir.join("saved-git");
+        fs::rename(&git_dir, &saved)?;
+        sup.step_once("review", 1)?;
+        fs::rename(&saved, &git_dir)?;
+        f.decision("review", "git_worktree_access")?;
+        assert_eq!(calls.get(), 0);
+        assert_eq!(
+            f.store.list_outbox("review")?[1].status,
+            OutboxStatus::Failed
+        );
+        assert!(sup.step_once("writer", 1)?.progressed);
+        Ok(())
+    }
+
+    #[test]
+    fn unknown_review_without_a_pid_never_releases_the_worktree() -> Result<()> {
+        let f = Fixture::new()?;
+        f.start("review", &[task(1, "calc.rs")], 4, 2.0)?;
+        f.start("writer", &[task(1, "calc.rs")], 4, 2.0)?;
+        let reviewer = script("codex", |_| {
+            Ok(TurnResult {
+                status: "unknown".into(),
+                ..Default::default()
+            })
+        });
+        let mut sup = f.supervisor(policy(), [script("claude", fix), reviewer]);
+        sup.run_until_idle("review", 1, 3)?;
+        f.store.cancel_run("review")?;
+        sup.resume_and_reconcile("review", "mgr-2")?;
+        assert!(!sup.step_once("writer", 1)?.progressed);
+        assert_eq!(f.store.get_run("writer")?.turns_used, 0);
+        assert_eq!(
+            f.store.list_outbox("review")?[1].status,
+            OutboxStatus::ReconcileHold
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn reviewer_exit_releases_the_worktree_for_every_verdict_and_failure() -> Result<()> {
+        for id in [
+            "pass",
+            "conditionalPass",
+            "requestChanges",
+            "failed",
+            "permission_denied",
+            "rate_limit",
+            "unknown",
+        ] {
+            let f = Fixture::new()?;
+            f.start(id, &[task(1, "calc.rs")], 4, 2.0)?;
+            f.start("writer", &[task(1, "calc.rs")], 4, 2.0)?;
+            let reviewer = script("codex", |req| {
+                let status = &req.run.run_id;
+                match status.as_str() {
+                    "pass" | "conditionalPass" | "requestChanges" => Ok(TurnResult {
+                        verdict: Some(status.clone()),
+                        ..completed("review complete")
+                    }),
+                    "unknown" => {
+                        let mut child = git_command()
+                            .arg("--version")
+                            .stdout(Stdio::null())
+                            .spawn()?;
+                        let pid = child.id();
+                        assert!(child.wait()?.success());
+                        Ok(TurnResult {
+                            status: status.clone(),
+                            pid: Some(pid),
+                            ..Default::default()
+                        })
+                    }
+                    _ => Ok(TurnResult {
+                        status: status.clone(),
+                        ..fail(req)?
+                    }),
+                }
+            });
+            let mut sup = f.supervisor(policy(), [script("claude", fix), reviewer]);
+            sup.run_until_idle(id, 1, 2)?;
+            assert_eq!(f.store.list_attempts(id)?[1].status, "exited", "{id}");
+            assert!(sup.step_once("writer", 1)?.progressed, "{id}");
+            assert_eq!(f.store.get_task("writer", 1)?.status, TaskStatus::Verified);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn matching_report_restarts_at_review_without_replacing_the_worker() -> Result<()> {
+        let f = Fixture::new()?;
+        let id = "restart";
+        f.start(id, &[calc_task()], 4, 2.0)?;
+        let path = f.store.state_dir.join("worker.json");
+        f.interrupted_worker(id, path.to_str())?;
+        fs::write(
+            f.repo.join("calc.rs"),
+            "pub const fn add(a:i32, b:i32) -> i32 { a + b }\n",
+        )?;
+        let rev = snapshot_worktree(&f.repo)?.rev_id;
+        fs::write(
+            &path,
+            serde_json::to_vec(&json!({"task_id":1, "rev_id":rev, "outcome":"succeeded"}))?,
+        )?;
+        let worker = script("claude", fix);
+        let calls = worker.calls.clone();
+        let mut sup = f.supervisor(policy(), [worker, script("codex", pass)]);
+        let rec = sup.resume_and_reconcile(id, "sup-2")?;
+        assert_eq!(rec.epoch, 2);
+        assert_eq!(f.store.get_task(id, 1)?.status, TaskStatus::Verified);
+        assert_eq!(f.store.list_outbox(id)?[1].kind, ActionKind::ReviewerTurn);
+        let rec = sup.resume_and_reconcile(id, "sup-3")?;
+        assert_eq!(rec.epoch, 3);
+        sup.run_until_idle(id, rec.epoch, 50)?;
+        assert_eq!(calls.get(), 0);
+        assert_eq!(f.store.get_run(id)?.status, RunStatus::Completed);
+        f.review(id)
+    }
+
+    #[test]
+    fn denied_permission_uses_role_not_untrusted_request_and_opens_one_decision() -> Result<()> {
+        let f = Fixture::new()?;
+        let id = "denied";
+        f.start(id, &[task(1, "calc.rs")], 4, 2.0)?;
+        let denied = script("claude", |_| {
+            Ok(TurnResult {
+                status: "permission_denied".into(),
+                permission_request: Some(
+                    json!({"role":"reviewer", "requested_permission":"write", "target":"calc.rs", "reason":"read only"}),
+                ),
+                ..Default::default()
+            })
+        });
+        let mut sup = f.supervisor(policy(), [denied]);
+        sup.run_until_idle(id, 1, 50)?;
+        let d = f.decision(id, "write")?;
+        assert_eq!(
+            (d.role.as_str(), d.target.as_str(), d.reason.as_str()),
+            ("worker", "calc.rs", "read only")
+        );
+        assert_eq!(f.store.get_run(id)?.turns_used, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn mutating_dod_cannot_authorize_review() -> Result<()> {
+        let f = Fixture::new()?;
+        let id = "dod-mutation";
+        let mut spec = task(1, "calc.rs");
+        spec.dod_commands.push(
+            ["git", "checkout", "--", "calc.rs"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+        );
+        f.start(id, &[spec], 4, 2.0)?;
+        f.supervisor(policy(), [script("claude", fix)])
+            .step_once(id, 1)?;
+        let task = f.store.get_task(id, 1)?;
+        assert_eq!(
+            task.last_failure_sig.as_deref(),
+            Some("dod-mutated-worktree")
+        );
+        assert_eq!(task.status, TaskStatus::Ready);
+        assert_eq!(f.store.list_outbox(id)?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn report_ids_cannot_escape_or_address_alternate_streams() -> Result<()> {
+        for id in [
+            "",
+            ".",
+            "..",
+            "../outside",
+            "/absolute",
+            r"..\outside",
+            r"C:\absolute",
+            "name:stream",
+            "bad\0id",
+        ] {
+            assert!(validate_run_id(id).is_err(), "{id:?}");
+        }
+        let f = Fixture::new()?;
+        f.start("../escape", &[task(1, "calc.rs")], 4, 2.0)?;
+        let mut sup = f.supervisor(policy(), [script("claude", fix)]);
+        assert!(sup.step_once("../escape", 1).is_err());
+        assert_eq!(f.store.get_run("../escape")?.turns_used, 0);
+        assert!(!f.store.state_dir.join("escape-task1-act1.json").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn existing_report_link_cannot_overwrite_its_target() -> Result<()> {
+        let f = Fixture::new()?;
+        let id = "linked";
+        f.start(id, &[task(1, "calc.rs")], 4, 2.0)?;
+        let dir = f.store.state_dir.join("reports");
+        fs::create_dir(&dir)?;
+        let path = dir.join("linked-task1-act1.json");
+        let target = f.repo.join("forbidden.txt");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target, &path)?;
+        #[cfg(windows)]
+        fs::hard_link(&target, &path)?;
+        let mut sup = f.supervisor(policy(), [script("claude", fix)]);
+        #[cfg(unix)]
+        assert!(sup.step_once(id, 1).is_err());
+        #[cfg(windows)]
+        assert!(sup.step_once(id, 1)?.progressed);
+        assert_eq!(fs::read_to_string(target)?, "locked\n");
+        Ok(())
+    }
+}

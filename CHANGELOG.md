@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Replace the Python package verifier, installer, unattended runtime, tests and experiments with Rust workspace crates. `bash install.sh` uses a prebuilt installer or a local release build; it no longer invokes Python. See [installation](docs/install.md#new-installation-or-explicitly-requested-package-upgrade) for prerequisites.
+- Keep the runtime optional and its existing SQLite state format. Use `chaldea-runtime` instead of `python3 -m chaldea_runtime`. The [runtime guide](docs/unattended.md) covers switching and offline verification.
+- Portable upgrades accept `--legacy-python-root` for a retired v0.12.0 package. Check, back up and remove only exact legacy scripts; refuse modified files and preserve user code and state.
+- Fence unattended process launch and prompt delivery against cancellation and manager takeover. Recover unstarted worktree reservations without treating a missing PID as proof of exit.
+- Audit startup writes when prompt delivery fails before the first byte. Hold partial deliveries for reconciliation even if the child prints a verdict. Pin the retired package directory through cleanup and rollback to prevent a path swap from redirecting the upgrade.
+
 ## 0.12.0 - 2026-12-12
 
 - [D032](docs/DECISIONS.md#d032--optional-single-host-unattended-run-manager-issue-9): add an **optional**, opt-in single-host unattended orchestration runtime ([`docs/unattended.md`](docs/unattended.md), `runtime/chaldea_runtime/`, unbundled from `install.sh` like `formal/`) alongside a Lean 4 runtime safety model ([`formal/ChaldeaFormal/Runtime.lean`](formal/ChaldeaFormal/Runtime.lean), [`RuntimeTrace.lean`](formal/ChaldeaFormal/RuntimeTrace.lean)) for [Issue #9](https://github.com/tipsy-kereru/chaldea/issues/9):

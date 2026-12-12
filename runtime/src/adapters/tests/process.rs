@@ -1,0 +1,502 @@
+use super::super::*;
+use crate::models::{ActionKind, OutboxStatus, RunStatus, StaleEpochError, TaskStatus};
+use crate::process_fence::get_process_start_marker;
+use serde_json::json;
+use std::{env, fs, process::Command};
+use tempfile::tempdir;
+
+fn task() -> TaskRecord {
+    TaskRecord {
+        run_id: "r-agy".into(),
+        task_id: 1,
+        title: "Fix calc".into(),
+        spec: "Fix add".into(),
+        allowed_paths: vec!["calc.rs".into()],
+        dod_commands: vec![vec!["cargo".into(), "test".into()]],
+        depends_on: vec![],
+        status: TaskStatus::Verified,
+        review_round: 0,
+        consecutive_failures: 0,
+        last_failure_sig: None,
+        reported_rev: Some("abc123".into()),
+        verified_rev: Some("abc123".into()),
+        pass_rev: None,
+        worker_fallback_active: false,
+        reviewer_fallback_active: false,
+        pre_block_status: None,
+    }
+}
+
+#[test]
+fn reviewer_prompt_matches_available_tools() {
+    let task = task();
+    let disabled = build_role_prompt(&task, "reviewer", true);
+    assert!(disabled.contains("do NOT run shell/terminal commands"));
+    assert!(disabled.contains("VERDICT: PASS"));
+    let codex = build_role_prompt(&task, "reviewer", false);
+    assert!(!codex.contains("do NOT run shell/terminal commands"));
+    assert!(codex.contains("read-only inspection only"));
+    assert!(codex.contains("VERDICT: PASS"));
+    assert!(codex.contains("Verified revision: abc123"));
+    assert!(codex.contains("cargo test"));
+}
+
+fn compile_fixture(root: &Path) -> String {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/adapters/tests/harness.rs");
+    let exe = root.join(format!("local harness{}", env::consts::EXE_SUFFIX));
+    let output = Command::new(env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+        .arg("--edition=2021")
+        .arg(source)
+        .arg("-o")
+        .arg(&exe)
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    exe.into_os_string().into_string().unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn capture_preserves_signal_exit() -> Result<()> {
+    let root = tempdir()?;
+    let output = run_capture(
+        "/bin/sh",
+        &["-c", "kill -TERM $$"],
+        root.path(),
+        std::time::Duration::from_secs(5),
+    )?;
+    assert_eq!(output.code, -i64::from(libc::SIGTERM));
+    Ok(())
+}
+
+#[test]
+fn execute_stdin_timeout_stale_epoch_prespawn_and_reconcile() -> Result<()> {
+    let temp = tempdir()?;
+    let root = temp.path();
+    let binary = Some(compile_fixture(root));
+    let run = RunRecord {
+        run_id: "r-agy".into(),
+        repo_root: root.display().to_string(),
+        worktree_path: root.display().to_string(),
+        base_rev: "head0".into(),
+        budget_max_turns: 4,
+        budget_max_usd: 2.0,
+        turns_used: 1,
+        cost_usd: 0.0,
+        status: RunStatus::Active,
+        owner_epoch: 1,
+        owner_id: "sup-1".into(),
+        lease_heartbeat_at: String::new(),
+        active_writer_attempt_id: Some(1),
+        active_writer_task_id: Some(1),
+        completions: 0,
+        orca_attached: false,
+        created_at: String::new(),
+        updated_at: String::new(),
+    };
+    let task = TaskRecord {
+        status: TaskStatus::Running,
+        verified_rev: None,
+        reported_rev: None,
+        dod_commands: vec![],
+        ..task()
+    };
+    let action = OutboxRecord {
+        run_id: run.run_id.clone(),
+        action_id: 1,
+        task_id: 1,
+        kind: ActionKind::WorkerTurn,
+        epoch: 1,
+        status: OutboxStatus::DispatchedUnknown,
+        payload: json!({}),
+        attempt_id: Some(1),
+        external_session_id: None,
+        created_at: String::new(),
+        updated_at: String::new(),
+    };
+    let attempt = AttemptRecord {
+        run_id: run.run_id.clone(),
+        attempt_id: 1,
+        task_id: 1,
+        action_id: 1,
+        role: "worker".into(),
+        harness: "agy".into(),
+        model: "gemini-4-hydrogen-low".into(),
+        effort: "low".into(),
+        session_id: None,
+        pid: None,
+        pid_start_time: None,
+        status: "running".into(),
+        exit_code: None,
+        outcome: None,
+        report_path: None,
+        started_at: String::new(),
+        ended_at: None,
+    };
+    let req = TurnRequest {
+        run: &run,
+        task: &task,
+        action: &action,
+        attempt: &attempt,
+        role: "worker",
+        model: &attempt.model,
+        effort: &attempt.effort,
+        resume_session_id: None,
+    };
+    let mut agy = AgyAdapter {
+        binary: binary.clone(),
+        timeout_seconds: 10.0,
+        ..AgyAdapter::default()
+    };
+    assert!(agy.preflight("worker", root, &task.allowed_paths).ok);
+    let response = root.join("response");
+    let received = root.join("received");
+    let cid = "11111111-2222-3333-4444-555555555555";
+    fs::write(
+        &response,
+        format!(
+            "{}\n{}\n",
+            json!({"event":"init","conversation_id":cid}),
+            json!({"event":"result","result":{"conversation_id":cid,"status":"SUCCESS","response":"Done"}})
+        ),
+    )?;
+    let ok = agy.execute_turn(req, None)?;
+    assert_eq!(ok.status, "completed", "{}", ok.summary);
+    assert!(ok.reported);
+    assert_eq!(ok.session_id.as_deref(), Some(cid));
+    let payload = fs::read_to_string(&received)?;
+    assert_eq!(payload.lines().count(), 1);
+    let message: Value = serde_json::from_str(&payload)?;
+    assert_eq!(message["event"], "user");
+    assert!(message["message"]["content"]
+        .as_str()
+        .unwrap()
+        .contains("Fix add"));
+
+    let bad = agy.execute_turn(
+        TurnRequest {
+            effort: "not-a-real-effort",
+            ..req
+        },
+        None,
+    )?;
+    assert_eq!(bad.status, "failed");
+    assert!(bad.summary.contains("pre-spawn failure") && bad.pid.is_none());
+    let over = RunRecord {
+        cost_usd: run.budget_max_usd,
+        ..run.clone()
+    };
+    let exhausted = agy.execute_turn(TurnRequest { run: &over, ..req }, None)?;
+    assert_eq!(exhausted.status, "budget_exceeded");
+    assert!(exhausted.pid.is_none());
+
+    fs::write(root.join("hang"), "")?;
+    agy.timeout_seconds = 0.3;
+    let timed = agy.execute_turn(req, None)?;
+    assert_eq!(timed.status, "unknown");
+    assert_eq!(
+        is_pid_alive(timed.pid.unwrap(), timed.pid_start_time.as_deref()),
+        Some(false)
+    );
+    agy.timeout_seconds = 10.0;
+    let mut spawned = None;
+    let err = agy
+        .execute_turn(
+            TurnRequest {
+                resume_session_id: Some("old-session"),
+                ..req
+            },
+            Some(&mut |pid, marker, sid| {
+                assert!(sid.is_none());
+                spawned = Some((pid, marker.map(str::to_owned)));
+                Err(StaleEpochError("epoch bumped".into()).into())
+            }),
+        )
+        .unwrap_err();
+    assert!(err.is::<StaleEpochError>());
+    let (pid, marker) = spawned.unwrap();
+    assert_eq!(is_pid_alive(pid, marker.as_deref()), Some(false));
+    fs::remove_file(root.join("hang"))?;
+
+    for (cancel, after_callback) in [(true, false), (false, false), (true, true), (false, true)] {
+        let state = tempdir()?;
+        let store = crate::store::StateStore::new(state.path(), &[root])?;
+        let spec = crate::models::TaskSpec {
+            task_id: 1,
+            title: task.title.clone(),
+            spec: task.spec.clone(),
+            allowed_paths: task.allowed_paths.clone(),
+            dod_commands: vec![],
+            depends_on: vec![],
+        };
+        let id = "startup";
+        store.create_run(id, root, root, "base", &[spec], 1, 0.0, "first")?;
+        let a = store
+            .schedule_action(id, 1, 1, ActionKind::WorkerTurn, None, None)?
+            .unwrap();
+        let (action, attempt) =
+            store.reserve_action(id, 1, a.action_id, "worker", &RoleBinding::default(), None)?;
+        let request = TurnRequest {
+            run: &store.get_run(id)?,
+            action: &action,
+            attempt: &attempt,
+            task: &store.get_task(id, 1)?,
+            ..req
+        };
+        fs::write(&received, "")?;
+        let mut started = None;
+        let result = agy.execute_supervised(request, &store, &mut |pid, marker, _| {
+            started = Some((pid, marker.map(str::to_owned)));
+            if after_callback {
+                store.authorize_prompt(&attempt, 1, pid, marker)?;
+            }
+            if cancel {
+                store.cancel_run(id)?;
+            } else {
+                store.restart_manager(id, "second")?;
+            }
+            if after_callback {
+                Ok(())
+            } else {
+                store.authorize_prompt(&attempt, 1, pid, marker)
+            }
+        });
+        assert!(result.is_err());
+        assert!(fs::read(&received)?.is_empty());
+        let (pid, marker) = started.unwrap();
+        assert_eq!(is_pid_alive(pid, marker.as_deref()), Some(false));
+        assert!(store.abort_launch(
+            &attempt,
+            if cancel { 1 } else { 2 },
+            "launch_interrupted",
+            "stopped"
+        )?);
+        assert!(store.get_run(id)?.active_writer_attempt_id.is_none());
+        assert_eq!(store.list_outbox(id)?[0].status, OutboxStatus::Failed);
+    }
+
+    assert_eq!(agy.reconcile_unknown(&run, &action, None), Some(false));
+    assert_eq!(agy.reconcile_unknown(&run, &action, Some(&attempt)), None);
+    let mut finished = AttemptRecord {
+        pid: ok.pid,
+        pid_start_time: ok.pid_start_time,
+        session_id: Some("cid-1".into()),
+        ..attempt.clone()
+    };
+    assert_eq!(
+        agy.reconcile_unknown(&run, &action, Some(&finished)),
+        Some(true)
+    );
+    finished.session_id = None;
+    assert_eq!(agy.reconcile_unknown(&run, &action, Some(&finished)), None);
+    let live = AttemptRecord {
+        pid: Some(std::process::id()),
+        pid_start_time: get_process_start_marker(std::process::id()),
+        session_id: Some("cid-1".into()),
+        ..attempt.clone()
+    };
+    assert_eq!(agy.reconcile_unknown(&run, &action, Some(&live)), None);
+
+    fs::write(
+        &response,
+        r#"{"event":"result","result":{"status":"ERROR","error":"permission check failed"}}"#,
+    )?;
+    let blocked = agy.execute_turn(req, None)?;
+    assert_eq!(blocked.status, "permission_denied");
+    assert_eq!(blocked.permission_request.unwrap()["target"], "task:1");
+    fs::write(&response, r#"{"event":"init"}"#)?;
+    assert_eq!(agy.execute_turn(req, None)?.status, "failed");
+
+    let mut claude = ClaudeAdapter {
+        binary: binary.clone(),
+        ..ClaudeAdapter::default()
+    };
+    let mut codex = CodexAdapter {
+        binary,
+        ..CodexAdapter::default()
+    };
+    #[cfg(windows)]
+    {
+        fs::write(root.join("exit_ctrl_c"), "")?;
+        let interrupted = codex.execute_turn(req, None)?;
+        assert_eq!(interrupted.status, "failed");
+        assert_eq!(interrupted.exit_code, Some(3_221_225_786));
+        fs::remove_file(root.join("exit_ctrl_c"))?;
+    }
+
+    let cases: [(&mut dyn HarnessAdapter, &str, &str); 3] = [
+        (
+            &mut claude,
+            r#"{"type":"result","result":"VERDICT: PASS"}"#,
+            r#"{"type":"error"}"#,
+        ),
+        (
+            &mut codex,
+            r#"{"type":"item.completed","item":{"type":"agent_message","text":"VERDICT: PASS"}}"#,
+            r#"{"type":"turn.failed","error":{}}"#,
+        ),
+        (
+            &mut agy,
+            r#"{"event":"result","result":{"status":"SUCCESS","response":"VERDICT: PASS"}}"#,
+            r#"{"event":"error"}"#,
+        ),
+    ];
+    for (adapter, pass, failure) in cases {
+        fs::write(&response, "")?;
+        let empty = adapter.execute_turn(req, None)?;
+        assert_eq!(empty.exit_code, Some(0));
+        assert_eq!(empty.status, "failed");
+        assert!(!empty.reported);
+
+        fs::write(&response, pass.replace("VERDICT: PASS", "Fixed add"))?;
+        let worker = adapter.execute_turn(req, None)?;
+        assert!(worker.reported && worker.status == "completed");
+        let review_req = TurnRequest {
+            role: "reviewer",
+            ..req
+        };
+        assert_eq!(adapter.execute_turn(review_req, None)?.status, "failed");
+
+        fs::write(&response, format!("{pass}\n{failure}"))?;
+        let failed = adapter.execute_turn(review_req, None)?;
+        assert_eq!(failed.exit_code, Some(0));
+        assert_eq!(failed.status, "failed");
+        assert_eq!(failed.verdict, None);
+        assert!(!adapter.execute_turn(req, None)?.reported);
+
+        let prose = pass.replace("VERDICT: PASS", "Investigating HTTP 429");
+        fs::write(&response, format!("{prose}\n{failure}"))?;
+        assert_eq!(adapter.execute_turn(req, None)?.status, "failed");
+    }
+
+    fs::write(
+        &response,
+        r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Investigating HTTP 429"}]}}
+        {"type":"result","subtype":"error_max_turns","permission_denials":[{"tool_name":"Write"}]}"#,
+    )?;
+    let denied = claude.execute_turn(req, None)?;
+    assert_eq!(denied.status, "permission_denied");
+    assert_eq!(
+        denied.permission_request.unwrap()["requested_permission"],
+        "Write"
+    );
+
+    let mixed: [(&mut dyn HarnessAdapter, &str, &str, &str); 3] = [
+        (
+            &mut claude,
+            r#"{"type":"result","subtype":"error_max_turns","permission_denials":[{"tool_name":"Write"}]}"#,
+            r#"{"type":"error","error":{"message":"429; resets in 2h"}}"#,
+            "Write",
+        ),
+        (
+            &mut codex,
+            r#"{"type":"turn.failed","error":{"message":"Sandbox denied"}}"#,
+            r#"{"type":"error","message":"Too many requests; resets in 2h"}"#,
+            "sandbox_elevation",
+        ),
+        (
+            &mut agy,
+            r#"{"event":"error","error":"permission check failed"}"#,
+            r#"{"event":"result","result":{"status":"ERROR","error":"RESOURCE_EXHAUSTED; resets in 2h"}}"#,
+            "agy_event_error",
+        ),
+    ];
+    for (adapter, denial, rate, tool) in mixed {
+        fs::write(&response, rate)?;
+        let limited = adapter.execute_turn(req, None)?;
+        assert_eq!(limited.status, "rate_limit");
+        assert_eq!(limited.rate_limit_reset.as_deref(), Some("resets in 2h"));
+
+        fs::write(&response, format!("{denial}\n{rate}"))?;
+        let denied = adapter.execute_turn(req, None)?;
+        assert_eq!(denied.status, "permission_denied");
+        assert_eq!(
+            denied.permission_request.unwrap()["requested_permission"],
+            tool
+        );
+        assert!(denied.rate_limit_reset.is_none());
+    }
+
+    fs::write(
+        &response,
+        r#"{"type":"result","session_id":"c-1","permission_denials":[{"tool_name":"Write","tool_input":{"path":"test"}}],"total_cost_usd":1.25}"#,
+    )?;
+    let denied = claude.execute_turn(req, None)?;
+    assert_eq!(denied.status, "permission_denied");
+    let permission = denied.permission_request.unwrap();
+    assert_eq!(permission["requested_permission"], "Write");
+    assert_eq!(permission["target"], r#"{"path": "test"}"#);
+    assert_eq!(denied.cost_usd, 1.25);
+    fs::write(
+        &response,
+        r#"{"type":"result","permission_denials":[{"tool_name":"Write","tool_input":{"file_path":"calc.rs","content":"LONG"}}]}"#.replace("LONG", &"한".repeat(4096)),
+    )?;
+    let denied = claude.execute_turn(req, None)?;
+    assert_eq!(denied.status, "permission_denied");
+    let permission = denied.permission_request.unwrap();
+    let target = permission["target"].as_str().unwrap();
+    assert!(target.starts_with(r#"{"file_path": "calc.rs", "content": "한"#));
+    assert_eq!(target.chars().count(), 200);
+    fs::write(
+        &response,
+        r#"{"type":"error","message":"Sandbox denied writing file"}"#,
+    )?;
+    let denied = codex.execute_turn(req, None)?;
+    assert_eq!(denied.status, "permission_denied");
+    assert_eq!(
+        denied.permission_request.unwrap()["requested_permission"],
+        "sandbox_elevation"
+    );
+    fs::write(
+        &response,
+        r#"{"type":"error","message":"429 quota exceeded; resets in 2h"}"#,
+    )?;
+    let limited = codex.execute_turn(req, None)?;
+    assert_eq!(limited.status, "rate_limit");
+    assert_eq!(limited.rate_limit_reset.as_deref(), Some("resets in 2h"));
+
+    fs::write(root.join("flood"), "")?;
+    fs::write(
+        &response,
+        r#"{"type":"item.completed","item":{"text":"VERDICT: PASS"}}"#,
+    )?;
+    let large = TaskRecord {
+        spec: "한".repeat(50000),
+        ..task.clone()
+    };
+    let review = codex.execute_turn(
+        TurnRequest {
+            role: "reviewer",
+            task: &large,
+            ..req
+        },
+        None,
+    )?;
+    assert_eq!(review.status, "completed");
+    assert_eq!(review.verdict.as_deref(), Some("pass"));
+    assert!(!review.reported);
+    assert!(fs::read_to_string(&received)?.contains(&large.spec));
+
+    fs::write(root.join("prefix_only"), "")?;
+    let truncated = TaskRecord {
+        spec: "x".repeat(4 * 1024 * 1024),
+        ..large
+    };
+    let result = codex.execute_turn(
+        TurnRequest {
+            role: "reviewer",
+            task: &truncated,
+            ..req
+        },
+        None,
+    )?;
+    assert_eq!(result.status, "unknown", "{}", result.summary);
+    assert!(result.summary.contains("partially sent"));
+    assert!(result.verdict.is_none() && !result.reported && result.session_id.is_none());
+    Ok(())
+}

@@ -74,7 +74,7 @@ Preserve project authority and DoD. Portable installation requires checks before
 
 For nonapplicable checks, record the reason and alternative during selection. Do not reclassify a failed check as N/A after execution. Completion requires all mandatory gates and final review PASS for the same revision.
 
-Real examples for a documentation/installer project: `bash -n install.sh`, `python3 scripts/verify.py`, `python3 scripts/test_install.py`, `git diff --check`. Use these only where the files actually exist. Check new-artifact relative links; distinguish immutable seeded links resolved against their original source paths.
+Real examples for a documentation/installer project: `bash -n install.sh`, `cargo run --locked -p chaldea-verify`, `cargo test --workspace --locked`, `git diff --check`. Use these only where the files actually exist. Check new-artifact relative links; distinguish immutable seeded links resolved against their original source paths.
 
 ## Commits and review
 

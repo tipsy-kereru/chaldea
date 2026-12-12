@@ -28,6 +28,11 @@ Missing declaration alone never authorizes overwriting newer actual metadata. **
 3. Clone the selected tag into an unused path; do not overwrite a modified checkout. Use existing SSH or approved authenticated HTTPS, without reading keys/tokens. If a private repository's web reader fails, read its authenticated checkout. Do not bypass host-key/auth checks or change repository visibility.
 4. Check the new checkout's VERSION, selected-tag commit, HEAD, this document and CHANGELOG before writes. **Portable only:** require installer version output and identical-argument checks before/after. **Native-only:** follow [init's native procedure](../skills/init/SKILL.md), confirm pinned plugin identity, approved registration, native AGENTS routing and actual discovery/invocation; do not run the portable installer. Neither mode permits automatic downgrade or destructive recovery.
 
+For this Rust-based source, prepare the executable **before** invoking the installer. The published `v0.12.0` tag predates this change; follow that checkout's own instructions for older packages.
+
+- **Prebuilt:** use a platform-matched `chaldea-<version>-<host>.tar.gz` from an approved build of the selected commit. Verify the SHA-256 against the trusted build receipt before extraction, then run from the extracted directory. The archive contains the installer, its template and the skill sources; it does not install the optional runtime. Windows users can run `bin/chaldea-install.exe` directly from the archive root or use Git Bash.
+- **Source:** in a clean pinned checkout with stable Rust and Cargo, run `cargo build --release --locked -p chaldea-install`. Use the default `target/` location. Rebuild after changing the checkout. Do not reuse another version's executable. The wrapper never downloads or builds anything, even when the executable is absent; missing prerequisites return exit 2. On Windows use Git Bash with the Windows build, not WSL Bash.
+
 The following commands are **portable installation/upgrade only**. Native-only must not create a second portable installation or portable marker:
 
 ```bash
@@ -44,6 +49,21 @@ bash install.sh --project /absolute/project --target agents --skills-dir /absolu
 Do not write when selected tag and VERSION disagree. `--check` exits **0** for matching content (no forced reinstallation needed), **1** for missing/drifted files or remaining managed legacy state, and **2** for input/path/ownership conflicts. Check mode does not repair drift. Do not override conflict. Unpublished development source can be exercised in isolation from an approved local checkout, but must not be reported as an installed published tag.
 
 The installer copies the [22 canonical sources](../skills/catalog.json), `skills/<name>/SKILL.md`, into portable `chal-<name>/SKILL.md` directories. It adjusts portable frontmatter names and relative skill links, includes `chal-respond/LICENSE` and marks managed skills with `<!-- chaldea:managed-skill:v1 -->`. AGENTS changes are restricted to the managed block; preserve bytes outside it, other managed blocks, project authority and DoD. Changed existing managed files receive `.bak-<UTC-time>-<unique-value>` backups. Identical reinstallation preserves bytes and mtimes.
+
+### Retiring a Python package during a portable upgrade
+
+The v0.12.0 portable installer copied no Python scripts into your project or skill root. If you also have a **separate, retired** v0.12.0 package, stop the old supervisor, reconcile pending work, back up external SQLite state and verify the replacement runtime first. Only with explicit approval to retire that package, use the **Rust** installer from the new directory:
+
+```bash
+args=(--project /absolute/project --skills-dir /absolute/approved/skills --legacy-python-root /absolute/retired-chaldea)
+bash install.sh "${args[@]}" --check  # 1: inspect LEGACY_MANAGED and other drift; 2: stop
+bash install.sh "${args[@]}"         # only after reviewing the paths
+bash install.sh "${args[@]}" --check  # 0
+```
+
+This option modifies the named old directory, including tracked files if it is a checkout. It never scans for Python installations. The package VERSION and catalog must match v0.12.0. Only the [pinned scripts](../crates/install/src/python-0.12.0.sha256) (including the old Python-backed `install.sh`) qualify. Missing scripts are skipped. A changed script, unsafe path or lock blocks the entire upgrade. Check mode writes nothing. Apply reports adjacent `.bak-…` copies, uses the portable rollback transaction and preserves unrelated files, caches, directories and state. To undo, stop both versions and restore the reported backups only to unoccupied original paths; inspect conflicts manually. Omit this option for a normal install, a still-used checkout or any other version. It is incompatible with `--project-state-only`.
+
+Use a direct path without `..`. The installer pins the retired package root before planning and holds it through rollback and lock release. It pins each script directory for no-replace backup moves. If the root changes, the upgrade stops rather than continuing in the replacement directory. A concurrent file replacement is restored without overwriting a newly occupied name; if that is impossible, keep the reported backup for manual recovery.
 
 ### Version-first, bounded state and skill migration
 
@@ -157,7 +177,7 @@ chal:init 버전 비교만 해줘. 설치·갱신·AGENTS 수정은 하지 마.
 
 `init` first reads project rules, actual harness and DoD; compares AGENTS declaration (missing means unversioned old installation), discovered metadata and selected source VERSION; then decides initialization/upgrade within the same task. Do not pin future targets permanently to 0.12.0 or automatically downgrade newer installations. Distinguish missing declaration from actual file age/drift in the report.
 
-1. **Observe environment and memory readiness:** OS, package manager, Bash 3.2+/Python 3.9+, relevant Git and harness executable/version/features. Always inspect ai-memory as the default task/session memory; its absence does not block unrelated work. Always inspect elan and Lean, the default formal tool ([6. Lean toolchain](#6-lean-toolchain)). Mnemosyne is optional for deliberate graph work, not a coding prerequisite. Inspect Orca/browser only when required.
+1. **Observe environment and memory readiness:** OS, package manager, Bash 3.2+ and the matching installer binary (Rust/Cargo for source builds), relevant Git and harness executable/version/features. Always inspect ai-memory as the default task/session memory; its absence does not block unrelated work. Always inspect elan and Lean, the default formal tool ([6. Lean toolchain](#6-lean-toolchain)). Mnemosyne is optional for deliberate graph work, not a coding prerequisite. Inspect Orca/browser only when required.
 2. **Fix approved installation scope:** Reuse configuration; install only missing required tools using official instructions and a reviewed fixed version for the platform; elan and Lean instead follow the latest release under [6. Lean toolchain](#6-lean-toolchain). Do not ask for observable facts. Batch real authority/cost decisions such as user/system paths, new MCP/hooks, provider transmission, accounts or global settings. Silence is not consent.
 3. **Merge AGENTS:** Portable uses the verified checkout's installer. Native-only follows [init](../skills/init/SKILL.md), routing to actual plugin-root `skills/<name>/SKILL.md` and supported `/chal:<name>` commands; no portable installer/marker. Apply the bounded state migration above only within approved scope. After success, declare the actual source VERSION once. If project policy outside the marker is insufficient, propose the concrete difference and change only approved content; never replace authority/DoD with a template.
 4. **Verify behavior:** Portable checks installation/`--check`; native checks pinned identity, registration/invocation and native AGENTS routing. Both check actual discovery/version of every skill. Follow the ai-memory readiness ladder below; distinguish binary, server, MCP, lifecycle capture, recall and session closure. Validate only selected, approved integrations.
@@ -236,7 +256,7 @@ That execution observed ai-memory 2.4.0 via a Homebrew tap, a macOS LaunchAgent,
 
 ## 3. Mnemosyne — optional installation, ingestion, hooks, MCP and skills
 
-Historical source instructions required a Python 3.11+ virtual environment, distinct from Chaldea installer's Python 3.9 requirement. For reproducible operations, pin a reviewed external release/commit; the original unpinned example is not a production pin:
+Historical source instructions for this optional external tool required a Python 3.11+ virtual environment. For reproducible operations, pin a reviewed external release/commit; the original unpinned example is not a production pin:
 
 ```bash
 python3 -m venv /absolute/tools/mnemosyne-venv

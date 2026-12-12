@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/install", "crates/verify", "runtime"]
+resolver = "2"

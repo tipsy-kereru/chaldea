@@ -1,0 +1,428 @@
+use crate::fsops::{read_file, same_path};
+use crate::{Change, Options};
+use anyhow::{bail, ensure, Context, Result};
+use regex::{Captures, Regex};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
+use std::ops::Range;
+use std::path::Path;
+use std::sync::LazyLock;
+
+pub const START: &str = "<!-- chaldea:start -->";
+pub const END: &str = "<!-- chaldea:end -->";
+pub const OLD_START: &str = "<!-- caldea-workflow:start -->";
+pub const OLD_END: &str = "<!-- caldea-workflow:end -->";
+pub const OWNER: &str = "<!-- chaldea:managed-skill:v1 -->";
+pub const OLD_OWNER: &str = "<!-- caldea-workflow:managed-skill:v1 -->";
+pub const MARKERS: [&str; 4] = [START, END, OLD_START, OLD_END];
+pub const COUNT: usize = 22;
+
+pub fn valid_version(version: &str) -> bool {
+    let mut parts = version.split('.');
+    (0..3).all(|_| {
+        parts.next().is_some_and(|s| {
+            !s.is_empty()
+                && (s == "0" || !s.starts_with('0'))
+                && s.bytes().all(|b| b.is_ascii_digit())
+        })
+    }) && parts.next().is_none()
+}
+
+fn refuse_downgrade(
+    installed: &str,
+    version: &str,
+    location: impl std::fmt::Display,
+) -> Result<()> {
+    // Validated decimal components have no leading zeros; no integer overflow limit.
+    fn key(s: &str) -> (usize, &str) {
+        (s.len(), s)
+    }
+    if installed
+        .split('.')
+        .map(key)
+        .cmp(version.split('.').map(key))
+        .is_gt()
+    {
+        bail!("Refusing automatic downgrade from {installed} to {version}: {location}");
+    }
+    Ok(())
+}
+
+fn managed_block(text: &str, version: &str) -> Result<Option<Range<usize>>> {
+    let (first, last) = match MARKERS.map(|marker| text.matches(marker).count()) {
+        [0, 0, 0, 0] => return Ok(None),
+        [1, 1, 0, 0] => (START, END),
+        [0, 0, 1, 1] => (OLD_START, OLD_END),
+        _ => bail!("Duplicate, mixed, or incomplete Chaldea managed markers."),
+    };
+    let start = text.find(first).unwrap();
+    let end = text.find(last).unwrap();
+    let line_end = |i: usize| {
+        let tail = &text[i..];
+        if tail.starts_with("\r\n") {
+            Some(i + 2)
+        } else if tail.starts_with(['\n', '\r']) {
+            Some(i + 1)
+        } else if tail.is_empty() {
+            Some(i)
+        } else {
+            None
+        }
+    };
+    let body = line_end(start + first.len());
+    let after = line_end(end + last.len());
+    ensure!(
+        start < end
+            && (start == 0 || text[..start].ends_with(['\r', '\n']))
+            && text[..end].ends_with(['\r', '\n'])
+            && body.is_some()
+            && after.is_some(),
+        "Managed markers must occupy separate lines in start/end order."
+    );
+    let mut declared = None;
+    // Historical Korean package declarations could continue with a prose sentence.
+    for line in text[body.unwrap()..end].split([
+        '\r', '\n', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2028}', '\u{2029}',
+    ]) {
+        for label in [
+            "Chaldea version:",
+            "Caldea version:",
+            "Caldea 버전:",
+            "패키지 버전:",
+            "패키지 소스 버전:",
+        ] {
+            let Some(value) = line.trim().strip_prefix(label) else {
+                continue;
+            };
+            let mut value = value.trim();
+            if label.starts_with("패키지") {
+                if let Some((number, _)) = value.split_once(char::is_whitespace) {
+                    if let Some(number) = number.strip_suffix('.') {
+                        value = number;
+                    }
+                }
+            }
+            ensure!(
+                declared.is_none() && valid_version(value),
+                "Ambiguous or malformed managed version declaration."
+            );
+            declared = Some(value);
+        }
+    }
+    if let Some(installed) = declared {
+        refuse_downgrade(installed, version, "AGENTS.md managed block")?;
+    }
+    Ok(Some(start..after.unwrap()))
+}
+
+fn merge_agents(text: &str, version: &str, expected: &str) -> Result<Vec<u8>> {
+    if let Some(block) = managed_block(text, version)? {
+        Ok([&text[..block.start], expected, &text[block.end..]]
+            .concat()
+            .into_bytes())
+    } else {
+        let separator = if text.is_empty() || text.ends_with("\n\n") {
+            ""
+        } else if text.ends_with('\n') {
+            "\n"
+        } else {
+            "\n\n"
+        };
+        Ok([text, separator, expected].concat().into_bytes())
+    }
+}
+
+fn required(path: &Path) -> Result<Vec<u8>> {
+    read_file(path)?
+        .filter(|bytes| !bytes.iter().all(u8::is_ascii_whitespace))
+        .with_context(|| format!("Missing or empty required package file: {}", path.display()))
+}
+
+fn catalog(package: &Path) -> Result<Value> {
+    let data: Value = serde_json::from_slice(&required(&package.join("skills/catalog.json"))?)?;
+    ensure!(
+        data.as_object()
+            .is_some_and(|m| m.len() == 2 && m.contains_key("skills") && m.contains_key("legacy")),
+        "Invalid skills/catalog.json shape."
+    );
+    let names = data["skills"]
+        .as_array()
+        .context("Catalog skills must contain 22 unique safe names.")?;
+    let mut unique = HashSet::new();
+    ensure!(
+        names.len() == COUNT
+            && names.iter().all(|value| value.as_str().is_some_and(|name| {
+                name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+                    && name
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                    && unique.insert(name)
+            })),
+        "Catalog skills must contain 22 unique safe names."
+    );
+    let mut expected = serde_json::json!({"milestone-loop":"run", "i-have-adhd":"respond"});
+    for &name in &unique {
+        if !matches!(name, "discover" | "harness" | "optimize") {
+            expected[format!("caldea-{name}")] = Value::from(name);
+        }
+    }
+    ensure!(
+        data["legacy"] == expected,
+        "Invalid catalog legacy mapping."
+    );
+    ensure!(
+        ["run", "route", "init", "respond", "update"]
+            .iter()
+            .all(|name| unique.contains(name)),
+        "Catalog is missing required entry skills."
+    );
+    Ok(data)
+}
+
+fn skill_header(content: &[u8], name: &str, source_version: Option<&str>) -> Option<String> {
+    let text = std::str::from_utf8(content).ok()?;
+    let normalized;
+    let text = if source_version.is_none() && text.contains("\r\n") {
+        normalized = text.replace("\r\n", "\n");
+        &normalized
+    } else {
+        text
+    };
+    let mut lines = text.split_terminator('\n');
+    if lines.next()? != "---" || lines.next()?.strip_prefix("name: ")? != name {
+        return None;
+    }
+    let description = lines.next()?.strip_prefix("description: ")?;
+    let metadata = lines.next()?.strip_prefix("metadata: ")?;
+    if !description.starts_with('"')
+        || !description.ends_with('"')
+        || !metadata.starts_with('{')
+        || !metadata.ends_with('}')
+        || lines.next()? != "---"
+    {
+        return None;
+    }
+    let owner = lines.next()?;
+    if !matches!(owner, OWNER | OLD_OWNER)
+        || !(text.ends_with('\n') || lines.next().is_some())
+        || text.matches(OWNER).count() + text.matches(OLD_OWNER).count() != 1
+    {
+        return None;
+    }
+    let description: String = serde_json::from_str(description).ok()?;
+    let metadata: Value = serde_json::from_str(metadata).ok()?;
+    let version = metadata["version"].as_str()?;
+    if description.trim().is_empty()
+        || metadata.as_object()?.len() != 1
+        || !valid_version(version)
+        || source_version.is_some_and(|expected| version != expected || owner != OWNER)
+    {
+        return None;
+    }
+    Some(version.to_owned())
+}
+
+fn portable(content: &[u8], name: &str, names: &HashSet<&str>) -> Vec<u8> {
+    static LINKS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?m)(\]\(<?|^\s*\[[^\]\n]+\]:\s*<?)\.\./([a-z][a-z0-9-]*)/").unwrap()
+    });
+    let text = std::str::from_utf8(content).unwrap().replacen(
+        &format!("\nname: {name}\n"),
+        &format!("\nname: chal-{name}\n"),
+        1,
+    );
+    LINKS
+        .replace_all(&text, |m: &Captures| {
+            if names.contains(&m[2]) {
+                format!("{}../chal-{}/", &m[1], &m[2])
+            } else {
+                m[0].to_owned()
+            }
+        })
+        .into_owned()
+        .into_bytes()
+}
+
+// v0.12.0 shipped Python in the source package, never under portable skill roots.
+pub fn plan_python_cleanup(
+    pinned: &crate::fsops::RetirementDir,
+    version: &str,
+    files: &mut Vec<Change>,
+) -> Result<()> {
+    let root = &pinned.path;
+    refuse_downgrade("0.12.0", version, root.display())?;
+    let matches = |bytes: &[u8], digest: &str| {
+        if format!("{:x}", Sha256::digest(bytes)) == digest {
+            return true;
+        }
+        // A Windows checkout may have converted every LF to CRLF.
+        bytes.contains(&b'\r')
+            && bytes
+                .iter()
+                .enumerate()
+                .all(|(i, b)| *b != b'\n' || (i > 0 && bytes[i - 1] == b'\r'))
+            && std::str::from_utf8(bytes)
+                .is_ok_and(|s| format!("{:x}", Sha256::digest(s.replace("\r\n", "\n"))) == digest)
+    };
+    ensure!(
+        std::str::from_utf8(&pinned.read(&root.join("VERSION"))?)?.trim() == "0.12.0"
+            && matches(
+                &pinned
+                    .child(Path::new("skills"))?
+                    .read(&root.join("skills/catalog.json"))?,
+                "c93c9751042c6615270b87865ccb0a1b695e2301797d8a1d22085abed15eb108"
+            ),
+        "Unrecognized Chaldea v0.12.0 Python package: {}",
+        root.display()
+    );
+    for line in include_str!("python-0.12.0.sha256").lines() {
+        let (digest, relative) = line.split_once("  ").unwrap();
+        let path = root.join(relative);
+        if crate::fsops::inspect(&path)?.is_none() {
+            continue;
+        }
+        let parent = pinned.child(Path::new(relative).parent().unwrap())?;
+        let bytes = parent.read(&path)?;
+        ensure!(
+            matches(&bytes, digest),
+            "Modified legacy script; preserving package: {}",
+            path.display()
+        );
+        files.push(Change {
+            path,
+            old: Some(bytes),
+            new: None,
+            retired_parent: Some(parent),
+        });
+    }
+    Ok(())
+}
+
+pub fn plan_files(options: &Options) -> Result<Vec<Change>> {
+    let Options {
+        package,
+        version,
+        project,
+        skills,
+        ..
+    } = options;
+    let agents = project.join("AGENTS.md");
+    let Some(root) = skills else {
+        let original = read_file(&agents)?.unwrap_or_default();
+        managed_block(std::str::from_utf8(&original)?, version)?;
+        return Ok(Vec::new());
+    };
+    let data = catalog(package)?;
+    let names: Vec<_> = data["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n.as_str().unwrap())
+        .collect();
+    let name_set = names.iter().copied().collect();
+    let sources = package.join("skills");
+    let mut files = Vec::with_capacity(COUNT);
+    let mut source_paths = Vec::with_capacity(COUNT + 1);
+    for &name in &names {
+        let path = sources.join(name).join("SKILL.md");
+        let bytes = required(&path)?;
+        ensure!(
+            skill_header(&bytes, name, Some(version)).is_some(),
+            "Source frontmatter/ownership/VERSION mismatch: {name}"
+        );
+        source_paths.push(path);
+        files.push((name, portable(&bytes, name, &name_set)));
+    }
+    let license_path = sources.join("respond/LICENSE");
+    let license = required(&license_path)?;
+    source_paths.push(license_path);
+    let is_source = |path: &Path| source_paths.iter().any(|source| same_path(path, source));
+    ensure!(
+        !is_source(&agents),
+        "A source file cannot be the AGENTS destination."
+    );
+    let original = read_file(&agents)?;
+    let template = String::from_utf8(required(&package.join("templates/portable-block.md"))?)?;
+    let snippet = template
+        .replace("{version}", version)
+        .replace("{skill_root}", &serde_json::to_string(root)?);
+    ensure!(
+        managed_block(&snippet, version)? == Some(0..snippet.len()) && snippet.ends_with('\n'),
+        "Invalid portable block template."
+    );
+    let expected = merge_agents(
+        std::str::from_utf8(original.as_deref().unwrap_or_default())?,
+        version,
+        &snippet,
+    )?;
+    let mut drift = Vec::new();
+    let mut add = |path, old, new| {
+        if old != new {
+            drift.push(Change {
+                path,
+                old,
+                new,
+                retired_parent: None,
+            });
+        }
+    };
+    let mut license = Some(license);
+    for (name, bytes) in files {
+        let installed = format!("chal-{name}");
+        let directory = root.join(&installed);
+        let skill = directory.join("SKILL.md");
+        let old = read_file(&skill)?;
+        if let Some(content) = &old {
+            let installed_version = skill_header(content, &installed, None).with_context(|| {
+                format!("Preserving an unowned same-name skill: {}", skill.display())
+            })?;
+            refuse_downgrade(&installed_version, version, skill.display())?;
+        }
+        let owned = old.is_some();
+        ensure!(
+            !same_path(&skill, &agents) && !is_source(&skill),
+            "A source/AGENTS path cannot be an install destination: {}",
+            skill.display()
+        );
+        add(skill, old, Some(bytes));
+        if name == "respond" {
+            let path = directory.join("LICENSE");
+            ensure!(
+                !same_path(&path, &agents) && !is_source(&path),
+                "A source/AGENTS path cannot be an install destination: {}",
+                path.display()
+            );
+            let old = read_file(&path)?;
+            ensure!(
+                old.is_none() || owned,
+                "Preserving an unowned LICENSE: {}",
+                path.display()
+            );
+            add(path, old, license.take());
+        }
+    }
+    for (legacy, canonical) in data["legacy"].as_object().unwrap() {
+        let directory = root.join(legacy);
+        let skill = directory.join("SKILL.md");
+        let old = read_file(&skill)?;
+        let license = directory.join("LICENSE");
+        let prior_license = if canonical == "respond" {
+            read_file(&license)?
+        } else {
+            None
+        };
+        if let Some(installed) = old
+            .as_deref()
+            .and_then(|bytes| skill_header(bytes, legacy, None))
+        {
+            refuse_downgrade(&installed, version, skill.display())?;
+            add(skill, old, None);
+            if prior_license.is_some() {
+                add(license, prior_license, None);
+            }
+        }
+    }
+    add(agents, original, Some(expected));
+    Ok(drift)
+}

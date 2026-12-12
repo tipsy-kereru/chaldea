@@ -1,0 +1,2632 @@
+//! External SQLite WAL store. Acquire the write lock before reading an epoch or
+//! allocating an ID, and persist the event and all its effects in the same commit.
+use crate::models::*;
+use anyhow::{ensure, Context, Result};
+use rusqlite::{
+    params, Connection, OpenFlags, OptionalExtension, Params, Row, TransactionBehavior,
+};
+use serde::de::DeserializeOwned;
+use serde_json::{json, Value};
+use std::env;
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Component, Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+use wait_timeout::ChildExt;
+
+pub const DEFAULT_DB_FILENAME: &str = "chaldea-runtime.sqlite3";
+pub const MAX_REVIEW_ROUNDS: i64 = 3;
+pub const MAX_CONSECUTIVE_FAILURES: i64 = 3;
+const SCHEMA: &str = include_str!("../chaldea_runtime/schema.sql");
+const SQLITE_SUFFIXES: [&str; 4] = ["", "-wal", "-shm", "-journal"];
+
+fn sqlite_path(db: &Path, suffix: &str) -> PathBuf {
+    let mut path = db.as_os_str().to_owned();
+    path.push(suffix);
+    path.into()
+}
+
+pub fn utc_now() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true)
+}
+
+pub fn default_state_dir() -> PathBuf {
+    let home = || env::home_dir().expect("Cannot determine the user's home directory");
+    if cfg!(windows) {
+        env::var_os("LOCALAPPDATA")
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home().join("AppData/Local"))
+            .join("chaldea/state")
+    } else {
+        env::var_os("XDG_STATE_HOME")
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home().join(".local/state"))
+            .join("chaldea")
+    }
+}
+
+fn absolute(path: &Path) -> Result<PathBuf> {
+    let expanded = match path.strip_prefix("~") {
+        Ok(rest) => env::home_dir()
+            .context("Cannot expand home directory")?
+            .join(rest),
+        Err(_) => path.to_owned(),
+    };
+    Ok(std::path::absolute(expanded)?)
+}
+
+// Resolve the existing prefix even when the state directory has not been created yet.
+fn resolve(path: &Path) -> Result<PathBuf> {
+    let absolute = absolute(path)?;
+    for prefix in absolute.ancestors() {
+        match fs::canonicalize(prefix) {
+            Ok(mut resolved) => {
+                for part in absolute.strip_prefix(prefix)?.components() {
+                    match part {
+                        Component::ParentDir => {
+                            resolved.pop();
+                        }
+                        Component::Normal(name) => resolved.push(name),
+                        _ => {}
+                    }
+                }
+                #[cfg(windows)]
+                if let Some(raw) = resolved.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+                    if let Some(unc) = raw.strip_prefix(r"UNC\") {
+                        return Ok(PathBuf::from(format!(r"\\{unc}")));
+                    }
+                    if Path::new(raw).is_absolute() {
+                        return Ok(PathBuf::from(raw));
+                    }
+                }
+                return Ok(resolved);
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Err(StatePathSecurityError(format!("Cannot resolve path: {}", path.display())).into())
+}
+
+fn is_link(path: &Path) -> Result<bool> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(err.into()),
+    };
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Ok(true);
+        }
+    }
+    Ok(meta.file_type().is_symlink())
+}
+
+fn reject_link_ancestors(path: &Path) -> Result<()> {
+    for ancestor in path.ancestors() {
+        #[cfg(target_os = "macos")]
+        if [Path::new("/var"), Path::new("/tmp"), Path::new("/etc")].contains(&ancestor) {
+            continue;
+        }
+        ensure!(
+            !is_link(ancestor)?,
+            StatePathSecurityError(format!(
+                "State directory must not traverse symlinks or junctions: {}",
+                path.display()
+            ))
+        );
+    }
+    Ok(())
+}
+
+pub fn resolve_git_common_root(worktree: &Path) -> Option<PathBuf> {
+    let mut git = crate::disk_gate::git_command()
+        .args(["rev-parse", "--git-common-dir"])
+        .current_dir(worktree)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    match git.wait_timeout(Duration::from_secs(10)) {
+        Ok(Some(status)) if status.success() => {}
+        Ok(Some(_)) => return None,
+        Ok(None) | Err(_) => {
+            let _ = git.kill();
+            let _ = git.wait();
+            return None;
+        }
+    }
+    let output = git.wait_with_output().ok()?;
+    let raw = std::str::from_utf8(&output.stdout).ok()?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let common = resolve(&worktree.join(raw)).ok()?;
+    if common.file_name()? == ".git" {
+        Some(common.parent()?.to_owned())
+    } else {
+        Some(common)
+    }
+}
+
+pub fn validate_state_dir(state_dir: &Path, forbidden_roots: &[&Path]) -> Result<PathBuf> {
+    let expanded = absolute(state_dir)?;
+    reject_link_ancestors(&expanded)?;
+    let resolved = resolve(&expanded)?;
+    for &root in forbidden_roots {
+        let root = resolve(root)?;
+        let common = if root.is_dir() {
+            resolve_git_common_root(&root)
+        } else {
+            None
+        };
+        for forbidden in std::iter::once(&root).chain(common.as_ref()) {
+            #[cfg(windows)]
+            let inside = Path::new(&resolved.to_string_lossy().to_lowercase())
+                .starts_with(forbidden.to_string_lossy().to_lowercase());
+            #[cfg(not(windows))]
+            let inside = resolved.starts_with(forbidden);
+            ensure!(
+                !inside,
+                StatePathSecurityError(format!(
+                    "State directory {} must reside outside worker-writable root {}",
+                    resolved.display(),
+                    forbidden.display()
+                ))
+            );
+        }
+    }
+    Ok(resolved)
+}
+
+#[derive(Debug, Clone)]
+pub struct StateStore {
+    pub state_dir: PathBuf,
+    pub db_path: PathBuf,
+}
+
+fn json_column<T: DeserializeOwned>(row: &Row<'_>, name: &str) -> rusqlite::Result<T> {
+    let index = row.as_ref().column_index(name)?;
+    let text = row.get_ref(index)?.as_str().map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(index, rusqlite::types::Type::Text, Box::new(e))
+    })?;
+    serde_json::from_str(text).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(index, rusqlite::types::Type::Text, Box::new(e))
+    })
+}
+
+fn run_row(row: &Row<'_>) -> rusqlite::Result<RunRecord> {
+    Ok(RunRecord {
+        run_id: row.get("run_id")?,
+        repo_root: row.get("repo_root")?,
+        worktree_path: row.get("worktree_path")?,
+        base_rev: row.get("base_rev")?,
+        budget_max_turns: row.get("budget_max_turns")?,
+        budget_max_usd: row.get("budget_max_usd")?,
+        turns_used: row.get("turns_used")?,
+        cost_usd: row.get("cost_usd")?,
+        status: row.get("status")?,
+        owner_epoch: row.get("owner_epoch")?,
+        owner_id: row.get("owner_id")?,
+        lease_heartbeat_at: row.get("lease_heartbeat_at")?,
+        active_writer_attempt_id: row.get("active_writer_attempt_id")?,
+        active_writer_task_id: row.get("active_writer_task_id")?,
+        completions: row.get("completions")?,
+        orca_attached: row.get("orca_attached")?,
+        created_at: row.get("created_at")?,
+        updated_at: row.get("updated_at")?,
+    })
+}
+
+fn task_row(row: &Row<'_>) -> rusqlite::Result<TaskRecord> {
+    Ok(TaskRecord {
+        run_id: row.get("run_id")?,
+        task_id: row.get("task_id")?,
+        title: row.get("title")?,
+        spec: row.get("spec")?,
+        allowed_paths: json_column(row, "allowed_paths_json")?,
+        dod_commands: json_column(row, "dod_commands_json")?,
+        depends_on: json_column(row, "depends_on_json")?,
+        status: row.get("status")?,
+        review_round: row.get("review_round")?,
+        consecutive_failures: row.get("consecutive_failures")?,
+        last_failure_sig: row.get("last_failure_sig")?,
+        reported_rev: row.get("reported_rev")?,
+        verified_rev: row.get("verified_rev")?,
+        pass_rev: row.get("pass_rev")?,
+        worker_fallback_active: row.get("worker_fallback_active")?,
+        reviewer_fallback_active: row.get("reviewer_fallback_active")?,
+        pre_block_status: row.get("pre_block_status")?,
+    })
+}
+
+fn outbox_row(row: &Row<'_>) -> rusqlite::Result<OutboxRecord> {
+    Ok(OutboxRecord {
+        run_id: row.get("run_id")?,
+        action_id: row.get("action_id")?,
+        task_id: row.get("task_id")?,
+        kind: row.get("kind")?,
+        epoch: row.get("epoch")?,
+        status: row.get("status")?,
+        payload: json_column(row, "payload_json")?,
+        attempt_id: row.get("attempt_id")?,
+        external_session_id: row.get("external_session_id")?,
+        created_at: row.get("created_at")?,
+        updated_at: row.get("updated_at")?,
+    })
+}
+
+fn attempt_row(row: &Row<'_>) -> rusqlite::Result<AttemptRecord> {
+    Ok(AttemptRecord {
+        run_id: row.get("run_id")?,
+        attempt_id: row.get("attempt_id")?,
+        task_id: row.get("task_id")?,
+        action_id: row.get("action_id")?,
+        role: row.get("role")?,
+        harness: row.get("harness")?,
+        model: row.get("model")?,
+        effort: row.get("effort")?,
+        session_id: row.get("session_id")?,
+        pid: row.get("pid")?,
+        pid_start_time: row.get("pid_start_time")?,
+        status: row.get("status")?,
+        exit_code: row.get("exit_code")?,
+        outcome: row.get("outcome")?,
+        report_path: row.get("report_path")?,
+        started_at: row.get("started_at")?,
+        ended_at: row.get("ended_at")?,
+    })
+}
+
+fn decision_row(row: &Row<'_>) -> rusqlite::Result<DecisionRecord> {
+    Ok(DecisionRecord {
+        decision_id: row.get("decision_id")?,
+        run_id: row.get("run_id")?,
+        task_id: row.get("task_id")?,
+        status: row.get("status")?,
+        role: row.get("role")?,
+        requested_permission: row.get("requested_permission")?,
+        target: row.get("target")?,
+        reason: row.get("reason")?,
+        resolution_note: row.get("resolution_note")?,
+        created_at: row.get("created_at")?,
+        resolved_at: row.get("resolved_at")?,
+    })
+}
+
+fn run(conn: &Connection, id: &str) -> Result<RunRecord> {
+    Ok(conn
+        .query_row("SELECT * FROM runs WHERE run_id=?", [id], run_row)
+        .optional()?
+        .ok_or_else(|| InvariantViolationError(format!("Unknown run_id: {id}")))?)
+}
+
+// Outbox confirmation precedes disk observation. Only the attempt receipt ends a review,
+// even when cancellation or a manager restart has stopped scheduling the run.
+fn worktree_conflict(
+    conn: &Connection,
+    run: &RunRecord,
+    kind: ActionKind,
+    tid: i64,
+) -> Result<Option<String>> {
+    let mut occupants = conn.prepare(
+        "SELECT run_id,worktree_path,active_writer_attempt_id FROM runs
+         WHERE active_writer_attempt_id IS NOT NULL
+         UNION ALL
+         SELECT a.run_id,r.worktree_path,a.attempt_id FROM attempts a JOIN runs r USING(run_id)
+         WHERE a.role='reviewer' AND a.status IN ('reserved','starting','dispatched')
+           AND (? OR (a.run_id=? AND a.task_id=?))",
+    )?;
+    let mut rows = occupants.query((kind == ActionKind::WorkerTurn, &run.run_id, tid))?;
+    let worktree = resolve(Path::new(&run.worktree_path))?;
+    while let Some(row) = rows.next()? {
+        let other = resolve(Path::new(row.get_ref(1)?.as_str()?))?;
+        #[cfg(windows)]
+        let same = worktree.as_os_str().eq_ignore_ascii_case(other.as_os_str());
+        #[cfg(not(windows))]
+        let same = worktree == other;
+        if same {
+            return Ok(Some(format!(
+                "Worktree occupied by run {} attempt {}",
+                row.get_ref(0)?.as_str()?,
+                row.get::<_, i64>(2)?
+            )));
+        }
+    }
+    Ok(None)
+}
+
+fn task(conn: &Connection, id: &str, tid: i64) -> Result<TaskRecord> {
+    Ok(conn
+        .query_row(
+            "SELECT * FROM tasks WHERE run_id=? AND task_id=?",
+            (id, tid),
+            task_row,
+        )
+        .optional()?
+        .ok_or_else(|| InvariantViolationError(format!("Unknown task {tid} in run {id}")))?)
+}
+
+fn action(conn: &Connection, id: &str, aid: i64) -> Result<OutboxRecord> {
+    Ok(conn
+        .query_row(
+            "SELECT * FROM outbox_actions WHERE run_id=? AND action_id=?",
+            (id, aid),
+            outbox_row,
+        )
+        .optional()?
+        .ok_or_else(|| InvariantViolationError(format!("Unknown action_id {aid}")))?)
+}
+
+fn trace(
+    conn: &Connection,
+    run: &RunRecord,
+    actor: &str,
+    event: &str,
+    mut fields: Value,
+) -> Result<()> {
+    fields["from"] = actor.into();
+    fields["ev"] = event.into();
+    fields["claim"] = run.status.as_str().into();
+    conn.execute(
+        "INSERT INTO trace_events (run_id, actor, ev, event_json, claim_status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)",
+        (
+            &run.run_id,
+            actor,
+            event,
+            fields.to_string(),
+            run.status,
+            utc_now(),
+        ),
+    )?;
+    Ok(())
+}
+
+pub(crate) fn ready_for_kind(status: TaskStatus, kind: ActionKind) -> bool {
+    match kind {
+        ActionKind::WorkerTurn => status == TaskStatus::Ready,
+        ActionKind::ReviewerTurn => status == TaskStatus::Verified,
+        ActionKind::CoordinatorTurn => !matches!(
+            status,
+            TaskStatus::BlockedDecision | TaskStatus::Done | TaskStatus::Rejected
+        ),
+    }
+}
+
+// Run status may change during enqueue. Use it for the enclosing delivery's claim,
+// without emitting a second scheduleAction event for an atomic receive + schedule.
+fn enqueue(
+    conn: &Connection,
+    run: &mut RunRecord,
+    tid: i64,
+    kind: ActionKind,
+    action_id: Option<i64>,
+    payload: Option<Value>,
+    standalone: bool,
+) -> Result<Option<OutboxRecord>> {
+    if run.status != RunStatus::Active {
+        return Ok(None);
+    }
+    let id = run.run_id.as_str();
+    let aid = if let Some(aid) = action_id {
+        if conn
+            .prepare("SELECT 1 FROM outbox_actions WHERE run_id=? AND action_id=?")?
+            .exists((id, aid))?
+        {
+            return Ok(None);
+        }
+        aid
+    } else {
+        conn.query_row(
+            "SELECT COALESCE(MAX(action_id), 0)+1 FROM outbox_actions WHERE run_id=?",
+            [id],
+            |r| r.get(0),
+        )?
+    };
+    if conn.prepare("SELECT 1 FROM outbox_actions WHERE run_id=? AND task_id=? AND status IN ('dispatchedUnknown','reconcileHold')")?.exists((id, tid))? {
+        return Ok(None);
+    }
+    let now = utc_now();
+    let turns_exhausted = run.turns_used >= run.budget_max_turns;
+    let result =
+        if turns_exhausted || (run.budget_max_usd > 0.0 && run.cost_usd >= run.budget_max_usd) {
+            run.status = RunStatus::BudgetExhausted;
+            None
+        } else {
+            let status = conn
+                .query_row(
+                    "SELECT status FROM tasks WHERE run_id=? AND task_id=?",
+                    (id, tid),
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if !status.is_some_and(|s| ready_for_kind(s, kind)) {
+                return Ok(None);
+            }
+            let payload = payload.unwrap_or_else(|| json!({}));
+            let action = conn.query_row(
+                "INSERT INTO outbox_actions
+            (run_id,action_id,task_id,kind,epoch,status,payload_json,created_at,updated_at)
+            VALUES (?1,?2,?3,?4,?5,'prepared',?6,?7,?7) RETURNING *",
+                (
+                    id,
+                    aid,
+                    tid,
+                    kind,
+                    run.owner_epoch,
+                    payload.to_string(),
+                    &now,
+                ),
+                outbox_row,
+            )?;
+            run.turns_used += 1;
+            if run.turns_used >= run.budget_max_turns {
+                run.status = RunStatus::BudgetExhausted;
+            }
+            Some(action)
+        };
+    conn.execute(
+        "UPDATE runs SET turns_used=?,status=?,updated_at=? WHERE run_id=?",
+        (run.turns_used, run.status, now, id),
+    )?;
+    if standalone && (result.is_some() || turns_exhausted) {
+        trace(
+            conn,
+            run,
+            "manager",
+            "scheduleAction",
+            json!({"epoch":run.owner_epoch,"actionId":aid,"taskId":tid,"kind":kind}),
+        )?;
+    }
+    Ok(result)
+}
+
+impl StateStore {
+    pub fn new(state_dir: &Path, forbidden_roots: &[&Path]) -> Result<Self> {
+        Self::open(state_dir, forbidden_roots, DEFAULT_DB_FILENAME, true)
+    }
+
+    pub fn open(
+        state_dir: &Path,
+        forbidden_roots: &[&Path],
+        db_filename: &str,
+        create_if_missing: bool,
+    ) -> Result<Self> {
+        ensure!(
+            !db_filename.contains(['/', '\\', '\0'])
+                && Path::new(db_filename).file_name() == Some(db_filename.as_ref())
+                && !(cfg!(windows)
+                    && (db_filename.contains(':') || db_filename.ends_with([' ', '.']))),
+            StatePathSecurityError(format!("Invalid database filename: {db_filename:?}"))
+        );
+        let state_dir = validate_state_dir(state_dir, forbidden_roots)?;
+        let store = Self {
+            db_path: state_dir.join(db_filename),
+            state_dir,
+        };
+        store.check_paths()?;
+        if !create_if_missing {
+            ensure!(
+                store.db_path.is_file(),
+                InvariantViolationError(format!(
+                    "State database does not exist: {}",
+                    store.db_path.display()
+                ))
+            );
+            return Ok(store);
+        }
+        fs::create_dir_all(&store.state_dir)?;
+        store.check_paths()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&store.state_dir, fs::Permissions::from_mode(0o700))?;
+        }
+        store
+            .connect_with_flags(OpenFlags::SQLITE_OPEN_CREATE)?
+            .execute_batch(SCHEMA)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&store.db_path, fs::Permissions::from_mode(0o600))?;
+        }
+        Ok(store)
+    }
+
+    fn check_paths(&self) -> Result<()> {
+        reject_link_ancestors(&self.state_dir)?;
+        for suffix in SQLITE_SUFFIXES {
+            let path = sqlite_path(&self.db_path, suffix);
+            ensure!(
+                !is_link(&path)?,
+                StatePathSecurityError(format!(
+                    "SQLite file must not be a symlink/junction: {}",
+                    path.display()
+                ))
+            );
+        }
+        Ok(())
+    }
+
+    pub(crate) fn trace_destination(&self, output: &Path) -> Result<PathBuf> {
+        self.check_paths()?;
+        let protected = SQLITE_SUFFIXES.map(|suffix| sqlite_path(&self.db_path, suffix));
+        let path = validate_state_dir(
+            &std::path::absolute(output)?,
+            &protected.each_ref().map(PathBuf::as_path),
+        )?;
+        reject_link_ancestors(&path)?;
+        Ok(path)
+    }
+
+    // Even a read-only SQLite open can create or update -shm, while immutable=1
+    // ignores committed WAL frames. Let SQLite rebuild its index on a private copy.
+    fn inspect_run(&self, id: &str) -> Result<RunRecord> {
+        self.check_paths()?;
+        #[cfg(unix)]
+        let dir = {
+            use std::os::unix::fs::PermissionsExt;
+            tempfile::Builder::new()
+                .permissions(fs::Permissions::from_mode(0o700))
+                .tempdir()?
+        };
+        #[cfg(not(unix))]
+        let dir = tempfile::tempdir()?;
+        let db = resolve(dir.path())?.join("state");
+        for suffix in ["", "-wal", "-journal"] {
+            let source = sqlite_path(&self.db_path, suffix);
+            if !suffix.is_empty() && !source.try_exists()? {
+                continue;
+            }
+            ensure!(
+                source.is_file(),
+                StatePathSecurityError(format!("Not a regular SQLite file: {}", source.display()))
+            );
+            fs::copy(source, sqlite_path(&db, suffix))?;
+        }
+        let conn = Connection::open_with_flags(
+            db,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        run(&conn, id)
+    }
+
+    pub fn validate_run_isolation(
+        &self,
+        run_id: &str,
+        extra_forbidden_roots: &[&Path],
+    ) -> Result<RunRecord> {
+        let run = self.inspect_run(run_id)?;
+        let mut roots = vec![Path::new(&run.repo_root), Path::new(&run.worktree_path)];
+        roots.extend_from_slice(extra_forbidden_roots);
+        validate_state_dir(&self.state_dir, &roots)?;
+        self.check_paths()?;
+        Ok(run)
+    }
+
+    fn connect_with_flags(&self, flags: OpenFlags) -> Result<Connection> {
+        self.check_paths()?;
+        let conn = Connection::open_with_flags(
+            &self.db_path,
+            flags
+                | OpenFlags::SQLITE_OPEN_READ_WRITE
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX
+                | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        conn.busy_timeout(Duration::from_secs(30))?;
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;",
+        )?;
+        Ok(conn)
+    }
+
+    fn connect(&self) -> Result<Connection> {
+        self.connect_with_flags(OpenFlags::empty())
+    }
+
+    fn transaction<T>(&self, change: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        let mut conn = self.connect()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let result = change(&tx)?;
+        tx.commit()?;
+        Ok(result)
+    }
+
+    fn mutate<T>(
+        &self,
+        id: &str,
+        epoch: Option<i64>,
+        change: impl FnOnce(&Connection, RunRecord) -> Result<T>,
+    ) -> Result<T> {
+        self.transaction(|conn| {
+            let current = run(conn, id)?;
+            if let Some(epoch) = epoch {
+                ensure!(
+                    epoch == current.owner_epoch,
+                    StaleEpochError(format!(
+                        "Stale epoch {epoch} for run {id} (current epoch {})",
+                        current.owner_epoch
+                    ))
+                );
+            }
+            change(conn, current)
+        })
+    }
+
+    pub fn create_run(
+        &self,
+        run_id: &str,
+        repo_root: &Path,
+        worktree_path: &Path,
+        base_rev: &str,
+        tasks: &[TaskSpec],
+        budget_max_turns: i64,
+        budget_max_usd: f64,
+        owner_id: &str,
+    ) -> Result<RunRecord> {
+        ensure!(
+            !tasks.is_empty(),
+            InvariantViolationError("At least one task is required to create a run".into())
+        );
+        ensure!(
+            budget_max_turns >= 0 && budget_max_usd >= 0.0,
+            InvariantViolationError("Budget limits must be non-negative".into())
+        );
+        validate_state_dir(&self.state_dir, &[repo_root, worktree_path])?;
+        let repo = resolve(repo_root)?;
+        let worktree = resolve(worktree_path)?;
+        self.transaction(|conn| {
+            let created = conn.query_row("INSERT INTO runs
+                (run_id,repo_root,worktree_path,base_rev,budget_max_turns,budget_max_usd,status,owner_id,lease_heartbeat_at,created_at,updated_at)
+                VALUES (?1,?2,?3,?4,?5,?6,'active',?7,?8,?8,?8) RETURNING *",
+                params![run_id, repo.to_str().context("Invalid repo path")?, worktree.to_str().context("Invalid worktree path")?,
+                    base_rev, budget_max_turns, budget_max_usd, owner_id, utc_now()], run_row)?;
+            let mut insert = conn.prepare("INSERT INTO tasks
+                (run_id,task_id,title,spec,allowed_paths_json,dod_commands_json,depends_on_json,status)
+                VALUES (?,?,?,?,?,?,?,'ready')")?;
+            for t in tasks {
+                insert.execute(params![run_id, t.task_id, t.title, t.spec, serde_json::to_string(&t.allowed_paths)?,
+                    serde_json::to_string(&t.dod_commands)?, serde_json::to_string(&t.depends_on)?])?;
+            }
+            Ok(created)
+        })
+    }
+
+    fn list<T>(
+        &self,
+        sql: &str,
+        params: impl Params,
+        map: fn(&Row<'_>) -> rusqlite::Result<T>,
+    ) -> Result<Vec<T>> {
+        let conn = self.connect()?;
+        let mut statement = conn.prepare(sql)?;
+        let rows = statement.query_map(params, map)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn get_run(&self, run_id: &str) -> Result<RunRecord> {
+        run(&self.connect()?, run_id)
+    }
+    pub fn get_task(&self, run_id: &str, task_id: i64) -> Result<TaskRecord> {
+        task(&self.connect()?, run_id, task_id)
+    }
+    pub fn list_runs(&self) -> Result<Vec<RunRecord>> {
+        self.list("SELECT * FROM runs ORDER BY created_at DESC", [], run_row)
+    }
+    pub fn list_tasks(&self, run_id: &str) -> Result<Vec<TaskRecord>> {
+        self.list(
+            "SELECT * FROM tasks WHERE run_id=? ORDER BY task_id",
+            [run_id],
+            task_row,
+        )
+    }
+    pub fn list_outbox(&self, run_id: &str) -> Result<Vec<OutboxRecord>> {
+        self.list(
+            "SELECT * FROM outbox_actions WHERE run_id=? ORDER BY action_id",
+            [run_id],
+            outbox_row,
+        )
+    }
+    pub fn list_attempts(&self, run_id: &str) -> Result<Vec<AttemptRecord>> {
+        self.list(
+            "SELECT * FROM attempts WHERE run_id=? ORDER BY attempt_id",
+            [run_id],
+            attempt_row,
+        )
+    }
+    pub fn list_decisions(&self, run_id: &str, open_only: bool) -> Result<Vec<DecisionRecord>> {
+        self.list("SELECT * FROM decisions WHERE run_id=? AND (NOT ? OR status='open') ORDER BY decision_id",
+            (run_id, open_only), decision_row)
+    }
+    pub fn read_raw_trace_events(&self, run_id: &str) -> Result<Vec<Value>> {
+        self.list(
+            "SELECT event_json FROM trace_events WHERE run_id=? ORDER BY seq",
+            [run_id],
+            |r| json_column(r, "event_json"),
+        )
+    }
+    pub fn next_delivery_id(&self, run_id: &str) -> Result<i64> {
+        Ok(self.connect()?.query_row(
+            "SELECT COALESCE(MAX(delivery_id),0)+1 FROM processed_deliveries WHERE run_id=?",
+            [run_id],
+            |r| r.get(0),
+        )?)
+    }
+
+    pub fn restart_manager(&self, run_id: &str, new_owner_id: &str) -> Result<RunRecord> {
+        let (current, deliveries) = self.mutate(run_id, None, |conn, _| {
+            let updated = conn.query_row("UPDATE runs SET owner_epoch=owner_epoch+1,owner_id=?1,lease_heartbeat_at=?2,updated_at=?2
+                WHERE run_id=?3 RETURNING *", (new_owner_id, utc_now(), run_id), run_row)?;
+            trace(conn, &updated, "manager", "managerRestart", json!({}))?;
+            Self::stop_reservations(conn, updated, "Manager changed before launch")
+        })?;
+        self.ack_interruptions(current, deliveries)
+    }
+
+    pub fn heartbeat(&self, run_id: &str, epoch: i64) -> Result<()> {
+        self.mutate(run_id, Some(epoch), |conn, _| {
+            conn.execute(
+                "UPDATE runs SET lease_heartbeat_at=?1,updated_at=?1 WHERE run_id=?2",
+                (utc_now(), run_id),
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn schedule_action(
+        &self,
+        run_id: &str,
+        epoch: i64,
+        task_id: i64,
+        kind: ActionKind,
+        action_id: Option<i64>,
+        payload: Option<Value>,
+    ) -> Result<Option<OutboxRecord>> {
+        self.mutate(run_id, Some(epoch), |conn, mut run| {
+            enqueue(conn, &mut run, task_id, kind, action_id, payload, true)
+        })
+    }
+
+    pub(crate) fn worktree_busy(
+        &self,
+        run: &RunRecord,
+        kind: ActionKind,
+        tid: i64,
+    ) -> Result<bool> {
+        Ok(worktree_conflict(&self.connect()?, run, kind, tid)?.is_some())
+    }
+
+    pub fn dispatch_action(
+        &self,
+        run_id: &str,
+        epoch: i64,
+        action_id: i64,
+        role: &str,
+        harness: &str,
+        model: &str,
+        effort: &str,
+        report_path: Option<&str>,
+    ) -> Result<(OutboxRecord, AttemptRecord)> {
+        self.begin_attempt(
+            run_id,
+            epoch,
+            action_id,
+            role,
+            harness,
+            model,
+            effort,
+            report_path,
+            "dispatched",
+        )
+    }
+
+    pub(crate) fn reserve_action(
+        &self,
+        run_id: &str,
+        epoch: i64,
+        action_id: i64,
+        role: &str,
+        binding: &crate::adapters::RoleBinding,
+        report_path: Option<&str>,
+    ) -> Result<(OutboxRecord, AttemptRecord)> {
+        self.begin_attempt(
+            run_id,
+            epoch,
+            action_id,
+            role,
+            &binding.harness,
+            &binding.model,
+            &binding.effort,
+            report_path,
+            "reserved",
+        )
+    }
+
+    fn begin_attempt(
+        &self,
+        run_id: &str,
+        epoch: i64,
+        action_id: i64,
+        role: &str,
+        harness: &str,
+        model: &str,
+        effort: &str,
+        report_path: Option<&str>,
+        status: &str,
+    ) -> Result<(OutboxRecord, AttemptRecord)> {
+        self.mutate(run_id, Some(epoch), |conn, run| {
+            ensure!(matches!(run.status, RunStatus::Active | RunStatus::BudgetExhausted),
+                InvariantViolationError(format!("Cannot dispatch in run status {}", run.status)));
+            let mut act = action(conn, run_id, action_id)?;
+            ensure!(act.status == OutboxStatus::Prepared, InvariantViolationError(format!(
+                "Action {action_id} is {}, not prepared (blind re-dispatch forbidden)", act.status)));
+            let tid = act.task_id;
+            let expected = match act.kind {
+                ActionKind::WorkerTurn => "worker",
+                ActionKind::ReviewerTurn => "reviewer",
+                ActionKind::CoordinatorTurn => "coordinator",
+            };
+            ensure!(role == expected, InvariantViolationError(format!("{} requires role {expected}", act.kind)));
+            if act.kind != ActionKind::CoordinatorTurn {
+                if let Some(reason) = worktree_conflict(conn, &run, act.kind, tid)? {
+                    return Err(InvariantViolationError(reason).into());
+                }
+            }
+            let attempt_id: i64 = conn.query_row("SELECT COALESCE(MAX(attempt_id),0)+1 FROM attempts WHERE run_id=?", [run_id], |r| r.get(0))?;
+            let now = utc_now();
+            match act.kind {
+                ActionKind::WorkerTurn => {
+                    ensure!(conn.execute("UPDATE tasks SET status='running' WHERE run_id=? AND task_id=? AND status='ready'", (run_id,tid))? == 1,
+                        InvariantViolationError(format!("Task {tid} is not ready for worker dispatch")));
+                    conn.execute("UPDATE runs SET active_writer_attempt_id=?,active_writer_task_id=?,updated_at=? WHERE run_id=?",
+                        (attempt_id, tid, &now, run_id))?;
+                }
+                ActionKind::ReviewerTurn => {
+                    let status: TaskStatus = conn.query_row("SELECT status FROM tasks WHERE run_id=? AND task_id=?", (run_id,tid), |r| r.get(0))?;
+                    ensure!(status == TaskStatus::Verified, InvariantViolationError(format!("Task {tid} must be verified before reviewer dispatch (got {status})")));
+                }
+                ActionKind::CoordinatorTurn => {}
+            }
+            let attempt = conn.query_row("INSERT INTO attempts
+                (run_id,attempt_id,task_id,action_id,role,harness,model,effort,status,report_path,started_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING *",
+                params![run_id,attempt_id,tid,action_id,role,harness,model,effort,status,report_path,now], attempt_row)?;
+            act.status = OutboxStatus::DispatchedUnknown;
+            act.attempt_id = Some(attempt_id);
+            act.updated_at = now;
+            conn.execute("UPDATE outbox_actions SET status=?,attempt_id=?,updated_at=? WHERE run_id=? AND action_id=?",
+                (act.status,attempt_id,&act.updated_at,run_id,action_id))?;
+            trace(conn, &run, "manager", "dispatchAction", json!({"epoch":epoch,"actionId":action_id,"attempt":attempt_id}))?;
+            Ok((act, attempt))
+        })
+    }
+
+    pub(crate) fn record_launch_baseline(
+        &self,
+        attempt: &AttemptRecord,
+        epoch: i64,
+        rev: &str,
+    ) -> Result<()> {
+        self.mutate(&attempt.run_id, Some(epoch), |conn, _| {
+            conn.execute("UPDATE outbox_actions SET payload_json=json_set(payload_json,'$.launchRev',?1)
+                WHERE run_id=?2 AND attempt_id=?3 AND status='dispatchedUnknown'
+                AND EXISTS (SELECT 1 FROM attempts WHERE run_id=?2 AND attempt_id=?3 AND status='reserved')",
+                (rev,&attempt.run_id,attempt.attempt_id))?;
+            Ok(())
+        })
+    }
+
+    // Commit uncertainty before any external effect. A crash during spawn or
+    // PID persistence must never roll back to a releasable reservation.
+    pub(crate) fn launch<T>(
+        &self,
+        attempt: &AttemptRecord,
+        epoch: i64,
+        spawn: impl FnOnce() -> Result<(T, Option<u32>, Option<String>)>,
+    ) -> Result<T> {
+        self.mutate(&attempt.run_id, Some(epoch), |conn, run| {
+            ensure!(launch_allowed(&run), "Run stopped before launch");
+            ensure!(
+                conn.execute(
+                    "UPDATE attempts SET status='dispatched'
+                WHERE run_id=? AND attempt_id=? AND status='reserved' AND pid IS NULL",
+                    (&run.run_id, attempt.attempt_id)
+                )? == 1,
+                "Attempt is not reserved"
+            );
+            Ok(())
+        })?;
+        self.mutate(&attempt.run_id, Some(epoch), |conn, run| {
+            let result = if launch_allowed(&run) {
+                spawn()
+            } else {
+                Err(anyhow::anyhow!("Run stopped before spawn"))
+            };
+            let (child, pid, marker) = match result {
+                Ok(value) => value,
+                Err(err) => {
+                    // Only a definitive spawn failure may undo the intent.
+                    conn.execute("UPDATE attempts SET status='reserved' WHERE run_id=? AND attempt_id=?",
+                        (&run.run_id, attempt.attempt_id))?;
+                    return Ok(Err(err));
+                }
+            };
+            if let Some(pid) = pid {
+                conn.execute("UPDATE attempts SET status='starting',pid=?,pid_start_time=? WHERE run_id=? AND attempt_id=?",
+                    (pid,marker,&run.run_id,attempt.attempt_id))?;
+            }
+            Ok(Ok(child))
+        })?
+    }
+
+    pub(crate) fn authorize_prompt(
+        &self,
+        attempt: &AttemptRecord,
+        epoch: i64,
+        pid: u32,
+        marker: Option<&str>,
+    ) -> Result<()> {
+        self.mutate(&attempt.run_id, Some(epoch), |conn, run| {
+            ensure!(launch_allowed(&run), "Run stopped before stdin");
+            ensure!(conn.execute("UPDATE attempts SET pid=?1,pid_start_time=?2
+                WHERE run_id=?3 AND attempt_id=?4 AND ((status='starting' AND pid=?1 AND pid_start_time IS ?2)
+                OR (status='dispatched' AND pid IS NULL))",
+                (pid, marker, &run.run_id, attempt.attempt_id))? == 1, "Unconfirmed process at stdin handoff");
+            Ok(())
+        })
+    }
+
+    pub(crate) fn handoff(
+        &self,
+        attempt: &AttemptRecord,
+        epoch: i64,
+        pid: u32,
+        first_write: impl FnOnce() -> Result<usize>,
+    ) -> Result<usize> {
+        self.mutate(&attempt.run_id, Some(epoch), |conn, run| {
+            ensure!(launch_allowed(&run), "Run stopped before stdin handoff");
+            ensure!(
+                conn.execute(
+                    "UPDATE attempts SET status='dispatched'
+                WHERE run_id=? AND attempt_id=? AND status='starting' AND pid=?",
+                    (&run.run_id, attempt.attempt_id, pid)
+                )? == 1,
+                "Stale stdin handoff"
+            );
+            Ok(())
+        })?;
+        // A single write (not write_all) distinguishes a proven non-send from
+        // a partial transfer. Commit that distinction even when the pipe broke.
+        self.mutate(&attempt.run_id, Some(epoch), |conn, run| {
+            let written = if launch_allowed(&run) {
+                first_write()
+            } else {
+                Err(anyhow::anyhow!("Run stopped at stdin handoff"))
+            };
+            if written.is_err() {
+                conn.execute(
+                    "UPDATE attempts SET status='starting' WHERE run_id=? AND attempt_id=?",
+                    (&run.run_id, attempt.attempt_id),
+                )?;
+            }
+            Ok(written)
+        })?
+    }
+
+    fn stop_reservations(
+        conn: &Connection,
+        mut current: RunRecord,
+        reason: &str,
+    ) -> Result<(RunRecord, Vec<i64>)> {
+        let mut stmt =
+            conn.prepare("SELECT * FROM attempts WHERE run_id=? AND status='reserved'")?;
+        let pending = stmt
+            .query_map([&current.run_id], attempt_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut deliveries = Vec::with_capacity(pending.len());
+        for attempt in pending {
+            deliveries.push(Self::fail_reservation(
+                conn,
+                &current,
+                &attempt,
+                "launch_interrupted",
+                reason,
+            )?);
+            current = run(conn, &current.run_id)?;
+        }
+        Ok((current, deliveries))
+    }
+
+    fn ack_interruptions(&self, current: RunRecord, deliveries: Vec<i64>) -> Result<RunRecord> {
+        for id in deliveries {
+            self.mark_delivery_acked(&current.run_id, current.owner_epoch, id)?;
+        }
+        Ok(current)
+    }
+
+    pub(crate) fn abort_launch(
+        &self,
+        attempt: &AttemptRecord,
+        epoch: i64,
+        permission: &str,
+        reason: &str,
+    ) -> Result<bool> {
+        // Startup itself can write. Observe only after confirmed exit and while
+        // the durable worktree reservation is still held, outside the SQL lock.
+        let pending = self
+            .connect()?
+            .query_row(
+                "SELECT * FROM attempts WHERE run_id=? AND attempt_id=? AND status='starting'",
+                (&attempt.run_id, attempt.attempt_id),
+                attempt_row,
+            )
+            .optional()?;
+        let observed = if let Some(started) = pending {
+            ensure!(
+                crate::process_fence::verify_process_exited(
+                    started.pid,
+                    started.pid_start_time.as_deref()
+                )
+                .confirmed_exited,
+                "Cannot audit a live startup process"
+            );
+            let root = self.get_run(&attempt.run_id)?.worktree_path;
+            Some(crate::disk_gate::snapshot_worktree(Path::new(&root)))
+        } else {
+            None
+        };
+        let (unsent, delivery) = self.mutate(&attempt.run_id, Some(epoch), |conn, run| {
+            let stored = conn.query_row(
+                "SELECT * FROM attempts WHERE run_id=? AND attempt_id=?",
+                (&attempt.run_id, attempt.attempt_id),
+                attempt_row,
+            )?;
+            if stored.status == "dispatched" {
+                return Ok((false, None));
+            }
+            if stored.status == "exited" {
+                return Ok((true, None));
+            }
+            let mut violation = None;
+            if stored.status == "starting" {
+                let after = observed.context("Missing post-startup observation")?;
+                let action = action(conn, &run.run_id, stored.action_id)?;
+                let expected = action.payload.get("launchRev").and_then(Value::as_str);
+                // Neither role has permission to edit anything before stdin.
+                let actual = after
+                    .as_ref()
+                    .ok()
+                    .filter(|s| s.git_ok)
+                    .map(|s| s.rev_id.as_str());
+                if actual.is_none() || actual != expected {
+                    let rev = actual.unwrap_or("unverified");
+                    trace(
+                        conn,
+                        &run,
+                        &stored.role,
+                        "writeAttempt",
+                        json!({"taskId":stored.task_id,"inAllowedPaths":false,"rev":rev}),
+                    )?;
+                    let denied = if stored.role == "reviewer" {
+                        "read_only_violation"
+                    } else {
+                        "write_outside_allowed_paths"
+                    };
+                    violation = Some((
+                        denied,
+                        format!(
+                            "Unauthorized or unverifiable startup edits before stdin ({} -> {rev})",
+                            expected.unwrap_or("unknown")
+                        ),
+                    ));
+                }
+            }
+            let (permission, reason) = violation
+                .as_ref()
+                .map(|(p, r)| (*p, r.as_str()))
+                .unwrap_or((permission, reason));
+            Ok((
+                true,
+                Some(Self::fail_reservation(
+                    conn, &run, &stored, permission, reason,
+                )?),
+            ))
+        })?;
+        if let Some(id) = delivery {
+            self.mark_delivery_acked(&attempt.run_id, epoch, id)?;
+        }
+        Ok(unsent)
+    }
+
+    fn fail_reservation(
+        conn: &Connection,
+        run: &RunRecord,
+        attempt: &AttemptRecord,
+        permission: &str,
+        reason: &str,
+    ) -> Result<i64> {
+        ensure!(
+            (attempt.status == "reserved" && attempt.pid.is_none())
+                || (attempt.status == "starting"
+                    && crate::process_fence::verify_process_exited(
+                        attempt.pid,
+                        attempt.pid_start_time.as_deref()
+                    )
+                    .confirmed_exited),
+            "Launch outcome not proven unsent"
+        );
+        let id = &run.run_id;
+        let action_id = attempt.action_id;
+        ensure!(conn.execute("UPDATE outbox_actions SET status='failed',updated_at=? WHERE run_id=? AND action_id=? AND status='dispatchedUnknown'",
+            (utc_now(),id,action_id))? == 1, "Cannot fail an already reconciled reservation");
+        trace(
+            conn,
+            run,
+            "manager",
+            "reconcileAction",
+            json!({"epoch":run.owner_epoch,"actionId":action_id,"outcome":false,"costExhausted":false}),
+        )?;
+        let did = conn.query_row(
+            "SELECT COALESCE(MAX(delivery_id),0)+1 FROM processed_deliveries WHERE run_id=?",
+            [id],
+            |r| r.get(0),
+        )?;
+        Self::receive(
+            conn,
+            run.clone(),
+            did,
+            attempt.task_id,
+            DeliveryOutcome::PermissionDenied,
+            DeliveryOptions {
+                attempt_id: Some(attempt.attempt_id),
+                role: &attempt.role,
+                permission_request: Some(
+                    json!({"requested_permission":permission,"target":run.worktree_path,"reason":reason}),
+                ),
+                ..Default::default()
+            },
+        )?;
+        Ok(did)
+    }
+
+    pub fn record_attempt_process(
+        &self,
+        run_id: &str,
+        epoch: i64,
+        attempt_id: i64,
+        pid: Option<u32>,
+        pid_start_time: Option<&str>,
+        session_id: Option<&str>,
+    ) -> Result<()> {
+        self.mutate(run_id, Some(epoch), |conn, _| {
+            // The completed turn may fill in session data but cannot replace the spawned PID.
+            ensure!(conn.execute("UPDATE attempts SET pid=COALESCE(?1,pid),pid_start_time=COALESCE(?2,pid_start_time),session_id=COALESCE(?3,session_id)
+                WHERE run_id=?4 AND attempt_id=?5 AND (pid IS NULL OR ?1 IS NULL OR pid=?1)
+                AND (pid_start_time IS NULL OR ?2 IS NULL OR pid_start_time=?2)",
+                (pid,pid_start_time,session_id,run_id,attempt_id))? == 1,
+                InvariantViolationError(format!("Process identity mismatch for attempt {attempt_id}")));
+            if let Some(session) = session_id {
+                conn.execute("UPDATE outbox_actions SET external_session_id=?,updated_at=? WHERE run_id=? AND attempt_id=?",
+                    (session,utc_now(),run_id,attempt_id))?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn reconcile_action(
+        &self,
+        run_id: &str,
+        epoch: i64,
+        action_id: i64,
+        outcome: Option<bool>,
+        cost_delta_usd: f64,
+    ) -> Result<OutboxRecord> {
+        self.mutate(run_id, Some(epoch), |conn, mut run| {
+            let mut act = action(conn, run_id, action_id)?;
+            ensure!(act.status == OutboxStatus::DispatchedUnknown, InvariantViolationError(format!("Cannot reconcile action {action_id} in state {}",act.status)));
+            act.status = match outcome {
+                Some(true) => OutboxStatus::Confirmed,
+                Some(false) => OutboxStatus::Failed,
+                None => OutboxStatus::ReconcileHold,
+            };
+            act.updated_at = utc_now();
+            conn.execute("UPDATE outbox_actions SET status=?,updated_at=? WHERE run_id=? AND action_id=?", (act.status,&act.updated_at,run_id,action_id))?;
+            let mut cost_exhausted = false;
+            if cost_delta_usd > 0.0 {
+                run.cost_usd += cost_delta_usd;
+                cost_exhausted = run.budget_max_usd > 0.0 && run.cost_usd >= run.budget_max_usd && run.status == RunStatus::Active;
+                if cost_exhausted { run.status = RunStatus::BudgetExhausted; }
+                conn.execute("UPDATE runs SET cost_usd=?,status=?,updated_at=? WHERE run_id=?", (run.cost_usd,run.status,&act.updated_at,run_id))?;
+            }
+            trace(conn, &run, "manager", "reconcileAction", json!({"epoch":epoch,"actionId":action_id,"outcome":outcome,"costExhausted":cost_exhausted}))?;
+            Ok(act)
+        })
+    }
+
+    pub fn receive_delivery_and_schedule(
+        &self,
+        run_id: &str,
+        epoch: i64,
+        delivery_id: i64,
+        task_id: i64,
+        outcome: DeliveryOutcome,
+        options: DeliveryOptions<'_>,
+    ) -> Result<(bool, Option<OutboxRecord>)> {
+        self.mutate(run_id, Some(epoch), |conn, run| {
+            Self::receive(conn, run, delivery_id, task_id, outcome, options)
+        })
+    }
+
+    fn receive(
+        conn: &Connection,
+        mut run: RunRecord,
+        delivery_id: i64,
+        task_id: i64,
+        outcome: DeliveryOutcome,
+        options: DeliveryOptions<'_>,
+    ) -> Result<(bool, Option<OutboxRecord>)> {
+        let run_id = &run.run_id;
+        let epoch = run.owner_epoch;
+        let now = utc_now();
+        if conn.execute(
+            "INSERT INTO processed_deliveries (run_id,delivery_id,received_at) VALUES (?,?,?)
+                ON CONFLICT(run_id,delivery_id) DO NOTHING",
+            (run_id, delivery_id, &now),
+        )? == 0
+        {
+            return Ok((false, None));
+        }
+        ensure!(
+            conn.prepare("SELECT 1 FROM tasks WHERE run_id=? AND task_id=?")?
+                .exists((run_id, task_id))?,
+            InvariantViolationError(format!("Unknown task {task_id} in run {run_id}"))
+        );
+        let mut fields =
+            json!({"epoch":epoch,"deliveryId":delivery_id,"taskId":task_id,"payload":outcome});
+        apply_delivery(conn, &run, task_id, outcome, &options, &now, &mut fields)?;
+        let scheduled = match options.next_action {
+            Some((aid, kind, payload)) => {
+                enqueue(conn, &mut run, task_id, kind, aid, payload, false)?
+            }
+            None => None,
+        };
+        if let Some(act) = &scheduled {
+            fields["nextActionId"] = act.action_id.into();
+            fields["nextKind"] = act.kind.as_str().into();
+        }
+        trace(conn, &run, "manager", "receiveDelivery", fields)?;
+        Ok((true, scheduled))
+    }
+
+    pub fn mark_delivery_acked(&self, run_id: &str, epoch: i64, delivery_id: i64) -> Result<()> {
+        self.mutate(run_id, Some(epoch), |conn, run| {
+            let acked: bool = conn.query_row("SELECT acked FROM processed_deliveries WHERE run_id=? AND delivery_id=?", (run_id,delivery_id), |r| r.get(0))
+                .optional()?.ok_or_else(|| InvariantViolationError(format!("Cannot ACK delivery {delivery_id} before it is persisted")))?;
+            if !acked {
+                conn.execute("UPDATE processed_deliveries SET acked=1,acked_at=? WHERE run_id=? AND delivery_id=?", (utc_now(),run_id,delivery_id))?;
+                trace(conn, &run, "manager", "sendAck", json!({"epoch":epoch,"deliveryId":delivery_id}))?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn record_check_failure(
+        &self,
+        run_id: &str,
+        epoch: i64,
+        task_id: i64,
+        failure_sig: &str,
+    ) -> Result<(i64, bool)> {
+        self.mutate(run_id, Some(epoch), |conn, run| {
+            let t = task(conn, run_id, task_id)?;
+            ensure!(!matches!(t.status, TaskStatus::Done | TaskStatus::Rejected),
+                InvariantViolationError(format!("Cannot record check failure on terminal task {task_id}")));
+            let count = if t.last_failure_sig.as_deref() == Some(failure_sig) { t.consecutive_failures + 1 } else { 1 };
+            let escalated = count >= MAX_CONSECUTIVE_FAILURES;
+            let status = if escalated { TaskStatus::BlockedDecision } else { TaskStatus::Ready };
+            conn.execute("UPDATE tasks SET consecutive_failures=?,last_failure_sig=?,status=?,verified_rev=NULL,pass_rev=NULL,pre_block_status=?
+                WHERE run_id=? AND task_id=?", (count,failure_sig,status,escalated.then_some(TaskStatus::Ready),run_id,task_id))?;
+            if escalated {
+                open_decision(conn,run_id,task_id,"coordinator","new_scope_decision",&format!("task:{task_id}"),
+                    &format!("Required check failed {count} times consecutively with signature {failure_sig}"))?;
+            }
+            trace(conn, &run, "manager", "checkFailed", json!({"epoch":epoch,"taskId":task_id,"escalate":escalated}))?;
+            Ok((count, escalated))
+        })
+    }
+
+    pub fn record_review_changes_requested(
+        &self,
+        run_id: &str,
+        epoch: i64,
+        task_id: i64,
+        attempt_id: Option<i64>,
+        verdict: &str,
+    ) -> Result<(i64, bool)> {
+        self.mutate(run_id, Some(epoch), |conn, run| {
+            let t = task(conn,run_id,task_id)?;
+            ensure!(t.status == TaskStatus::Verified, InvariantViolationError(format!("Cannot record review verdict in task status {}", t.status)));
+            let round = t.review_round + 1;
+            ensure!(round <= MAX_REVIEW_ROUNDS, InvariantViolationError("Review round cannot exceed 3".into()));
+            let escalated = round >= MAX_REVIEW_ROUNDS;
+            let status = if escalated { TaskStatus::BlockedDecision } else { TaskStatus::Ready };
+            conn.execute("UPDATE tasks SET review_round=?,reported_rev=NULL,verified_rev=NULL,pass_rev=NULL,status=?,pre_block_status=?
+                WHERE run_id=? AND task_id=?", (round,status,escalated.then_some(TaskStatus::Ready),run_id,task_id))?;
+            if let Some(aid) = attempt_id {
+                finish_attempt(conn, run_id, task_id, aid, "reviewer", None, verdict, &utc_now())?;
+            }
+            if escalated {
+                open_decision(conn,run_id,task_id,"reviewer","new_scope_decision",&format!("task:{task_id}"),
+                    &format!("No convergence after round {round} ({verdict})"))?;
+            }
+            trace(conn, &run, "manager", "reviewChanges", json!({"epoch":epoch,"taskId":task_id,"escalate":escalated}))?;
+            Ok((round, escalated))
+        })
+    }
+
+    pub fn complete_task(&self, run_id: &str, epoch: i64, task_id: i64) -> Result<TaskRecord> {
+        self.mutate(run_id, Some(epoch), |conn, run| {
+            ensure!(run.active_writer_attempt_id.is_none(), InvariantViolationError("Cannot complete task while a writer is active".into()));
+            let mut t = task(conn, run_id, task_id)?;
+            ensure!(!matches!(t.status,TaskStatus::Done | TaskStatus::Rejected),
+                InvariantViolationError(format!("Task {task_id} is already terminal ({})",t.status)));
+            ensure!(t.reported_rev.as_deref().is_some_and(|r| !r.is_empty()) && t.reported_rev == t.verified_rev && t.verified_rev == t.pass_rev,
+                InvariantViolationError(format!("Task {task_id} lacks matching three-party evidence (reported={}, verified={}, pass={})",
+                    t.reported_rev.as_deref().unwrap_or("None"), t.verified_rev.as_deref().unwrap_or("None"), t.pass_rev.as_deref().unwrap_or("None"))));
+            conn.execute("UPDATE tasks SET status='done' WHERE run_id=? AND task_id=?", (run_id,task_id))?;
+            t.status = TaskStatus::Done;
+            trace(conn, &run, "manager", "completeTask", json!({"epoch":epoch,"taskId":task_id}))?;
+            Ok(t)
+        })
+    }
+
+    pub fn complete_run(&self, run_id: &str, epoch: i64) -> Result<RunRecord> {
+        self.mutate(run_id, Some(epoch), |conn, run| {
+            ensure!(!matches!(run.status,RunStatus::Completed | RunStatus::Cancelled),
+                InvariantViolationError(format!("Cannot complete run in terminal state {}", run.status)));
+            ensure!(run.active_writer_attempt_id.is_none(), InvariantViolationError("Cannot complete run while a writer is active".into()));
+            ensure!(!conn.prepare("SELECT 1 FROM tasks WHERE run_id=? AND status!='done'")?.exists([run_id])?,
+                InvariantViolationError("Cannot complete run while tasks remain unfinished or rejected".into()));
+            let updated = conn.query_row("UPDATE runs SET status='completed',completions=completions+1,updated_at=? WHERE run_id=? RETURNING *",
+                (utc_now(),run_id),run_row)?;
+            trace(conn, &updated, "manager", "completeRun", json!({"epoch":epoch}))?;
+            Ok(updated)
+        })
+    }
+
+    pub fn resolve_decision(
+        &self,
+        run_id: &str,
+        task_id: i64,
+        approved: bool,
+        note: &str,
+    ) -> Result<DecisionRecord> {
+        self.mutate(run_id, None, |conn, run| {
+            let status = if approved { "approved" } else { "rejected" };
+            let dec = conn.query_row("UPDATE decisions SET status=?,resolution_note=?,resolved_at=?
+                WHERE run_id=? AND task_id=? AND status='open' RETURNING *", (status,note,utc_now(),run_id,task_id), decision_row).optional()?
+                .ok_or_else(|| InvariantViolationError(format!("No open decision for task {task_id} in run {run_id}")))?;
+            let t = task(conn,run_id,task_id)?;
+            let mut restore_verified = false;
+            if t.status == TaskStatus::BlockedDecision {
+                match (approved,dec.requested_permission.as_str()) {
+                    (false,_) => {
+                        conn.execute("UPDATE tasks SET status='rejected',pre_block_status=NULL WHERE run_id=? AND task_id=?", (run_id,task_id))?;
+                    }
+                    (true,"new_scope_decision") => {
+                        conn.execute("UPDATE tasks SET status='ready',review_round=0,consecutive_failures=0,last_failure_sig=NULL,
+                            reported_rev=NULL,verified_rev=NULL,pass_rev=NULL,pre_block_status=NULL WHERE run_id=? AND task_id=?", (run_id,task_id))?;
+                    }
+                    (true,"read_only_violation") => {
+                        conn.execute("UPDATE tasks SET status='ready',reported_rev=NULL,verified_rev=NULL,pass_rev=NULL,pre_block_status=NULL
+                            WHERE run_id=? AND task_id=?", (run_id,task_id))?;
+                    }
+                    (true,permission) => {
+                        restore_verified = t.pre_block_status.as_deref() == Some("verified") && t.verified_rev.is_some();
+                        let next = if restore_verified { TaskStatus::Verified } else { TaskStatus::Ready };
+                        let reset = matches!(permission,"rate_limit_recovery" | "fallback_harness");
+                        conn.execute("UPDATE tasks SET status=?,pre_block_status=NULL,
+                            worker_fallback_active=CASE WHEN ? THEN 0 ELSE worker_fallback_active END,
+                            reviewer_fallback_active=CASE WHEN ? THEN 0 ELSE reviewer_fallback_active END WHERE run_id=? AND task_id=?",
+                            (next,reset && dec.role != "reviewer",reset && dec.role == "reviewer",run_id,task_id))?;
+                    }
+                }
+            }
+            trace(conn, &run, "human", "resolveDecision", json!({"taskId":task_id,"approved":approved,"restoreVerified":restore_verified}))?;
+            Ok(dec)
+        })
+    }
+
+    pub fn cancel_run(&self, run_id: &str) -> Result<RunRecord> {
+        let (current, deliveries) = self.mutate(run_id, None, |conn, run| {
+            if run.status == RunStatus::Completed {
+                return Ok((run, Vec::new()));
+            }
+            let updated = conn.query_row(
+                "UPDATE runs SET status='cancelled',updated_at=? WHERE run_id=? RETURNING *",
+                (utc_now(), run_id),
+                run_row,
+            )?;
+            trace(conn, &updated, "human", "cancelRun", json!({}))?;
+            Self::stop_reservations(conn, updated, "Cancelled before launch")
+        })?;
+        self.ack_interruptions(current, deliveries)
+    }
+
+    pub fn set_orca_attached(&self, run_id: &str, attached: bool) -> Result<RunRecord> {
+        self.mutate(run_id, None, |conn, _| {
+            let updated = conn.query_row(
+                "UPDATE runs SET orca_attached=?,updated_at=? WHERE run_id=? RETURNING *",
+                (attached, utc_now(), run_id),
+                run_row,
+            )?;
+            trace(
+                conn,
+                &updated,
+                "orca",
+                if attached { "orcaAttach" } else { "orcaClose" },
+                json!({}),
+            )?;
+            Ok(updated)
+        })
+    }
+
+    pub fn record_write_attempt(
+        &self,
+        run_id: &str,
+        actor: &str,
+        task_id: i64,
+        in_allowed_paths: bool,
+        rev: &str,
+    ) -> Result<bool> {
+        self.mutate(run_id, None, |conn, run| {
+            let allowed = actor == "worker"
+                && matches!(run.status, RunStatus::Active | RunStatus::BudgetExhausted)
+                && in_allowed_paths
+                && run.active_writer_task_id == Some(task_id);
+            trace(
+                conn,
+                &run,
+                actor,
+                "writeAttempt",
+                json!({"taskId":task_id,"inAllowedPaths":in_allowed_paths,"rev":rev}),
+            )?;
+            Ok(allowed)
+        })
+    }
+}
+
+fn open_decision(
+    conn: &Connection,
+    run_id: &str,
+    task_id: i64,
+    role: &str,
+    permission: &str,
+    target: &str,
+    reason: &str,
+) -> Result<()> {
+    conn.execute("INSERT INTO decisions (run_id,task_id,status,role,requested_permission,target,reason,created_at)
+        VALUES (?,?,'open',?,?,?,?,?) ON CONFLICT(run_id,task_id) WHERE status='open' DO NOTHING",
+        (run_id,task_id,role,permission,target,reason,utc_now()))?;
+    Ok(())
+}
+
+pub(crate) fn launch_allowed(run: &RunRecord) -> bool {
+    matches!(run.status, RunStatus::Active | RunStatus::BudgetExhausted)
+        && !(run.budget_max_usd > 0.0 && run.cost_usd >= run.budget_max_usd)
+}
+
+fn finish_attempt(
+    conn: &Connection,
+    id: &str,
+    tid: i64,
+    aid: i64,
+    role: &str,
+    exit_code: Option<i64>,
+    outcome: &str,
+    now: &str,
+) -> Result<()> {
+    if role == "reviewer" {
+        let process = conn.query_row(
+            "SELECT pid,pid_start_time FROM attempts WHERE run_id=? AND attempt_id=? AND pid IS NOT NULL",
+            (id, aid), |r| Ok((r.get(0)?, r.get::<_, Option<String>>(1)?)),
+        ).optional()?;
+        if let Some((pid, marker)) = process {
+            ensure!(
+                crate::process_fence::verify_process_exited(Some(pid), marker.as_deref())
+                    .confirmed_exited,
+                InvariantViolationError(format!("Reviewer attempt {aid} not confirmed exited"))
+            );
+        }
+    }
+    ensure!(
+        conn.execute(
+            "UPDATE attempts SET status='exited',exit_code=?,outcome=?,ended_at=?
+             WHERE run_id=? AND attempt_id=? AND task_id=? AND role=?",
+            (exit_code, outcome, now, id, aid, tid, role),
+        )? == 1,
+        InvariantViolationError(format!(
+            "Attempt {aid} does not belong to {role} task {tid}"
+        ))
+    );
+    Ok(())
+}
+
+fn apply_delivery(
+    conn: &Connection,
+    run: &RunRecord,
+    tid: i64,
+    outcome: DeliveryOutcome,
+    options: &DeliveryOptions<'_>,
+    now: &str,
+    fields: &mut Value,
+) -> Result<()> {
+    let id = run.run_id.as_str();
+    let attempt = options.attempt_id;
+    let mut exit_code = options.exit_code;
+    let mut attempt_outcome = None;
+    if matches!(
+        outcome,
+        DeliveryOutcome::WorkerExited
+            | DeliveryOutcome::PermissionDenied
+            | DeliveryOutcome::RateLimited
+    ) {
+        let aid = attempt.ok_or_else(|| {
+            InvariantViolationError(if outcome == DeliveryOutcome::WorkerExited {
+                "workerExited requires attempt_id and rev".into()
+            } else {
+                format!("{outcome} requires attempt_id")
+            })
+        })?;
+        fields["attempt"] = aid.into();
+        if run.active_writer_attempt_id == Some(aid) && run.active_writer_task_id == Some(tid) {
+            conn.execute("UPDATE runs SET active_writer_attempt_id=NULL,active_writer_task_id=NULL,updated_at=? WHERE run_id=?", (now,id))?;
+        }
+    }
+    match outcome {
+        DeliveryOutcome::WorkerExited => {
+            let rev = options.rev.ok_or_else(|| {
+                InvariantViolationError("workerExited requires attempt_id and rev".into())
+            })?;
+            conn.execute("UPDATE tasks SET status='ready',reported_rev=? WHERE run_id=? AND task_id=? AND status='running'",
+                (options.reported.then_some(rev),id,tid))?;
+            attempt_outcome = Some(if options.reported {
+                "succeeded"
+            } else {
+                "exited_no_report"
+            });
+            fields["rev"] = rev.into();
+            fields["reported"] = options.reported.into();
+        }
+        DeliveryOutcome::DiskVerified => {
+            let rev = options
+                .rev
+                .ok_or_else(|| InvariantViolationError("diskVerified requires rev".into()))?;
+            if run.active_writer_attempt_id.is_none() {
+                conn.execute("UPDATE tasks SET status='verified',verified_rev=?,consecutive_failures=0,last_failure_sig=NULL
+                    WHERE run_id=? AND task_id=? AND status='ready'", (rev,id,tid))?;
+            }
+            fields["rev"] = rev.into();
+        }
+        DeliveryOutcome::ReviewerPass => {
+            let rev = options
+                .rev
+                .ok_or_else(|| InvariantViolationError("reviewerPass requires rev".into()))?;
+            conn.execute(
+                "UPDATE tasks SET pass_rev=?1,review_round=MIN(review_round+1,?2)
+                WHERE run_id=?3 AND task_id=?4 AND status='verified' AND verified_rev=?1",
+                (rev, MAX_REVIEW_ROUNDS, id, tid),
+            )?;
+            attempt_outcome = Some("pass");
+            exit_code = Some(exit_code.unwrap_or(0));
+            fields["rev"] = rev.into();
+        }
+        DeliveryOutcome::PermissionDenied => {
+            conn.execute("UPDATE tasks SET status='blockedDecision',pre_block_status=status
+                WHERE run_id=? AND task_id=? AND status NOT IN ('blockedDecision','done','rejected')", (id,tid))?;
+            let req = |key: &str| options.permission_request.as_ref()?.get(key)?.as_str();
+            open_decision(
+                conn,
+                id,
+                tid,
+                options.role,
+                req("requested_permission").unwrap_or("unspecified"),
+                req("target").unwrap_or(""),
+                req("reason").unwrap_or("Permission denied under unattended role policy"),
+            )?;
+            if attempt.is_some_and(|a| a > 0) {
+                attempt_outcome = Some("permission_denied");
+            }
+        }
+        DeliveryOutcome::RateLimited => {
+            if options.role == "reviewer" {
+                if options.activate_fallback {
+                    conn.execute(
+                        "UPDATE tasks SET reviewer_fallback_active=1 WHERE run_id=? AND task_id=?",
+                        (id, tid),
+                    )?;
+                }
+            } else {
+                conn.execute("UPDATE tasks SET status=CASE WHEN status='running' THEN 'ready' ELSE status END,
+                    worker_fallback_active=worker_fallback_active OR ? WHERE run_id=? AND task_id=?", (options.activate_fallback,id,tid))?;
+            }
+            if attempt.is_some_and(|a| a > 0) {
+                attempt_outcome = Some("rate_limit");
+            }
+        }
+    }
+    if let (Some(aid), Some(result)) = (attempt, attempt_outcome) {
+        let role = match outcome {
+            DeliveryOutcome::WorkerExited => "worker",
+            DeliveryOutcome::ReviewerPass => "reviewer",
+            _ => options.role,
+        };
+        finish_attempt(conn, id, tid, aid, role, exit_code, result, now)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::trace_export::{
+        export_runtime_trace, replay_with_lean_checker, write_runtime_trace,
+    };
+    use std::sync::Barrier;
+    use tempfile::{tempdir, TempDir};
+
+    const ID: &str = "run-001";
+
+    fn spec(task_id: i64) -> TaskSpec {
+        TaskSpec {
+            task_id,
+            title: "Fix failing test".into(),
+            spec: "Repair math.rs".into(),
+            allowed_paths: vec!["src/math.rs".into(), "tests/math.rs".into()],
+            dod_commands: vec![vec!["cargo".into(), "test".into()]],
+            depends_on: vec![],
+        }
+    }
+
+    fn start(tasks: &[TaskSpec], turns: i64, usd: f64) -> Result<(TempDir, StateStore)> {
+        let tmp = tempdir()?;
+        let repo = tmp.path().join("repo");
+        fs::create_dir(&repo)?;
+        let store = StateStore::new(&tmp.path().join("external"), &[&repo])?;
+        store.create_run(ID, &repo, &repo, "abc123", tasks, turns, usd, "mgr-1")?;
+        Ok((tmp, store))
+    }
+
+    fn worker(store: &StateStore) -> Result<(OutboxRecord, AttemptRecord)> {
+        let action = store
+            .schedule_action(ID, 1, 1, ActionKind::WorkerTurn, None, None)?
+            .unwrap();
+        store.dispatch_action(ID, 1, action.action_id, "worker", "claude", "s", "m", None)
+    }
+
+    fn worker_exited(
+        store: &StateStore,
+        epoch: i64,
+        did: i64,
+        aid: i64,
+        rev: &str,
+        reported: bool,
+    ) -> Result<()> {
+        let result = store.receive_delivery_and_schedule(
+            ID,
+            epoch,
+            did,
+            1,
+            DeliveryOutcome::WorkerExited,
+            DeliveryOptions {
+                attempt_id: Some(aid),
+                rev: Some(rev),
+                reported,
+                exit_code: Some(0),
+                ..Default::default()
+            },
+        )?;
+        assert_eq!(result, (true, None));
+        Ok(())
+    }
+
+    fn verify_and_review(
+        store: &StateStore,
+        epoch: i64,
+        did: i64,
+        rev: &str,
+    ) -> Result<(OutboxRecord, AttemptRecord)> {
+        let (accepted, scheduled) = store.receive_delivery_and_schedule(
+            ID,
+            epoch,
+            did,
+            1,
+            DeliveryOutcome::DiskVerified,
+            DeliveryOptions {
+                rev: Some(rev),
+                next_action: Some((None, ActionKind::ReviewerTurn, Some(json!({"rev":rev})))),
+                ..Default::default()
+            },
+        )?;
+        assert!(accepted);
+        let review = scheduled.unwrap();
+        assert_eq!(review.payload, json!({"rev":rev}));
+        store.mark_delivery_acked(ID, epoch, did)?;
+        store.dispatch_action(
+            ID,
+            epoch,
+            review.action_id,
+            "reviewer",
+            "codex",
+            "o3",
+            "h",
+            None,
+        )
+    }
+
+    fn pass(store: &StateStore, epoch: i64, did: i64, aid: i64, rev: &str) -> Result<()> {
+        store.receive_delivery_and_schedule(
+            ID,
+            epoch,
+            did,
+            1,
+            DeliveryOutcome::ReviewerPass,
+            DeliveryOptions {
+                attempt_id: Some(aid),
+                rev: Some(rev),
+                ..Default::default()
+            },
+        )?;
+        store.mark_delivery_acked(ID, epoch, did)?;
+        Ok(())
+    }
+
+    fn assert_replay(store: &StateStore) -> Result<()> {
+        let path = store.state_dir.join("traces/run trace.json");
+        write_runtime_trace(store, ID, &path, None)?;
+        let bytes = fs::read(&path)?;
+        assert!(bytes.ends_with(b"\n"));
+        let data: Value = serde_json::from_slice(&bytes)?;
+        assert_eq!(data["tasks"], json!([1]));
+        assert_eq!(
+            data["description"],
+            "Exported Chaldea runtime trace for run run-001"
+        );
+        assert!(data["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|event| event.get("rev").is_none_or(Value::is_u64)));
+        let checker = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../formal/.lake/build/bin")
+            .join(format!("chaldea-trace{}", env::consts::EXE_SUFFIX));
+        if checker.is_file() {
+            let output = replay_with_lean_checker(&path, &checker)?;
+            let stdout = String::from_utf8(output.stdout)?;
+            assert!(
+                output.status.success(),
+                "{stdout}\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(stdout.contains("\"firstDivergence\":null"), "{stdout}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn refuses_internal_paths_bad_names_and_missing_existing_database() -> Result<()> {
+        let root = tempdir()?;
+        let repo = root.path().join("repo");
+        fs::create_dir(&repo)?;
+        for path in [&repo, &repo.join("state"), &repo.join("../repo/state")] {
+            assert!(validate_state_dir(path, &[&repo])
+                .unwrap_err()
+                .is::<StatePathSecurityError>());
+            assert!(StateStore::new(path, &[&repo])
+                .unwrap_err()
+                .is::<StatePathSecurityError>());
+        }
+        let external = root.path().join("nonexistent");
+        for name in [
+            "",
+            "..",
+            ".",
+            "../escape.sqlite3",
+            "..\\escape.sqlite3",
+            "a/b",
+        ] {
+            assert!(StateStore::open(&external, &[], name, true)
+                .unwrap_err()
+                .is::<StatePathSecurityError>());
+        }
+        assert!(StateStore::open(&external, &[], DEFAULT_DB_FILENAME, false)
+            .unwrap_err()
+            .is::<InvariantViolationError>());
+        assert!(!external.exists());
+        let store = StateStore::new(&external, &[])?;
+        assert!(store
+            .create_run(ID, root.path(), &repo, "base", &[spec(1)], 2, 0.0, "mgr")
+            .unwrap_err()
+            .is::<StatePathSecurityError>());
+        assert!(store.list_runs()?.is_empty());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&external)?.permissions().mode() & 0o777, 0o700);
+            assert_eq!(
+                fs::metadata(&store.db_path)?.permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn refuses_state_inside_main_repository_from_linked_worktree() -> Result<()> {
+        let root = tempdir()?;
+        let main = root.path().join("main");
+        fs::create_dir(&main)?;
+        for args in [
+            &["init"][..],
+            &[
+                "-c",
+                "user.email=t@example.org",
+                "-c",
+                "user.name=T",
+                "-c",
+                "commit.gpgSign=false",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "fixture",
+            ],
+            &["worktree", "add", "--detach", "../linked", "HEAD"],
+        ] {
+            let out = crate::disk_gate::git_command()
+                .current_dir(&main)
+                .args(args)
+                .output()?;
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+        let linked = root.path().join("linked");
+        assert_eq!(resolve_git_common_root(&linked), Some(resolve(&main)?));
+        assert!(validate_state_dir(&main.join("state"), &[&linked])
+            .unwrap_err()
+            .is::<StatePathSecurityError>());
+        Ok(())
+    }
+
+    #[cfg(any(windows, unix))]
+    #[test]
+    fn rejects_linked_ancestors_database_and_sidecars_even_after_open() -> Result<()> {
+        fn link(parent: &Path, name: &str) -> Result<()> {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink("target", parent.join(name))?;
+            #[cfg(windows)]
+            {
+                let out = std::process::Command::new("cmd.exe")
+                    .current_dir(parent)
+                    .args(["/D", "/C", "mklink", "/J", name, "target"])
+                    .output()?;
+                assert!(
+                    out.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+            }
+            Ok(())
+        }
+        let tmp = tempdir()?;
+        fs::create_dir(tmp.path().join("target"))?;
+        link(tmp.path(), "linked")?;
+        let (_run, store) = start(&[spec(1)], 2, 0.0)?;
+        let target = tmp.path().join("target/trace.json");
+        fs::write(&target, b"keep")?;
+        for name in ["linked", "linked/trace.json", "linked/nested/trace.json"] {
+            assert!(
+                write_runtime_trace(&store, ID, &tmp.path().join(name), None)
+                    .unwrap_err()
+                    .is::<StatePathSecurityError>()
+            );
+        }
+        assert_eq!(fs::read(&target)?, b"keep");
+        assert!(!tmp.path().join("target/nested").exists());
+        #[cfg(unix)]
+        {
+            let alias = tmp.path().join("alias");
+            std::os::unix::fs::symlink(&store.db_path, &alias)?;
+            assert!(write_runtime_trace(&store, ID, &alias, None).is_err());
+            assert!(alias.is_symlink());
+            assert_eq!(store.get_run(ID)?.run_id, ID);
+        }
+        assert!(StateStore::new(&tmp.path().join("linked/state"), &[])
+            .unwrap_err()
+            .is::<StatePathSecurityError>());
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            let state = tmp.path().join(format!("state{suffix}"));
+            let store = StateStore::new(&state, &[])?;
+            fs::create_dir(state.join("target"))?;
+            if suffix.is_empty() {
+                fs::rename(&store.db_path, state.join("original"))?;
+            }
+            link(&state, &format!("{DEFAULT_DB_FILENAME}{suffix}"))?;
+            assert!(store
+                .list_runs()
+                .unwrap_err()
+                .is::<StatePathSecurityError>());
+            assert!(StateStore::new(&state, &[])
+                .unwrap_err()
+                .is::<StatePathSecurityError>());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn trace_export_protects_sqlite_files_and_replaces_regular_output_atomically() -> Result<()> {
+        let (tmp, store) = start(&[spec(1)], 2, 0.0)?;
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            let path = sqlite_path(&store.db_path, suffix);
+            if !suffix.is_empty() {
+                assert!(write_runtime_trace(&store, ID, &path, None).is_err());
+                assert!(!path.exists());
+                fs::write(&path, b"sidecar")?;
+            }
+            let original = fs::read(&path)?;
+            let alias = tmp.path().join("alias");
+            fs::hard_link(&path, &alias)?;
+            for dest in [&path, &alias] {
+                assert!(write_runtime_trace(&store, ID, dest, None)
+                    .unwrap_err()
+                    .is::<StatePathSecurityError>());
+                assert_eq!(fs::read(dest)?, original);
+            }
+            fs::remove_file(alias)?;
+            if !suffix.is_empty() {
+                fs::remove_file(path)?;
+            }
+        }
+        #[cfg(windows)]
+        for name in [
+            "CHALDEA-RUNTIME.SQLITE3",
+            "chaldea-runtime.sqlite3:stream",
+            "chaldea-runtime.sqlite3-wal.",
+        ] {
+            assert!(write_runtime_trace(&store, ID, &store.state_dir.join(name), None).is_err());
+        }
+        let path = tmp.path().join("trace.json");
+        fs::write(&path, b"old trace")?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+            // Permit truncation but deny replacement: a failed rename must preserve the old bytes.
+            let old = fs::File::options()
+                .read(true)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                .open(&path)?;
+            assert!(write_runtime_trace(&store, ID, &path, None).is_err());
+            assert_eq!(std::io::read_to_string(old)?, "old trace");
+        }
+        #[cfg(unix)]
+        let old = fs::File::open(&path)?;
+        assert_eq!(write_runtime_trace(&store, ID, &path, None)?, path);
+        #[cfg(unix)]
+        assert_eq!(std::io::read_to_string(old)?, "old trace");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&fs::read(path)?)?["tasks"],
+            json!([1])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn rejected_decision_never_completes_a_task_or_run() -> Result<()> {
+        let (_tmp, store) = start(&[spec(1)], 5, 5.0)?;
+        let (a, att) = worker(&store)?;
+        store.reconcile_action(ID, 1, a.action_id, Some(true), 0.0)?;
+        store.receive_delivery_and_schedule(ID,1,1,1,DeliveryOutcome::PermissionDenied,DeliveryOptions {
+            attempt_id:Some(att.attempt_id),
+            permission_request:Some(json!({"role":"worker","requested_permission":"write","target":"x","reason":"denied"})),
+            ..Default::default()
+        })?;
+        let decision = store.resolve_decision(ID, 1, false, "Denied by operator")?;
+        assert_eq!(decision.status, "rejected");
+        assert_eq!(store.get_task(ID, 1)?.status, TaskStatus::Rejected);
+        assert!(store
+            .complete_task(ID, 1, 1)
+            .unwrap_err()
+            .is::<InvariantViolationError>());
+        assert!(store
+            .complete_run(ID, 1)
+            .unwrap_err()
+            .is::<InvariantViolationError>());
+        assert_eq!(store.get_run(ID)?.completions, 0);
+        assert_replay(&store)
+    }
+
+    #[test]
+    fn review_rework_check_failure_and_usd_cap_replay() -> Result<()> {
+        let (_tmp, store) = start(&[spec(1)], 6, 1.0)?;
+        let (a1, w1) = worker(&store)?;
+        store.reconcile_action(ID, 1, a1.action_id, Some(true), 0.2)?;
+        worker_exited(&store, 1, 1, w1.attempt_id, "rev-1", true)?;
+        let (r1, review1) = verify_and_review(&store, 1, 2, "rev-1")?;
+        store.reconcile_action(ID, 1, r1.action_id, Some(true), 0.0)?;
+        assert_eq!(
+            store.record_review_changes_requested(
+                ID,
+                1,
+                1,
+                Some(review1.attempt_id),
+                "requestChanges"
+            )?,
+            (1, false)
+        );
+        assert_eq!(store.record_check_failure(ID, 1, 1, "sig-1")?, (1, false));
+        let (a2, w2) = worker(&store)?;
+        store.reconcile_action(ID, 1, a2.action_id, Some(true), 0.3)?;
+        worker_exited(&store, 1, 3, w2.attempt_id, "rev-2", true)?;
+        let (r2, review2) = verify_and_review(&store, 1, 4, "rev-2")?;
+        store.reconcile_action(ID, 1, r2.action_id, Some(true), 0.6)?;
+        assert_eq!(store.get_run(ID)?.status, RunStatus::BudgetExhausted);
+        assert!(store
+            .schedule_action(ID, 1, 1, ActionKind::CoordinatorTurn, None, None)?
+            .is_none());
+        pass(&store, 1, 5, review2.attempt_id, "rev-2")?;
+        assert_eq!(store.complete_task(ID, 1, 1)?.review_round, 2);
+        assert_eq!(store.complete_run(ID, 1)?.status, RunStatus::Completed);
+        assert_replay(&store)
+    }
+
+    #[test]
+    fn ack_requires_persisted_delivery_and_duplicates_are_inert() -> Result<()> {
+        let (_tmp, store) = start(&[spec(1)], 5, 5.0)?;
+        assert!(store
+            .mark_delivery_acked(ID, 1, 99)
+            .unwrap_err()
+            .is::<InvariantViolationError>());
+        let (a, w) = worker(&store)?;
+        store.reconcile_action(ID, 1, a.action_id, Some(true), 0.0)?;
+        worker_exited(&store, 1, 1, w.attempt_id, "rev-a", true)?;
+        store.mark_delivery_acked(ID, 1, 1)?;
+        let before = store.read_raw_trace_events(ID)?;
+        store.mark_delivery_acked(ID, 1, 1)?;
+        let duplicate = store.receive_delivery_and_schedule(
+            ID,
+            1,
+            1,
+            1,
+            DeliveryOutcome::WorkerExited,
+            DeliveryOptions {
+                attempt_id: Some(w.attempt_id),
+                rev: Some("rev-a"),
+                reported: true,
+                next_action: Some((Some(99), ActionKind::ReviewerTurn, None)),
+                ..Default::default()
+            },
+        )?;
+        assert_eq!(duplicate, (false, None));
+        assert_eq!(store.read_raw_trace_events(ID)?, before);
+        assert_eq!(store.list_outbox(ID)?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn restart_fences_old_epoch_and_held_task_cannot_reschedule() -> Result<()> {
+        let (_tmp, store) = start(&[spec(1)], 5, 5.0)?;
+        let (a, att) = worker(&store)?;
+        assert_eq!(a.status, OutboxStatus::DispatchedUnknown);
+        assert_eq!(store.restart_manager(ID, "mgr-2")?.owner_epoch, 2);
+        assert!(store
+            .reconcile_action(ID, 1, a.action_id, Some(true), 0.0)
+            .unwrap_err()
+            .is::<StaleEpochError>());
+        assert!(store.heartbeat(ID, 1).unwrap_err().is::<StaleEpochError>());
+        assert!(store
+            .receive_delivery_and_schedule(
+                ID,
+                1,
+                1,
+                1,
+                DeliveryOutcome::WorkerExited,
+                DeliveryOptions::default()
+            )
+            .unwrap_err()
+            .is::<StaleEpochError>());
+        assert_eq!(store.next_delivery_id(ID)?, 1);
+        assert_eq!(
+            store
+                .reconcile_action(ID, 2, a.action_id, None, 0.0)?
+                .status,
+            OutboxStatus::ReconcileHold
+        );
+        assert!(store
+            .dispatch_action(ID, 2, a.action_id, "worker", "claude", "s", "m", None)
+            .unwrap_err()
+            .is::<InvariantViolationError>());
+        worker_exited(&store, 2, 1, att.attempt_id, "rev-x", false)?;
+        assert!(store
+            .schedule_action(ID, 2, 1, ActionKind::WorkerTurn, None, None)?
+            .is_none());
+        assert_replay(&store)
+    }
+
+    #[test]
+    fn single_writer_exclusion_cancel_and_turn_cap() -> Result<()> {
+        let (_tmp, store) = start(&[spec(1), spec(2)], 5, 5.0)?;
+        let a = store
+            .schedule_action(ID, 1, 1, ActionKind::WorkerTurn, None, None)?
+            .unwrap();
+        let b = store
+            .schedule_action(ID, 1, 2, ActionKind::WorkerTurn, None, None)?
+            .unwrap();
+        store.dispatch_action(ID, 1, a.action_id, "worker", "claude", "s", "m", None)?;
+        assert!(store
+            .dispatch_action(ID, 1, b.action_id, "worker", "claude", "s", "m", None)
+            .unwrap_err()
+            .is::<InvariantViolationError>());
+        assert_eq!(store.list_attempts(ID)?.len(), 1);
+        let (_tmp2, cap) = start(&[spec(1)], 1, 0.0)?;
+        assert!(cap
+            .schedule_action(ID, 1, 1, ActionKind::WorkerTurn, None, None)?
+            .is_some());
+        assert_eq!(cap.get_run(ID)?.status, RunStatus::BudgetExhausted);
+        assert!(cap
+            .schedule_action(ID, 1, 1, ActionKind::CoordinatorTurn, None, None)?
+            .is_none());
+        let (_tmp3, cancel) = start(&[spec(1)], 5, 5.0)?;
+        assert_eq!(cancel.cancel_run(ID)?.status, RunStatus::Cancelled);
+        assert!(cancel
+            .schedule_action(ID, 1, 1, ActionKind::WorkerTurn, None, None)?
+            .is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn full_cycle_restarts_and_exports_matching_lean_trace() -> Result<()> {
+        let (_tmp, store) = start(&[spec(1)], 4, 5.0)?;
+        let (a, w) = worker(&store)?;
+        assert!(store.record_write_attempt(ID, "worker", 1, true, "rev-1")?);
+        assert!(!store.record_write_attempt(ID, "worker", 1, false, "rev-bad")?);
+        assert!(!store.record_write_attempt(ID, "reviewer", 1, true, "rev-bad2")?);
+        store.record_attempt_process(ID, 1, w.attempt_id, Some(73), Some("start"), None)?;
+        store.record_attempt_process(ID, 1, w.attempt_id, None, None, Some("sess"))?;
+        let confirmed = store.reconcile_action(ID, 1, a.action_id, Some(true), 0.0)?;
+        assert_eq!(confirmed.external_session_id.as_deref(), Some("sess"));
+        assert_eq!(store.list_attempts(ID)?[0].pid, Some(73));
+        store.restart_manager(ID, "mgr-2")?;
+        worker_exited(&store, 2, 1, w.attempt_id, "rev-1", true)?;
+        store.mark_delivery_acked(ID, 2, 1)?;
+        let (review, r) = verify_and_review(&store, 2, 2, "rev-1")?;
+        store.reconcile_action(ID, 2, review.action_id, Some(true), 0.0)?;
+        pass(&store, 2, 3, r.attempt_id, "rev-1")?;
+        store.complete_task(ID, 2, 1)?;
+        assert_eq!(store.complete_run(ID, 2)?.completions, 1);
+        assert!(store.complete_run(ID, 2).is_err());
+        assert_eq!(store.cancel_run(ID)?.status, RunStatus::Completed);
+        let trace = export_runtime_trace(&store, ID, None)?;
+        assert_eq!(trace["tasks"], json!([1]));
+        assert_eq!(
+            trace["events"][0],
+            json!({"from":"manager","ev":"scheduleAction","epoch":1,"actionId":1,"taskId":1,"kind":"workerTurn","claim":"active"})
+        );
+        assert_eq!(trace["events"][2]["rev"], 1);
+        assert_eq!(trace["events"][3]["rev"], 2);
+        assert_eq!(trace["events"][4]["rev"], 3);
+        assert_eq!(trace["events"][7]["rev"], 1);
+        assert_replay(&store)
+    }
+
+    #[test]
+    fn failed_next_action_rolls_back_delivery_task_budget_and_trace() -> Result<()> {
+        let (_tmp, store) = start(&[spec(1)], 3, 0.0)?;
+        let delivery = |aid| {
+            store.receive_delivery_and_schedule(
+                ID,
+                1,
+                1,
+                1,
+                DeliveryOutcome::DiskVerified,
+                DeliveryOptions {
+                    rev: Some("a"),
+                    next_action: Some((Some(aid), ActionKind::ReviewerTurn, None)),
+                    ..Default::default()
+                },
+            )
+        };
+        assert!(delivery(-1).is_err());
+        assert_eq!(store.get_task(ID, 1)?.status, TaskStatus::Ready);
+        assert_eq!(store.next_delivery_id(ID)?, 1);
+        assert_eq!(store.get_run(ID)?.turns_used, 0);
+        assert!(store.read_raw_trace_events(ID)?.is_empty());
+        assert!(store.mark_delivery_acked(ID, 1, 1).is_err());
+        assert_eq!(delivery(10)?.1.unwrap().action_id, 10);
+        assert_eq!(store.read_raw_trace_events(ID)?.len(), 1);
+        assert_replay(&store)
+    }
+
+    #[test]
+    fn concurrent_dispatch_and_duplicate_delivery_have_one_winner() -> Result<()> {
+        let (_tmp, store) = start(&[spec(1), spec(2)], 5, 0.0)?;
+        for tid in [1, 2] {
+            store.schedule_action(ID, 1, tid, ActionKind::WorkerTurn, Some(tid), None)?;
+        }
+        let barrier = Barrier::new(2);
+        let dispatch = |id| {
+            barrier.wait();
+            store.dispatch_action(ID, 1, id, "worker", "claude", "s", "m", None)
+        };
+        std::thread::scope(|s| -> Result<()> {
+            let left = s.spawn(|| dispatch(1));
+            let right = dispatch(2);
+            let left = left.join().unwrap();
+            let err = match (left, right) {
+                (Err(e), Ok(_)) | (Ok(_), Err(e)) => e,
+                _ => panic!("exactly one writer must acquire the lock"),
+            };
+            assert!(err.is::<InvariantViolationError>(), "{err}");
+            Ok(())
+        })?;
+        let attempts = store.list_attempts(ID)?;
+        assert_eq!(attempts.len(), 1);
+        let winner = &attempts[0];
+        store.reconcile_action(ID, 1, winner.action_id, Some(true), 0.0)?;
+        let deliver = || {
+            barrier.wait();
+            store.receive_delivery_and_schedule(
+                ID,
+                1,
+                1,
+                winner.task_id,
+                DeliveryOutcome::WorkerExited,
+                DeliveryOptions {
+                    attempt_id: Some(winner.attempt_id),
+                    rev: Some("r"),
+                    reported: true,
+                    next_action: Some((None, ActionKind::CoordinatorTurn, None)),
+                    ..Default::default()
+                },
+            )
+        };
+        std::thread::scope(|s| -> Result<()> {
+            let other = s.spawn(deliver);
+            let (accepted, action) = deliver()?;
+            let (second, other_action) = other.join().unwrap()?;
+            assert_ne!(accepted, second);
+            assert_eq!(accepted, action.is_some());
+            assert_eq!(second, other_action.is_some());
+            Ok(())
+        })?;
+        assert_eq!(store.get_run(ID)?.turns_used, 3);
+        assert_eq!(store.list_outbox(ID)?.len(), 3);
+        assert_eq!(
+            store
+                .read_raw_trace_events(ID)?
+                .iter()
+                .filter(|ev| ev["ev"] == "receiveDelivery")
+                .count(),
+            1
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn concurrent_runs_share_a_writer_fence_until_exit_even_after_cancel() -> Result<()> {
+        let (tmp, store) = start(&[spec(1)], 4, 0.0)?;
+        let repo = tmp.path().join("repo");
+        let other = tmp.path().join("other");
+        fs::create_dir(&other)?;
+        store.create_run(
+            "alias",
+            &repo,
+            &repo.join("../repo"),
+            "base",
+            &[spec(1)],
+            4,
+            0.0,
+            "mgr",
+        )?;
+        store.create_run("other", &repo, &other, "base", &[spec(1)], 4, 0.0, "mgr")?;
+        for id in [ID, "alias", "other"] {
+            store.schedule_action(id, 1, 1, ActionKind::WorkerTurn, Some(1), None)?;
+        }
+        let dispatch = |id| store.dispatch_action(id, 1, 1, "worker", "claude", "s", "m", None);
+        let barrier = Barrier::new(2);
+        let (winner, blocked) = std::thread::scope(|scope| {
+            let left = scope.spawn(|| {
+                barrier.wait();
+                dispatch(ID)
+            });
+            barrier.wait();
+            let right = dispatch("alias");
+            match (left.join().unwrap(), right) {
+                (Ok(_), Err(e)) if e.is::<InvariantViolationError>() => (ID, "alias"),
+                (Err(e), Ok(_)) if e.is::<InvariantViolationError>() => ("alias", ID),
+                _ => panic!("only one run may dispatch a writer to the same worktree"),
+            }
+        });
+        dispatch("other")?;
+        store.schedule_action(blocked, 1, 1, ActionKind::CoordinatorTurn, Some(2), None)?;
+        assert!(store
+            .dispatch_action(blocked, 1, 2, "worker", "claude", "s", "m", None)
+            .unwrap_err()
+            .is::<InvariantViolationError>());
+        store.cancel_run(winner)?;
+        assert!(dispatch(blocked)
+            .unwrap_err()
+            .is::<InvariantViolationError>());
+        let mut child = crate::disk_gate::git_command()
+            .args(["hash-object", "--stdin"])
+            .current_dir(&repo)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()?;
+        store.record_attempt_process(winner, 1, 1, Some(child.id()), None, None)?;
+        assert!(dispatch(blocked)
+            .unwrap_err()
+            .is::<InvariantViolationError>());
+        assert!(store.list_attempts(blocked)?.is_empty());
+        assert_eq!(
+            store.list_outbox(blocked)?[0].status,
+            OutboxStatus::Prepared
+        );
+        assert!(child.wait()?.success());
+        store.receive_delivery_and_schedule(
+            winner,
+            1,
+            1,
+            1,
+            DeliveryOutcome::WorkerExited,
+            DeliveryOptions {
+                attempt_id: Some(1),
+                rev: Some("r"),
+                ..Default::default()
+            },
+        )?;
+        dispatch(blocked)?;
+        Ok(())
+    }
+
+    #[test]
+    fn review_and_writer_exclude_each_other_through_observation_in_either_order() -> Result<()> {
+        for review_first in [false, true] {
+            let (tmp, store) = start(&[spec(1), spec(2)], 4, 0.0)?;
+            let repo = tmp.path().join("repo");
+            store.create_run(
+                "writer",
+                &repo,
+                &repo.join("../repo"),
+                "base",
+                &[spec(1)],
+                4,
+                0.0,
+                "mgr",
+            )?;
+            store.receive_delivery_and_schedule(
+                ID,
+                1,
+                1,
+                1,
+                DeliveryOutcome::DiskVerified,
+                DeliveryOptions {
+                    rev: Some("rev"),
+                    next_action: Some((Some(1), ActionKind::ReviewerTurn, None)),
+                    ..Default::default()
+                },
+            )?;
+            store.schedule_action("writer", 1, 1, ActionKind::WorkerTurn, Some(1), None)?;
+            let dispatch =
+                |id, role| store.dispatch_action(id, 1, 1, role, "codex", "m", "h", None);
+            for (id, role) in [(ID, "worker"), (ID, "coordinator"), ("writer", "reviewer")] {
+                assert!(dispatch(id, role)
+                    .unwrap_err()
+                    .is::<InvariantViolationError>());
+            }
+            let review = || dispatch(ID, "reviewer");
+            let write = || dispatch("writer", "worker");
+            if !review_first {
+                write()?;
+                store.reconcile_action("writer", 1, 1, Some(true), 0.0)?;
+                assert!(review().unwrap_err().is::<InvariantViolationError>());
+                assert!(store.list_attempts(ID)?.is_empty());
+                store.receive_delivery_and_schedule(
+                    "writer",
+                    1,
+                    1,
+                    1,
+                    DeliveryOutcome::WorkerExited,
+                    DeliveryOptions {
+                        attempt_id: Some(1),
+                        rev: Some("rev"),
+                        ..Default::default()
+                    },
+                )?;
+                review()?;
+                continue;
+            }
+            let (_, attempt) = review()?;
+            assert!(write().unwrap_err().is::<InvariantViolationError>());
+            store.reconcile_action(ID, 1, 1, Some(true), 0.0)?;
+            // A delivery for a different role or task must not release this review.
+            for (tid, outcome) in [
+                (1, DeliveryOutcome::WorkerExited),
+                (2, DeliveryOutcome::ReviewerPass),
+            ] {
+                assert!(store
+                    .receive_delivery_and_schedule(
+                        ID,
+                        1,
+                        2,
+                        tid,
+                        outcome,
+                        DeliveryOptions {
+                            attempt_id: Some(attempt.attempt_id),
+                            rev: Some("rev"),
+                            ..Default::default()
+                        }
+                    )
+                    .unwrap_err()
+                    .is::<InvariantViolationError>());
+            }
+            assert!(write().unwrap_err().is::<InvariantViolationError>());
+            assert_eq!(
+                store.list_outbox("writer")?[0].status,
+                OutboxStatus::Prepared
+            );
+            assert!(store.list_attempts("writer")?.is_empty());
+            assert_eq!(
+                store.record_review_changes_requested(
+                    ID,
+                    1,
+                    1,
+                    Some(attempt.attempt_id),
+                    "requestChanges"
+                )?,
+                (1, false)
+            );
+            write()?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn moved_rollback_database_is_rejected_before_any_journal_change() -> Result<()> {
+        let (tmp, store) = start(&[spec(1)], 4, 0.0)?;
+        Connection::open(&store.db_path)?.execute_batch("PRAGMA journal_mode=DELETE;")?;
+        let moved = tmp.path().join("repo/state");
+        fs::rename(&store.state_dir, &moved)?;
+        let db = moved.join(DEFAULT_DB_FILENAME);
+        let before = fs::read(&db)?;
+        let reopened = StateStore::open(&moved, &[], DEFAULT_DB_FILENAME, false)?;
+        assert!(reopened
+            .validate_run_isolation(ID, &[])
+            .unwrap_err()
+            .is::<StatePathSecurityError>());
+        assert_eq!(fs::read(&db)?, before);
+        assert_eq!(fs::read_dir(&moved)?.count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn isolation_reads_committed_wal_without_touching_source_or_creating_shm() -> Result<()> {
+        let (tmp, store) = start(&[spec(1)], 4, 0.0)?;
+        let writer = store.connect()?;
+        let moved = tmp.path().join("moved");
+        writer.execute_batch("PRAGMA wal_autocheckpoint=0;")?;
+        writer.execute(
+            "UPDATE runs SET owner_epoch=8,worktree_path=? WHERE run_id=?",
+            (moved.to_str().unwrap(), ID),
+        )?;
+        let wal = sqlite_path(&store.db_path, "-wal");
+        let db_bytes = fs::read(&store.db_path)?;
+        let wal_bytes = fs::read(&wal)?;
+        assert!(!wal_bytes.is_empty());
+        for dir in [&moved, &tmp.path().join("external-copy")] {
+            fs::create_dir(dir)?;
+            let db = dir.join(DEFAULT_DB_FILENAME);
+            let copy_wal = sqlite_path(&db, "-wal");
+            fs::write(&db, &db_bytes)?;
+            fs::write(&copy_wal, &wal_bytes)?;
+            let shm = sqlite_path(&db, "-shm");
+            if dir == &moved {
+                fs::write(&shm, b"must not be rebuilt")?;
+            }
+            let reopened = StateStore::open(dir, &[], DEFAULT_DB_FILENAME, false)?;
+            let result = reopened.validate_run_isolation(ID, &[]);
+            assert_eq!(fs::read(&db)?, db_bytes);
+            assert_eq!(fs::read(&copy_wal)?, wal_bytes);
+            if dir == &moved {
+                assert!(result.unwrap_err().is::<StatePathSecurityError>());
+                assert_eq!(fs::read(&shm)?, b"must not be rebuilt");
+            } else {
+                assert!(!shm.exists());
+                assert_eq!(result?.owner_epoch, 8);
+                assert_eq!(reopened.get_run(ID)?.owner_epoch, 8);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn reopens_existing_schema_without_migration_and_rechecks_stored_roots() -> Result<()> {
+        let tmp = tempdir()?;
+        let state = tmp.path().join("external");
+        fs::create_dir(&state)?;
+        let repo = tmp.path().join("repo");
+        fs::create_dir(&repo)?;
+        let db = state.join(DEFAULT_DB_FILENAME);
+        let conn = Connection::open(&db)?;
+        conn.execute_batch(SCHEMA)?;
+        conn.execute("INSERT INTO runs (run_id,repo_root,worktree_path,base_rev,budget_max_turns,budget_max_usd,
+            owner_epoch,owner_id,lease_heartbeat_at,status,created_at,updated_at)
+            VALUES (?1,?2,?2,'abc',4,0.0,7,'owner','ts','active','ts','ts')",(ID,repo.to_str().unwrap()))?;
+        conn.execute(r#"INSERT INTO tasks (run_id,task_id,title,spec,allowed_paths_json,dod_commands_json,depends_on_json,status)
+            VALUES (?,1,'hello','s','["\ud55c\uae00", "a.rs"]','[["cargo", "test"]]','[]','ready')"#,[ID])?;
+        conn.execute("INSERT INTO attempts (run_id,attempt_id,task_id,action_id,role,harness,model,effort,status,exit_code,started_at)
+            VALUES (?,1,1,1,'worker','claude','m','h','exited',3221225786,'ts')", [ID])?;
+        conn.execute("INSERT INTO trace_events (run_id,actor,ev,event_json,claim_status,created_at)
+            VALUES (?,'worker','writeAttempt',?,'active','ts')",(ID,r#"{"claim": "active", "ev": "writeAttempt", "from": "worker", "inAllowedPaths": false, "rev": 17, "taskId": 1}"#))?;
+        drop(conn);
+        let store = StateStore::open(&state, &[], DEFAULT_DB_FILENAME, false)?;
+        assert_eq!(store.validate_run_isolation(ID, &[])?.owner_epoch, 7);
+        assert_eq!(store.list_attempts(ID)?[0].exit_code, Some(3_221_225_786));
+        assert_eq!(store.get_task(ID, 1)?.allowed_paths, ["한글", "a.rs"]);
+        assert_eq!(store.get_task(ID, 1)?.dod_commands, [["cargo", "test"]]);
+        assert_eq!(
+            export_runtime_trace(&store, ID, Some("existing"))?["events"][0]["rev"],
+            17
+        );
+        assert!(store
+            .validate_run_isolation(ID, &[tmp.path()])
+            .unwrap_err()
+            .is::<StatePathSecurityError>());
+        let action = store
+            .schedule_action(
+                ID,
+                7,
+                1,
+                ActionKind::WorkerTurn,
+                None,
+                Some(json!({"v":42})),
+            )?
+            .unwrap();
+        let conn = Connection::open(&db)?;
+        assert_eq!(
+            conn.query_row("PRAGMA journal_mode", [], |r| r.get::<_, String>(0))?,
+            "wal"
+        );
+        assert_eq!(
+            conn.query_row(
+                "SELECT status,kind,epoch FROM outbox_actions WHERE action_id=?",
+                [action.action_id],
+                |r| Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?
+                ))
+            )?,
+            ("prepared".into(), "workerTurn".into(), 7)
+        );
+        conn.execute(
+            "UPDATE runs SET worktree_path=? WHERE run_id=?",
+            (tmp.path().to_str().unwrap(), ID),
+        )?;
+        assert!(store
+            .validate_run_isolation(ID, &[])
+            .unwrap_err()
+            .is::<StatePathSecurityError>());
+        Ok(())
+    }
+}

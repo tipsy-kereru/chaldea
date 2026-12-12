@@ -5,7 +5,7 @@ Sources: `docs/workflow.md` ("State and ownership" stateDiagram, "Disk gate and 
 verification", "Review convergence and cap") and `skills/run/SKILL.md`. The owner adopted the model's
 readings F1 to F6 on 2026-12-09, so the diagram and the model now agree; see `formal/README.md`.
 
-`scripts/verify.py` fails when the workflow diagram no longer has this SHA-256; update the model
+`chaldea-verify` fails when the workflow diagram no longer has this SHA-256; update the model
 and this line together.
 workflow-diagram-sha256: 595be61341f999492b05c39d4194e69036c962f667dbecca21c6f82bb3f9a3bf
 -/

@@ -39,6 +39,8 @@ Network/authentication failure or no tags means unconfirmed. Cached links/old lo
 
 With upgrade authority, clone the selected existing tag into an unused approved checkout path. Never reset/pull/checkout over a user's modified checkout.
 
+For a Rust checkout, prepare the pinned installer before checking it: build with `cargo build --release --locked -p chaldea-install` from the approved clone or use its verified platform archive. Never build or install during a read-only lookup.
+
 ```bash
 git clone --branch <selected-tag> --single-branch git@github.com:tipsy-kereru/chaldea.git <unused-checkout>
 # Run subsequent commands with cwd=<unused-checkout>.
@@ -68,6 +70,8 @@ bash install.sh --project <project> --target <agents-or-claude> --skills-dir <ac
 | 2 | Invalid arguments/markers/paths or ownership/conflict; preserve originals and resolve before installation. |
 
 Check mode is read-only, including migration and lock-file handling. The installer preflights numeric no-downgrade against managed declarations and all owned current/legacy metadata before writes. Missing AGENTS version is not permission to overwrite newer skills.
+
+The Python v0.12.0 installer copied no scripts into portable roots. For an explicitly approved, stopped, separate v0.12.0 package only, include `--legacy-python-root <retired-package>` in all three commands above. Review `LEGACY_MANAGED` paths, require exact ownership hashes and preserve the reported backups. Follow the selected Rust guide's Python retirement procedure; never infer this path or delete Python files by extension.
 
 The installer updates catalog-owned skills/bundled respond LICENSE and managed AGENTS content, with narrowly bounded migration:
 

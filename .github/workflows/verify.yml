@@ -24,9 +24,9 @@ jobs:
       - name: Check Bash syntax
         run: bash -n install.sh
       - name: Verify package contracts and seeded hashes
-        run: python3 scripts/verify.py
-      - name: Exercise isolated installation contracts
-        run: python3 scripts/test_install.py
+        run: cargo run --locked -p chaldea-verify
+      - name: Exercise isolated installation and verifier contracts
+        run: cargo test --locked -p chaldea-install -p chaldea-verify
 
   formal:
     # D022: build the Lean proofs and replay the trace fixtures.
@@ -40,20 +40,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 - <<'PY'
-          import hashlib, json, os, urllib.request
-          request = urllib.request.Request(
-              'https://api.github.com/repos/leanprover/elan/releases/latest',
-              headers={'Authorization': 'Bearer ' + os.environ['GH_TOKEN']} if os.environ.get('GH_TOKEN') else {})
-          release = json.load(urllib.request.urlopen(request))
-          asset = next(a for a in release['assets'] if a['name'] == 'elan-x86_64-unknown-linux-gnu.tar.gz')
-          data = urllib.request.urlopen(asset['browser_download_url']).read()
-          if not asset.get('digest') or asset['digest'] != 'sha256:' + hashlib.sha256(data).hexdigest():
-              raise SystemExit(f"elan {release['tag_name']}: digest missing or mismatched")
-          with open(os.path.join(os.environ['RUNNER_TEMP'], 'elan.tar.gz'), 'wb') as out:
-              out.write(data)
-          print('elan', release['tag_name'], asset['digest'])
-          PY
+          set -eo pipefail
+          asset=$(gh api repos/leanprover/elan/releases/latest \
+            --jq '.assets[] | select(.name=="elan-x86_64-unknown-linux-gnu.tar.gz") | [.browser_download_url, .digest] | @tsv')
+          read -r url digest <<< "$asset"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          curl -fsSL --proto '=https' --proto-redir '=https' "$url" -o "$RUNNER_TEMP/elan.tar.gz"
+          echo "${digest#sha256:}  $RUNNER_TEMP/elan.tar.gz" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/elan.tar.gz" -C "$RUNNER_TEMP"
           "$RUNNER_TEMP/elan-init" -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
@@ -71,11 +64,13 @@ jobs:
           .lake/build/bin/chaldea-trace --runtime fixtures/runtime expected-runtime.json
       - name: Verify runtime unit tests and subprocess experiments with Lean trace replay
         run: |
-          python3 -m unittest discover -s runtime/tests -v
-          python3 runtime/experiments/run_experiments.py --mode subprocess-cli --stability-seconds 0.05
+          cargo test --locked -p chaldea-runtime
+          cargo run --locked -p chaldea-runtime --bin chaldea-experiments -- --mode subprocess-cli --stability-seconds 0.05 > "$RUNNER_TEMP/experiments.json"
+          cat "$RUNNER_TEMP/experiments.json"
+          jq -e '.experiments | length == 4 and all(.[]; .status == "PASS" and .lean_replay.checked == true)' "$RUNNER_TEMP/experiments.json"
 
   runtime:
-    # D032: standalone fast check for optional single-host unattended run manager.
+    # Keep the fast, standalone runtime check independent of the formal job.
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -83,4 +78,30 @@ jobs:
         with:
           persist-credentials: false
       - name: Run unattended runtime unit tests
-        run: python3 -m unittest discover -s runtime/tests -v
+        run: cargo test --locked -p chaldea-runtime
+
+  portable:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test native filesystem contracts
+        run: cargo test --locked --workspace
+      - name: Build precompiled tools and exercise the portable archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --workspace --locked
+          bash scripts/package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chaldea-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            target/dist/*.tar.gz
+            target/dist/*.sha256
+          if-no-files-found: error

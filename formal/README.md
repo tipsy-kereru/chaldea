@@ -101,7 +101,9 @@ lake build                                                             # checks 
 
 [`ChaldeaFormal/RuntimeTrace.lean`](ChaldeaFormal/RuntimeTrace.lean) replays runtime fixtures in [`fixtures/runtime/`](fixtures/runtime) against [`expected-runtime.json`](expected-runtime.json) (13 cases covering normal unattended completion, restart fencing, duplicate delivery, crash-after-send hold, held-task reschedule blocking, consolidated permission gates with independent tasks, decision rejection blocking completion, review rework with USD budget exhaustion, reviewer/out-of-scope write denial, cancel/budget stops, ACK-before-persist rejection, and dual-writer rejection) and supports `--runtime-single` for real exported traces.
 
-`scripts/verify.py` does not need Lean. It checks only that the `workflow-diagram-sha256` line in `Run.lean` matches the current workflow diagram, so a diagram change cannot silently leave the model behind. Prose outside the diagram, such as the three-round cap in "Review convergence and cap", and the model's own constants are not covered by that hash. The CI job `formal` in [`verify.yml`](../.github/workflows/verify.yml) runs `lake build`, fails on a `sorry` warning and replays every fixture.
+`chaldea-verify` does not need Lean. It checks only that the `workflow-diagram-sha256` line in `Run.lean` matches the current workflow diagram, so a diagram change cannot silently leave the model behind. Prose outside the diagram, such as the three-round cap in "Review convergence and cap", and the model's own constants are not covered by that hash. The CI job `formal` in [`verify.yml`](../.github/workflows/verify.yml) runs `lake build`, fails on a `sorry` warning and replays every fixture.
+
+[`Install.lean`](ChaldeaFormal/Install.lean) models conditional replacement and no-replace state moves. It checks read-only comparison, shared-lock fencing, backup requirements and preservation of concurrent changes. Native filesystem tests separately exercise the OS primitives; the proofs do not model filesystem races or symlink resolution.
 
 ## Limits
 
