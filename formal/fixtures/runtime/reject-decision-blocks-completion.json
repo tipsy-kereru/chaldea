@@ -1,0 +1,13 @@
+{
+ "description": "Human rejecting a blocked task marks it rejected (not done), so completeRun fails closed (R1-01).",
+ "tasks": [1],
+ "budget": 4,
+ "events": [
+  {"from": "manager", "ev": "scheduleAction", "epoch": 1, "actionId": 10, "taskId": 1, "kind": "workerTurn", "claim": "active"},
+  {"from": "manager", "ev": "dispatchAction", "epoch": 1, "actionId": 10, "attempt": 100, "claim": "active"},
+  {"from": "manager", "ev": "reconcileAction", "epoch": 1, "actionId": 10, "outcome": true, "claim": "active"},
+  {"from": "manager", "ev": "receiveDelivery", "epoch": 1, "deliveryId": 1, "taskId": 1, "payload": "permissionDenied", "attempt": 100, "claim": "active"},
+  {"from": "human", "ev": "resolveDecision", "taskId": 1, "approved": false, "claim": "active"},
+  {"from": "manager", "ev": "completeRun", "epoch": 1, "claim": "completed"}
+ ]
+}

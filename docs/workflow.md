@@ -4,7 +4,7 @@
 
 Chaldea means **Continuous Hands-off Agentic Loop for Development, Evaluation & Assurance**. This source package supplies instructions, templates and an installer, not an autonomous controller runtime. Package files, actual native registration/loading, external integrations and remotely enforced CI are separate claims. No hooks, MCP servers, services, providers or merge authority are automatically added.
 
-For setup, version comparison and required upgrades, [`chal:init`](../skills/init/SKILL.md) runs the [`chal:update`](../skills/update/SKILL.md) procedure within the same task. A missing `Chaldea version: X.Y.Z` declaration means an unversioned old installation. Compare selected source VERSION and actual discovered metadata before install/upgrade, equality checks or downgrade refusal. Follow [installation](install.md) for portable before/after checks or native identity/registration/invocation/routing, plus actual discovery/version of every skill. Queries are read-only; source development does not authorize home or other-project upgrades. Current source 0.11.5 does not establish publication of tag `v0.11.5`.
+For setup, version comparison and required upgrades, [`chal:init`](../skills/init/SKILL.md) runs the [`chal:update`](../skills/update/SKILL.md) procedure within the same task. A missing `Chaldea version: X.Y.Z` declaration means an unversioned old installation. Compare selected source VERSION and actual discovered metadata before install/upgrade, equality checks or downgrade refusal. Follow [installation](install.md) for portable before/after checks or native identity/registration/invocation/routing, plus actual discovery/version of every skill. Queries are read-only; source development does not authorize home or other-project upgrades. Current source 0.12.0 does not establish publication of tag `v0.12.0`.
 
 ## Skill invocation and task handoff
 
@@ -210,6 +210,8 @@ In historical Orca 1.4.212, `check` returned the entire FIFO delivery while `--t
 Do not treat self-sent, earlier-task, earlier-dispatch or earlier-round messages as current completion. Compare message IDs, not subjects. Use rolling waits no longer than 60 seconds and inspect progress periodically. After five consecutive checks without file/log progress, investigate and escalate required decisions.
 
 After interruption, restore last valid commit, dirty diff, unfinished tasks and review round. Reconcile ai-memory handoff with current source; do not repeat completed commands, commits, PRs or messages. Orca and repository evidence own work state; memory supplies recovery clues. See [multi-harness handoff](knowledge/KN-2026-09-26-multi-harness-handoff.md) for historical switching/concurrency/crash scenarios.
+
+For single-host unattended continuation after a chat or terminal closes, see the optional run manager contract in [unattended](unattended.md) ([D032](DECISIONS.md#d032--optional-single-host-unattended-run-manager-issue-9)) and its Lean 4 safety proofs in [`formal/ChaldeaFormal/Runtime.lean`](../formal/ChaldeaFormal/Runtime.lean). It persists state in external SQLite outside the worktree, enforces pre-verified role permissions and consolidated per-task decision gates, holds unknown-outcome actions rather than blind-retrying, and decouples closing Orca from cancelling a run.
 
 ## Slack progress reporting — PROPOSAL
 

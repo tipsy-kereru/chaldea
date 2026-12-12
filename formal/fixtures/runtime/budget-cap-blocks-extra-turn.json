@@ -1,0 +1,9 @@
+{
+ "description": "Reaching turn budget blocks any additional turn from being scheduled.",
+ "tasks": [1, 2],
+ "budget": 1,
+ "events": [
+  {"from": "manager", "ev": "scheduleAction", "epoch": 1, "actionId": 10, "taskId": 1, "kind": "workerTurn", "claim": "budgetExhausted"},
+  {"from": "manager", "ev": "scheduleAction", "epoch": 1, "actionId": 11, "taskId": 2, "kind": "workerTurn", "claim": "budgetExhausted"}
+ ]
+}

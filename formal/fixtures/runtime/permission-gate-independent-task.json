@@ -1,0 +1,24 @@
+{
+ "description": "Task 1 blocks with one consolidated decision while Orca attaches/closes and independent Task 2 completes.",
+ "tasks": [1, 2],
+ "budget": 5,
+ "events": [
+  {"from": "manager", "ev": "scheduleAction", "epoch": 1, "actionId": 10, "taskId": 1, "kind": "workerTurn", "claim": "active"},
+  {"from": "manager", "ev": "dispatchAction", "epoch": 1, "actionId": 10, "attempt": 100, "claim": "active"},
+  {"from": "manager", "ev": "reconcileAction", "epoch": 1, "actionId": 10, "outcome": true, "claim": "active"},
+  {"from": "manager", "ev": "receiveDelivery", "epoch": 1, "deliveryId": 1, "taskId": 1, "payload": "permissionDenied", "attempt": 100, "claim": "active"},
+  {"from": "manager", "ev": "sendAck", "epoch": 1, "deliveryId": 1, "claim": "active"},
+  {"from": "manager", "ev": "receiveDelivery", "epoch": 1, "deliveryId": 2, "taskId": 1, "payload": "permissionDenied", "attempt": 100, "claim": "active"},
+  {"from": "orca", "ev": "orcaAttach", "claim": "active"},
+  {"from": "orca", "ev": "orcaClose", "claim": "active"},
+  {"from": "manager", "ev": "scheduleAction", "epoch": 1, "actionId": 11, "taskId": 2, "kind": "workerTurn", "claim": "active"},
+  {"from": "manager", "ev": "dispatchAction", "epoch": 1, "actionId": 11, "attempt": 101, "claim": "active"},
+  {"from": "manager", "ev": "reconcileAction", "epoch": 1, "actionId": 11, "outcome": true, "claim": "active"},
+  {"from": "worker", "ev": "writeAttempt", "taskId": 2, "inAllowedPaths": true, "rev": 9, "claim": "active"},
+  {"from": "manager", "ev": "receiveDelivery", "epoch": 1, "deliveryId": 3, "taskId": 2, "payload": "workerExited", "attempt": 101, "rev": 9, "reported": true, "claim": "active"},
+  {"from": "manager", "ev": "receiveDelivery", "epoch": 1, "deliveryId": 4, "taskId": 2, "payload": "diskVerified", "rev": 9, "nextActionId": 12, "nextKind": "reviewerTurn", "claim": "active"},
+  {"from": "manager", "ev": "dispatchAction", "epoch": 1, "actionId": 12, "attempt": 102, "claim": "active"},
+  {"from": "manager", "ev": "receiveDelivery", "epoch": 1, "deliveryId": 5, "taskId": 2, "payload": "reviewerPass", "rev": 9, "claim": "active"},
+  {"from": "manager", "ev": "completeTask", "epoch": 1, "taskId": 2, "claim": "active"}
+ ]
+}

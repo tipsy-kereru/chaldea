@@ -6,7 +6,7 @@ Chaldea is a workflow skill package for coding agents. It connects an approved g
 
 The goal is fewer repeated instructions such as “continue,” not fewer quality checks. **Hands-off means working autonomously within an agreed scope:** the agent proceeds through ready work, while new permissions, unresolved risks, and decisions outside that scope remain explicit gates.
 
-**Source package: 0.11.5.** [VERSION](VERSION) is authoritative. A source version and a version-pinned URL do not prove that the corresponding release tag has been published or that an installed harness has loaded it. See the [changelog](CHANGELOG.md) and [installation guide](docs/install.md#0-version-pinned-installation-and-upgrades).
+**Source package: 0.12.0.** [VERSION](VERSION) is authoritative. A source version and a version-pinned URL do not prove that the corresponding release tag has been published or that an installed harness has loaded it. See the [changelog](CHANGELOG.md) and [installation guide](docs/install.md#0-version-pinned-installation-and-upgrades).
 
 ## Index for agents
 
@@ -151,7 +151,7 @@ The default portable root is `~/.agents/skills/`; `--target claude` selects `~/.
 `chal:init` compares the selected source VERSION with both the managed project declaration and actual installed metadata. Successful setup records one line:
 
 ```text
-Chaldea version: 0.11.5
+Chaldea version: 0.12.0
 ```
 
 | Existing declaration | Init behavior |
@@ -177,6 +177,7 @@ Native-plugin-only setup can use `bash install.sh --project <approved-project> -
 - [Decisions](docs/DECISIONS.md) and [verification records](docs/VERIFICATION.md): recorded authority, actual outcomes, and unverified boundaries.
 - [Roadmap](docs/ROADMAP.md) and [research notes](docs/00-research.md): trust progression and source provenance.
 - [Formal model](formal/README.md) (D022): Lean, Chaldea's default formal-methods tool, proves part of the `chal:run` safety invariants and drives a trace checker; the CI job `formal` builds it; not part of the installed package. [Lean toolchain](docs/install.md#6-lean-toolchain) covers agent install and upgrade.
+- [Unattended runtime (optional)](docs/unattended.md) (D032): opt-in single-host Python 3.9+/SQLite run manager (`runtime/chaldea_runtime/`) with Lean-proved fencing/outbox invariants (`formal/ChaldeaFormal/Runtime.lean`), pre-verified Codex/Claude role permissions, consolidated decision gates, and read-only Orca observation; not bundled by `install.sh`.
 
 ```bash
 bash -n install.sh

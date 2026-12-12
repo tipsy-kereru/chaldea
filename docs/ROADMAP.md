@@ -27,4 +27,4 @@ Record `PASS | FAIL | BLOCKED` for each stage. Do not relabel failure as SKIP to
 
 Without pre-agreed time/token ceilings, the evaluation comparison is BLOCKED. High PR throughput is not a quality proxy: prioritize defect detection and reproducible results. Promote recurring defects into stronger checks through the [operating manual](workflow.md).
 
-This roadmap adds no controller runtime, mandatory lifecycle hooks, services, providers or merge authority. Package instructions, native harness registration, external integration and remotely enforced CI are separate deliverables with separate evidence.
+This roadmap adds no mandatory controller runtime, lifecycle hooks, services, providers or merge authority. Package instructions, the optional single-host unattended run manager ([unattended](unattended.md), [D032](DECISIONS.md#d032--optional-single-host-unattended-run-manager-issue-9)), native harness registration, external integration and remotely enforced CI are separate deliverables with separate evidence.

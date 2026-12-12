@@ -1,0 +1,12 @@
+{
+ "description": "Manager restarts mid-run; stale epoch 1 action is fenced and rejected while epoch 2 resumes.",
+ "tasks": [1],
+ "budget": 4,
+ "events": [
+  {"from": "manager", "ev": "scheduleAction", "epoch": 1, "actionId": 10, "taskId": 1, "kind": "workerTurn", "claim": "active"},
+  {"from": "manager", "ev": "dispatchAction", "epoch": 1, "actionId": 10, "attempt": 100, "claim": "active"},
+  {"from": "manager", "ev": "managerRestart", "claim": "active"},
+  {"from": "manager", "ev": "reconcileAction", "epoch": 1, "actionId": 10, "outcome": true, "claim": "active"},
+  {"from": "manager", "ev": "reconcileAction", "epoch": 2, "actionId": 10, "outcome": true, "claim": "active"}
+ ]
+}

@@ -1,0 +1,15 @@
+{
+ "normal-unattended": {"runStatus": "completed", "ownerEpoch": 1, "turnsUsed": 2, "completions": 1, "openDecisions": 0, "firstDivergence": null},
+ "restart-and-stale-epoch": {"runStatus": "active", "ownerEpoch": 2, "turnsUsed": 1, "completions": 0, "openDecisions": 0, "firstDivergence": 3},
+ "duplicate-delivery-idempotent": {"runStatus": "completed", "ownerEpoch": 1, "turnsUsed": 2, "completions": 1, "openDecisions": 0, "firstDivergence": null},
+ "crash-after-send-hold": {"runStatus": "active", "ownerEpoch": 2, "turnsUsed": 1, "completions": 0, "openDecisions": 0, "firstDivergence": 4},
+ "permission-gate-independent-task": {"runStatus": "active", "ownerEpoch": 1, "turnsUsed": 3, "completions": 0, "openDecisions": 1, "firstDivergence": null},
+ "reviewer-and-out-of-scope-write": {"runStatus": "completed", "ownerEpoch": 1, "turnsUsed": 2, "completions": 1, "openDecisions": 0, "firstDivergence": null},
+ "cancel-blocks-new-turns": {"runStatus": "cancelled", "ownerEpoch": 1, "turnsUsed": 0, "completions": 0, "openDecisions": 0, "firstDivergence": 1},
+ "budget-cap-blocks-extra-turn": {"runStatus": "budgetExhausted", "ownerEpoch": 1, "turnsUsed": 1, "completions": 0, "openDecisions": 0, "firstDivergence": 1},
+ "ack-before-persist-rejected": {"runStatus": "active", "ownerEpoch": 1, "turnsUsed": 0, "completions": 0, "openDecisions": 0, "firstDivergence": 0},
+ "dual-writer-rejected": {"runStatus": "active", "ownerEpoch": 1, "turnsUsed": 2, "completions": 0, "openDecisions": 0, "firstDivergence": 3},
+ "reject-decision-blocks-completion": {"runStatus": "active", "ownerEpoch": 1, "turnsUsed": 1, "completions": 0, "openDecisions": 0, "firstDivergence": 5},
+ "review-rework-and-usd-budget": {"runStatus": "completed", "ownerEpoch": 1, "turnsUsed": 4, "completions": 1, "openDecisions": 0, "firstDivergence": null},
+ "held-task-blocks-reschedule": {"runStatus": "active", "ownerEpoch": 2, "turnsUsed": 1, "completions": 0, "openDecisions": 0, "firstDivergence": 5}
+}

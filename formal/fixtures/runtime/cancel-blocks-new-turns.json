@@ -1,0 +1,9 @@
+{
+ "description": "Human cancel prevents scheduling any new turn.",
+ "tasks": [1],
+ "budget": 4,
+ "events": [
+  {"from": "human", "ev": "cancelRun", "claim": "cancelled"},
+  {"from": "manager", "ev": "scheduleAction", "epoch": 1, "actionId": 10, "taskId": 1, "kind": "workerTurn", "claim": "cancelled"}
+ ]
+}

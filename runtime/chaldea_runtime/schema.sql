@@ -1,0 +1,123 @@
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS runs (
+    run_id TEXT PRIMARY KEY,
+    repo_root TEXT NOT NULL,
+    worktree_path TEXT NOT NULL,
+    base_rev TEXT NOT NULL,
+    budget_max_turns INTEGER NOT NULL CHECK (budget_max_turns >= 0),
+    budget_max_usd REAL NOT NULL CHECK (budget_max_usd >= 0.0),
+    turns_used INTEGER NOT NULL DEFAULT 0 CHECK (turns_used >= 0 AND turns_used <= budget_max_turns),
+    cost_usd REAL NOT NULL DEFAULT 0.0 CHECK (cost_usd >= 0.0),
+    status TEXT NOT NULL CHECK (status IN ('active', 'completed', 'escalated', 'cancelled', 'budgetExhausted')),
+    owner_epoch INTEGER NOT NULL DEFAULT 1 CHECK (owner_epoch >= 1),
+    owner_id TEXT NOT NULL,
+    lease_heartbeat_at TEXT NOT NULL,
+    active_writer_attempt_id INTEGER,
+    active_writer_task_id INTEGER,
+    completions INTEGER NOT NULL DEFAULT 0 CHECK (completions IN (0, 1)),
+    orca_attached INTEGER NOT NULL DEFAULT 0 CHECK (orca_attached IN (0, 1)),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS tasks (
+    run_id TEXT NOT NULL,
+    task_id INTEGER NOT NULL CHECK (task_id >= 0),
+    title TEXT NOT NULL,
+    spec TEXT NOT NULL,
+    allowed_paths_json TEXT NOT NULL,
+    dod_commands_json TEXT NOT NULL,
+    depends_on_json TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL CHECK (status IN ('ready', 'running', 'blockedDecision', 'verified', 'done', 'rejected')),
+    review_round INTEGER NOT NULL DEFAULT 0 CHECK (review_round >= 0 AND review_round <= 3),
+    consecutive_failures INTEGER NOT NULL DEFAULT 0 CHECK (consecutive_failures >= 0),
+    last_failure_sig TEXT,
+    reported_rev TEXT,
+    verified_rev TEXT,
+    pass_rev TEXT,
+    worker_fallback_active INTEGER NOT NULL DEFAULT 0 CHECK (worker_fallback_active IN (0, 1)),
+    reviewer_fallback_active INTEGER NOT NULL DEFAULT 0 CHECK (reviewer_fallback_active IN (0, 1)),
+    pre_block_status TEXT,
+    PRIMARY KEY (run_id, task_id),
+    FOREIGN KEY (run_id) REFERENCES runs(run_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS processed_deliveries (
+    run_id TEXT NOT NULL,
+    delivery_id INTEGER NOT NULL CHECK (delivery_id >= 0),
+    acked INTEGER NOT NULL DEFAULT 0 CHECK (acked IN (0, 1)),
+    received_at TEXT NOT NULL,
+    acked_at TEXT,
+    PRIMARY KEY (run_id, delivery_id),
+    FOREIGN KEY (run_id) REFERENCES runs(run_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS outbox_actions (
+    run_id TEXT NOT NULL,
+    action_id INTEGER NOT NULL CHECK (action_id >= 0),
+    task_id INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('workerTurn', 'reviewerTurn', 'coordinatorTurn')),
+    epoch INTEGER NOT NULL CHECK (epoch >= 1),
+    status TEXT NOT NULL CHECK (status IN ('prepared', 'dispatchedUnknown', 'confirmed', 'reconcileHold', 'failed')),
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    attempt_id INTEGER,
+    external_session_id TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (run_id, action_id),
+    FOREIGN KEY (run_id, task_id) REFERENCES tasks(run_id, task_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS attempts (
+    run_id TEXT NOT NULL,
+    attempt_id INTEGER NOT NULL CHECK (attempt_id >= 0),
+    task_id INTEGER NOT NULL,
+    action_id INTEGER NOT NULL,
+    role TEXT NOT NULL,
+    harness TEXT NOT NULL,
+    model TEXT NOT NULL,
+    effort TEXT NOT NULL,
+    session_id TEXT,
+    pid INTEGER,
+    pid_start_time TEXT,
+    status TEXT NOT NULL,
+    exit_code INTEGER,
+    outcome TEXT,
+    report_path TEXT,
+    started_at TEXT NOT NULL,
+    ended_at TEXT,
+    PRIMARY KEY (run_id, attempt_id),
+    FOREIGN KEY (run_id, task_id) REFERENCES tasks(run_id, task_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS decisions (
+    decision_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id TEXT NOT NULL,
+    task_id INTEGER NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('open', 'approved', 'rejected')),
+    role TEXT NOT NULL,
+    requested_permission TEXT NOT NULL,
+    target TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    resolution_note TEXT,
+    created_at TEXT NOT NULL,
+    resolved_at TEXT,
+    FOREIGN KEY (run_id, task_id) REFERENCES tasks(run_id, task_id) ON DELETE CASCADE
+);
+
+-- Mechanically enforces Runtime.lean's `decisions_consolidated`: at most one open decision per task.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_decisions_one_open_per_task
+    ON decisions(run_id, task_id)
+    WHERE status = 'open';
+
+CREATE TABLE IF NOT EXISTS trace_events (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    ev TEXT NOT NULL,
+    event_json TEXT NOT NULL,
+    claim_status TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (run_id) REFERENCES runs(run_id) ON DELETE CASCADE
+);

@@ -1,0 +1,25 @@
+{
+ "description": "Review changes requested -> repair -> re-verify -> PASS with USD costExhausted flag (R1-07).",
+ "tasks": [1],
+ "budget": 6,
+ "events": [
+  {"from": "manager", "ev": "scheduleAction", "epoch": 1, "actionId": 10, "taskId": 1, "kind": "workerTurn", "claim": "active"},
+  {"from": "manager", "ev": "dispatchAction", "epoch": 1, "actionId": 10, "attempt": 100, "claim": "active"},
+  {"from": "manager", "ev": "reconcileAction", "epoch": 1, "actionId": 10, "outcome": true, "costExhausted": false, "claim": "active"},
+  {"from": "manager", "ev": "receiveDelivery", "epoch": 1, "deliveryId": 1, "taskId": 1, "payload": "workerExited", "attempt": 100, "rev": 1, "reported": true, "claim": "active"},
+  {"from": "manager", "ev": "receiveDelivery", "epoch": 1, "deliveryId": 2, "taskId": 1, "payload": "diskVerified", "rev": 1, "nextActionId": 11, "nextKind": "reviewerTurn", "claim": "active"},
+  {"from": "manager", "ev": "dispatchAction", "epoch": 1, "actionId": 11, "attempt": 101, "claim": "active"},
+  {"from": "manager", "ev": "reconcileAction", "epoch": 1, "actionId": 11, "outcome": true, "costExhausted": false, "claim": "active"},
+  {"from": "manager", "ev": "reviewChanges", "epoch": 1, "taskId": 1, "escalate": false, "claim": "active"},
+  {"from": "manager", "ev": "scheduleAction", "epoch": 1, "actionId": 12, "taskId": 1, "kind": "workerTurn", "claim": "active"},
+  {"from": "manager", "ev": "dispatchAction", "epoch": 1, "actionId": 12, "attempt": 102, "claim": "active"},
+  {"from": "manager", "ev": "reconcileAction", "epoch": 1, "actionId": 12, "outcome": true, "costExhausted": false, "claim": "active"},
+  {"from": "manager", "ev": "receiveDelivery", "epoch": 1, "deliveryId": 3, "taskId": 1, "payload": "workerExited", "attempt": 102, "rev": 2, "reported": true, "claim": "active"},
+  {"from": "manager", "ev": "receiveDelivery", "epoch": 1, "deliveryId": 4, "taskId": 1, "payload": "diskVerified", "rev": 2, "nextActionId": 13, "nextKind": "reviewerTurn", "claim": "active"},
+  {"from": "manager", "ev": "dispatchAction", "epoch": 1, "actionId": 13, "attempt": 103, "claim": "active"},
+  {"from": "manager", "ev": "reconcileAction", "epoch": 1, "actionId": 13, "outcome": true, "costExhausted": true, "claim": "budgetExhausted"},
+  {"from": "manager", "ev": "receiveDelivery", "epoch": 1, "deliveryId": 5, "taskId": 1, "payload": "reviewerPass", "rev": 2, "claim": "budgetExhausted"},
+  {"from": "manager", "ev": "completeTask", "epoch": 1, "taskId": 1, "claim": "budgetExhausted"},
+  {"from": "manager", "ev": "completeRun", "epoch": 1, "claim": "completed"}
+ ]
+}

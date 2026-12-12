@@ -1,0 +1,19 @@
+{
+ "description": "Duplicate delivery ID arrives twice and is processed once without scheduling duplicate turns.",
+ "tasks": [1],
+ "budget": 4,
+ "events": [
+  {"from": "manager", "ev": "scheduleAction", "epoch": 1, "actionId": 10, "taskId": 1, "kind": "workerTurn", "claim": "active"},
+  {"from": "manager", "ev": "dispatchAction", "epoch": 1, "actionId": 10, "attempt": 100, "claim": "active"},
+  {"from": "manager", "ev": "reconcileAction", "epoch": 1, "actionId": 10, "outcome": true, "claim": "active"},
+  {"from": "manager", "ev": "receiveDelivery", "epoch": 1, "deliveryId": 1, "taskId": 1, "payload": "workerExited", "attempt": 100, "rev": 5, "reported": true, "claim": "active"},
+  {"from": "manager", "ev": "sendAck", "epoch": 1, "deliveryId": 1, "claim": "active"},
+  {"from": "manager", "ev": "receiveDelivery", "epoch": 1, "deliveryId": 1, "taskId": 1, "payload": "workerExited", "attempt": 100, "rev": 5, "reported": true, "claim": "active"},
+  {"from": "manager", "ev": "receiveDelivery", "epoch": 1, "deliveryId": 2, "taskId": 1, "payload": "diskVerified", "rev": 5, "nextActionId": 11, "nextKind": "reviewerTurn", "claim": "active"},
+  {"from": "manager", "ev": "receiveDelivery", "epoch": 1, "deliveryId": 2, "taskId": 1, "payload": "diskVerified", "rev": 5, "nextActionId": 12, "nextKind": "reviewerTurn", "claim": "active"},
+  {"from": "manager", "ev": "dispatchAction", "epoch": 1, "actionId": 11, "attempt": 101, "claim": "active"},
+  {"from": "manager", "ev": "receiveDelivery", "epoch": 1, "deliveryId": 3, "taskId": 1, "payload": "reviewerPass", "rev": 5, "claim": "active"},
+  {"from": "manager", "ev": "completeTask", "epoch": 1, "taskId": 1, "claim": "active"},
+  {"from": "manager", "ev": "completeRun", "epoch": 1, "claim": "completed"}
+ ]
+}

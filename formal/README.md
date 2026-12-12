@@ -74,9 +74,32 @@ Requires [elan](https://github.com/leanprover/elan). Agents install or upgrade i
 
 ```bash
 cd formal
-lake build                                            # checks every proof and builds the checker
-.lake/build/bin/chaldea-trace fixtures expected.json  # exit 0: all fixtures match; 1: mismatch or bad fixture; 2: usage
+lake build                                                             # checks every proof and builds the checker
+.lake/build/bin/chaldea-trace fixtures expected.json                   # coordinator fixtures (exit 0: match; 1: mismatch; 2: usage)
+.lake/build/bin/chaldea-trace --runtime fixtures/runtime expected-runtime.json  # unattended runtime fixtures
+.lake/build/bin/chaldea-trace --runtime-single /path/to/exported-trace.json     # replay one live-exported runtime trace
 ```
+
+## Unattended runtime model (`Runtime.lean`, D032)
+
+[`ChaldeaFormal/Runtime.lean`](ChaldeaFormal/Runtime.lean) models the optional single-host unattended run manager (Issue #9) alongside `Run.lean` without changing the pinned `chal:run` phase diagram or its 20 fixtures. Proved invariants (no `sorry`, standard axioms only):
+
+| Theorem | Invariant |
+|---|---|
+| `turns_within_budget`, `no_new_turn_at_budget_cap` | `turnsUsed` never exceeds `budgetMax`; once capped, no new outbox turn is scheduled. |
+| `ack_implies_persisted`, `ack_requires_persisted` | Every ACKed delivery ID was persisted in `processedIds` before ACK. |
+| `delivery_idempotent` | Redelivering an already persisted delivery ID is completely inert. |
+| `epoch_monotonic`, `stale_epoch_*_ignored` | Restart increments `ownerEpoch`; stale-epoch manager actions are inert. |
+| `single_writer_no_replace` | No second writer replaces an active writer on the worktree without a confirmed exit first. |
+| `outbox_ids_unique`, `non_prepared_action_not_redispatched` | Action IDs are unique; `dispatchedUnknown`, `reconcileHold`, `confirmed`, or `failed` entries are never blindly re-dispatched. |
+| `reviewer_never_writes`, `out_of_scope_write_denied` | Independent read-only reviewers and out-of-allowed-path writes cannot mutate `worktreeRev`. |
+| `decisions_consolidated`, `independent_task_unblocked` | At most one open decision per blocked task; blocking one task leaves independent tasks untouched. |
+| `no_turn_after_cancel` | Once cancelled by the user, the run stays cancelled and schedules or launches no new turn/writer. |
+| `orca_close_not_cancel` | Closing Orca never cancels the run or mutates tasks, outbox, writer lock, budget, or epoch. |
+| `done_implies_three_party`, `complete_run_requires_all_three_party`, `reject_decision_never_marks_done`, `completion_at_most_once` | Every `.done` task holds matching three-party evidence; rejecting a blocked decision yields `.rejected` (never `.done`) and blocks `completeRun`; the run completes at most once. |
+| `held_task_cannot_schedule` | A task holding an unreconciled `dispatchedUnknown` or `reconcileHold` action cannot schedule another turn. |
+
+[`ChaldeaFormal/RuntimeTrace.lean`](ChaldeaFormal/RuntimeTrace.lean) replays runtime fixtures in [`fixtures/runtime/`](fixtures/runtime) against [`expected-runtime.json`](expected-runtime.json) (13 cases covering normal unattended completion, restart fencing, duplicate delivery, crash-after-send hold, held-task reschedule blocking, consolidated permission gates with independent tasks, decision rejection blocking completion, review rework with USD budget exhaustion, reviewer/out-of-scope write denial, cancel/budget stops, ACK-before-persist rejection, and dual-writer rejection) and supports `--runtime-single` for real exported traces.
 
 `scripts/verify.py` does not need Lean. It checks only that the `workflow-diagram-sha256` line in `Run.lean` matches the current workflow diagram, so a diagram change cannot silently leave the model behind. Prose outside the diagram, such as the three-round cap in "Review convergence and cap", and the model's own constants are not covered by that hash. The CI job `formal` in [`verify.yml`](../.github/workflows/verify.yml) runs `lake build`, fails on a `sorry` warning and replays every fixture.
 

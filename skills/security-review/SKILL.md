@@ -1,7 +1,7 @@
 ---
 name: security-review
 description: "Conditionally review trust-boundary changes in installers, updaters, auth, CI, sensitive data, external transfers, untrusted input, and prompt instructions read-only within the existing review round."
-metadata: {"version": "0.11.5"}
+metadata: {"version": "0.12.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 

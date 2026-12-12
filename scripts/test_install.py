@@ -165,7 +165,7 @@ class InstallContract(unittest.TestCase):
         previous_agents = self.agents.read_bytes()
         package = self.package_copy('next-version')
         current = (ROOT / 'VERSION').read_text().strip()
-        selected = '0.12.0'
+        selected = '0.13.0'
         (package / 'VERSION').write_text(selected + '\n', encoding='utf-8')
         for name in NAMES:
             source = package / 'skills' / name / 'SKILL.md'
@@ -621,14 +621,14 @@ exec(compile(program, 'install.sh heredoc', 'exec'))
                                    (OLD_START, OLD_END, b'Caldea version:'),
                                    (OLD_START, OLD_END, 'Caldea 버전:'.encode())):
             with self.subTest(label=label):
-                self.agents.write_bytes(first + b'\n' + label + b' 0.12.0\n' + last + b'\n')
+                self.agents.write_bytes(first + b'\n' + label + b' 0.13.0\n' + last + b'\n')
                 self.assert_preflight_refused()
                 self.assertFalse(self.skills.exists())
         # The 0.3.0 prose form must not bypass downgrade refusal.
         for label in ('패키지 버전:', '패키지 소스 버전:'):
             with self.subTest(prose_label=label):
                 self.agents.write_bytes(OLD_START + b'\n' + label.encode() +
-                                        ' 0.12.0. 설명 문장\n'.encode() + OLD_END + b'\n')
+                                        ' 0.13.0. 설명 문장\n'.encode() + OLD_END + b'\n')
                 self.assert_preflight_refused()
                 self.assertFalse(self.skills.exists())
         self.agents.unlink()
@@ -637,7 +637,7 @@ exec(compile(program, 'install.sh heredoc', 'exec'))
             with self.subTest(name=name):
                 path = self.skills / name / 'SKILL.md'
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(legacy_skill(name, '0.12.0', marker))
+                path.write_bytes(legacy_skill(name, '0.13.0', marker))
                 self.assert_preflight_refused()
                 self.assertFalse(self.agents.exists())
                 path.unlink()
@@ -951,8 +951,8 @@ exec(compile(program, 'install.sh heredoc', 'exec'))
     def test_state_only_conflicts_and_newer_declarations_never_write(self):
         source = self.project / '.caldea'
         source.write_bytes(b'original state')
-        declarations = [START + b'\nChaldea version: 0.12.0\n' + END,
-                        OLD_START + b'\nCaldea version: 0.12.0\n' + OLD_END,
+        declarations = [START + b'\nChaldea version: 0.13.0\n' + END,
+                        OLD_START + b'\nCaldea version: 0.13.0\n' + OLD_END,
                         START + b'\nChaldea version: invalid\n' + END,
                         START + b'\n' + OLD_END]
         for declaration in declarations:

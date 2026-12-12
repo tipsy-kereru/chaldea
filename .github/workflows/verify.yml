@@ -66,4 +66,21 @@ jobs:
           if grep -qE "declaration uses [\`']sorry[\`']" "$RUNNER_TEMP/lake-build.log"; then exit 1; fi
       - name: Replay trace fixtures
         working-directory: formal
-        run: .lake/build/bin/chaldea-trace fixtures expected.json
+        run: |
+          .lake/build/bin/chaldea-trace fixtures expected.json
+          .lake/build/bin/chaldea-trace --runtime fixtures/runtime expected-runtime.json
+      - name: Verify runtime unit tests and subprocess experiments with Lean trace replay
+        run: |
+          python3 -m unittest discover -s runtime/tests -v
+          python3 runtime/experiments/run_experiments.py --mode subprocess-cli --stability-seconds 0.05
+
+  runtime:
+    # D032: standalone fast check for optional single-host unattended run manager.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run unattended runtime unit tests
+        run: python3 -m unittest discover -s runtime/tests -v

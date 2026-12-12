@@ -1,0 +1,8 @@
+{
+ "description": "Sending ACK before delivery is persisted in processedIds is rejected.",
+ "tasks": [1],
+ "budget": 4,
+ "events": [
+  {"from": "manager", "ev": "sendAck", "epoch": 1, "deliveryId": 99, "claim": "active"}
+ ]
+}

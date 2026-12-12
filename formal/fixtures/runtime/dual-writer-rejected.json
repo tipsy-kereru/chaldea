@@ -1,0 +1,11 @@
+{
+ "description": "Second writer cannot start on the worktree before the active writer exits.",
+ "tasks": [1, 2],
+ "budget": 4,
+ "events": [
+  {"from": "manager", "ev": "scheduleAction", "epoch": 1, "actionId": 10, "taskId": 1, "kind": "workerTurn", "claim": "active"},
+  {"from": "manager", "ev": "scheduleAction", "epoch": 1, "actionId": 11, "taskId": 2, "kind": "workerTurn", "claim": "active"},
+  {"from": "manager", "ev": "dispatchAction", "epoch": 1, "actionId": 10, "attempt": 100, "claim": "active"},
+  {"from": "manager", "ev": "dispatchAction", "epoch": 1, "actionId": 11, "attempt": 101, "claim": "active"}
+ ]
+}

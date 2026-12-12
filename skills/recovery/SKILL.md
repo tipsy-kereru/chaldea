@@ -1,7 +1,7 @@
 ---
 name: recovery
 description: "Prepare Testing/Risk/How to revert, operational observations, owners, triggers, and recovery verification; recover only explicitly approved scope and confirm backups, actual targets, and harness loading without automatic downgrade."
-metadata: {"version": "0.11.5"}
+metadata: {"version": "0.12.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -36,7 +36,7 @@ Reverify mandatory DoD and affected behavior at the new identity through [verify
 
 ## Session recovery and return
 
-For interrupted work compare last commit, dirty hash, task/dispatch/run/round, handoff, and actual receipts. Do not repeat completed commits/PRs/sends; follow the run's mailbox/stale-handle contract. Deployment rollback and session resumption are different.
+For interrupted work compare last commit, dirty hash, task/dispatch/run/round, handoff, and actual receipts. Do not repeat completed commits/PRs/sends; follow the run's mailbox/stale-handle contract. With opt-in unattended runtime (D032), `resume` bumps epoch, checks prior PID exit, and holds unknown actions (`reconcileHold`) without re-sending. Deployment rollback and session resumption are different.
 
 **Stale prior-run session cleanup.** Never auto-close another run's session or a user terminal. Inspect read-only: check `orca orchestration worker-list --json` `scope.source` and enumerate prior runs via `orca orchestration run-list --json` + `worker-list --run <run_id> --json` (`--include-remote` if paired), `orca terminal list --json`, `claude agents --json --all` (exclude interactive user sessions; treat `exited` rows as report-only—no `claude stop`, no `claude rm` without worktree-removal authority), `omp ps list --plain --json` with `--dir=<worktree>` or read-only `--all` filtered to project worktrees, or exact PIDs. Present handle/ID/PID, role/title, run/worktree, status, dirty state and exact single-target close command; require **explicit user confirmation** of exact IDs (silence/cancellation/timeout/vague approval is none; read-only reviewers only report). Immediately before closing each confirmed target, re-verify identity and state (PID cmdline/start-time/cwd; session not newly busy or user-owned—if drifted/busy, skip and re-ask rather than interrupting), then apply [run](../run/SKILL.md#orca-dispatch-and-agent-execution)'s dirty-state record, single-target close (confirmed identity replacing current-run ownership; never `--all`, blanket binary kills, or unapproved worktree/branch removal) and exit check.
 
