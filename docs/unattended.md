@@ -28,6 +28,7 @@ This document defines the responsibility split, code contracts, and operating ru
    - A Git baseline reserves the worktree but does not authorize launch. Cancellation or takeover retires unstarted reservations; a failed baseline records the failed action, decision and release together. Native launches recheck the lease and run before spawn and at stdin handoff. After spawn, recovery requires confirmed exit; a missing PID on an uncertain dispatch is not evidence of a non-send. Cancellation does not retract a prompt already handed off.
    - No role may edit the worktree before receiving its prompt. If a process exits during startup, compare the worktree to the persisted launch revision before releasing its slot. Changed or unverifiable evidence blocks the task for a write violation. A crash before the PID receipt stays uncertain and retains the slot.
    - A failed first write counts as startup, so the same worktree audit applies even to allowed worker paths. A partial prompt has an unknown outcome: discard any verdict, retain the dispatch for reconciliation and do not retry automatically.
+   - If the manager stops between recording send intent and committing the first-write receipt, recovery waits for confirmed exit and audits both roles against the launch revision. It records any write violation before releasing the worktree and keeps the task on `reconcileHold`: the prompt may have reached the child.
 
 ## CLI quick reference
 

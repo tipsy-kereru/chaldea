@@ -321,7 +321,7 @@ fn worktree_conflict(
          WHERE active_writer_attempt_id IS NOT NULL
          UNION ALL
          SELECT a.run_id,r.worktree_path,a.attempt_id FROM attempts a JOIN runs r USING(run_id)
-         WHERE a.role='reviewer' AND a.status IN ('reserved','starting','dispatched')
+         WHERE a.role='reviewer' AND a.status IN ('reserved','starting','sending','dispatched')
            AND (? OR (a.run_id=? AND a.task_id=?))",
     )?;
     let mut rows = occupants.query((kind == ActionKind::WorkerTurn, &run.run_id, tid))?;
@@ -995,7 +995,7 @@ impl StateStore {
             ensure!(launch_allowed(&run), "Run stopped before stdin handoff");
             ensure!(
                 conn.execute(
-                    "UPDATE attempts SET status='dispatched'
+                    "UPDATE attempts SET status='sending'
                 WHERE run_id=? AND attempt_id=? AND status='starting' AND pid=?",
                     (&run.run_id, attempt.attempt_id, pid)
                 )? == 1,
@@ -1003,11 +1003,22 @@ impl StateStore {
             );
             Ok(())
         })?;
-        // A single write (not write_all) distinguishes a proven non-send from
-        // a partial transfer. Commit that distinction even when the pipe broke.
+        // Only commit dispatched with a positive write. Losing the lease or
+        // rolling back this transaction leaves an auditable, uncertain intent.
         self.mutate(&attempt.run_id, Some(epoch), |conn, run| {
+            ensure!(
+                conn.execute(
+                    "UPDATE attempts SET status='dispatched'
+                 WHERE run_id=? AND attempt_id=? AND status='sending' AND pid=?",
+                    (&run.run_id, attempt.attempt_id, pid)
+                )? == 1,
+                "Stale stdin intent"
+            );
             let written = if launch_allowed(&run) {
-                first_write()
+                first_write().and_then(|n| {
+                    ensure!(n > 0, "No prompt bytes written");
+                    Ok(n)
+                })
             } else {
                 Err(anyhow::anyhow!("Run stopped at stdin handoff"))
             };
@@ -1033,7 +1044,7 @@ impl StateStore {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut deliveries = Vec::with_capacity(pending.len());
         for attempt in pending {
-            deliveries.push(Self::fail_reservation(
+            deliveries.push(Self::settle_interruption(
                 conn,
                 &current,
                 &attempt,
@@ -1064,7 +1075,7 @@ impl StateStore {
         let pending = self
             .connect()?
             .query_row(
-                "SELECT * FROM attempts WHERE run_id=? AND attempt_id=? AND status='starting'",
+                "SELECT * FROM attempts WHERE run_id=? AND attempt_id=? AND status IN ('starting','sending')",
                 (&attempt.run_id, attempt.attempt_id),
                 attempt_row,
             )
@@ -1083,7 +1094,7 @@ impl StateStore {
         } else {
             None
         };
-        let (unsent, delivery) = self.mutate(&attempt.run_id, Some(epoch), |conn, run| {
+        let (settled, delivery) = self.mutate(&attempt.run_id, Some(epoch), |conn, run| {
             let stored = conn.query_row(
                 "SELECT * FROM attempts WHERE run_id=? AND attempt_id=?",
                 (&attempt.run_id, attempt.attempt_id),
@@ -1096,11 +1107,11 @@ impl StateStore {
                 return Ok((true, None));
             }
             let mut violation = None;
-            if stored.status == "starting" {
+            if matches!(stored.status.as_str(), "starting" | "sending") {
                 let after = observed.context("Missing post-startup observation")?;
                 let action = action(conn, &run.run_id, stored.action_id)?;
                 let expected = action.payload.get("launchRev").and_then(Value::as_str);
-                // Neither role has permission to edit anything before stdin.
+                // Without a durable write receipt neither role can justify an edit.
                 let actual = after
                     .as_ref()
                     .ok()
@@ -1123,7 +1134,7 @@ impl StateStore {
                     violation = Some((
                         denied,
                         format!(
-                            "Unauthorized or unverifiable startup edits before stdin ({} -> {rev})",
+                            "Unauthorized or unverifiable edits before confirmed stdin ({} -> {rev})",
                             expected.unwrap_or("unknown")
                         ),
                     ));
@@ -1135,7 +1146,7 @@ impl StateStore {
                 .unwrap_or((permission, reason));
             Ok((
                 true,
-                Some(Self::fail_reservation(
+                Some(Self::settle_interruption(
                     conn, &run, &stored, permission, reason,
                 )?),
             ))
@@ -1143,10 +1154,10 @@ impl StateStore {
         if let Some(id) = delivery {
             self.mark_delivery_acked(&attempt.run_id, epoch, id)?;
         }
-        Ok(unsent)
+        Ok(settled)
     }
 
-    fn fail_reservation(
+    fn settle_interruption(
         conn: &Connection,
         run: &RunRecord,
         attempt: &AttemptRecord,
@@ -1155,24 +1166,30 @@ impl StateStore {
     ) -> Result<i64> {
         ensure!(
             (attempt.status == "reserved" && attempt.pid.is_none())
-                || (attempt.status == "starting"
+                || (matches!(attempt.status.as_str(), "starting" | "sending")
                     && crate::process_fence::verify_process_exited(
                         attempt.pid,
                         attempt.pid_start_time.as_deref()
                     )
                     .confirmed_exited),
-            "Launch outcome not proven unsent"
+            "Cannot settle a live or dispatched attempt"
         );
         let id = &run.run_id;
         let action_id = attempt.action_id;
-        ensure!(conn.execute("UPDATE outbox_actions SET status='failed',updated_at=? WHERE run_id=? AND action_id=? AND status='dispatchedUnknown'",
-            (utc_now(),id,action_id))? == 1, "Cannot fail an already reconciled reservation");
+        let uncertain = attempt.status == "sending";
+        let status = if uncertain {
+            OutboxStatus::ReconcileHold
+        } else {
+            OutboxStatus::Failed
+        };
+        ensure!(conn.execute("UPDATE outbox_actions SET status=?,updated_at=? WHERE run_id=? AND action_id=? AND status='dispatchedUnknown'",
+            (status,utc_now(),id,action_id))? == 1, "Cannot settle an already reconciled launch");
         trace(
             conn,
             run,
             "manager",
             "reconcileAction",
-            json!({"epoch":run.owner_epoch,"actionId":action_id,"outcome":false,"costExhausted":false}),
+            json!({"epoch":run.owner_epoch,"actionId":action_id,"outcome":(!uncertain).then_some(false),"costExhausted":false}),
         )?;
         let did = conn.query_row(
             "SELECT COALESCE(MAX(delivery_id),0)+1 FROM processed_deliveries WHERE run_id=?",

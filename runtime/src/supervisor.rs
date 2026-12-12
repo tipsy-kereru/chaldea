@@ -120,7 +120,7 @@ impl<'a> UnattendedSupervisor<'a> {
             if let Some(attempt) = action
                 .attempt_id
                 .and_then(|id| attempts.get(&id))
-                .filter(|a| a.status == "starting")
+                .filter(|a| matches!(a.status.as_str(), "starting" | "sending"))
             {
                 if verify_process_exited(attempt.pid, attempt.pid_start_time.as_deref())
                     .confirmed_exited
@@ -129,7 +129,7 @@ impl<'a> UnattendedSupervisor<'a> {
                         attempt,
                         epoch,
                         "launch_interrupted",
-                        "Process exited before stdin handoff",
+                        "Process exited without a confirmed stdin handoff",
                     )?;
                     progressed = true;
                 }
@@ -636,7 +636,7 @@ impl<'a> TaskGate<'a> {
             Ok(result) => result,
             Err(err) => {
                 // Native children have dropped their pipes and run the exit guard.
-                // Only retire a proven non-send; a dispatched turn needs reconciliation.
+                // A missing first-write receipt requires a startup audit and a hold.
                 if store.abort_launch(
                     attempt,
                     self.epoch,
@@ -1895,6 +1895,8 @@ mod tests {
                 "startup-cancel",
                 "startup-restart",
                 "startup-pipe",
+                "startup-intent",
+                "startup-receipt",
             ] {
                 let f = Fixture::new()?;
                 let id = "reserved";
@@ -1924,7 +1926,10 @@ mod tests {
                         &snapshot_worktree(&f.repo)?.rev_id,
                     )?;
                     let mut child = f.store.launch(&attempt, 1, || {
-                        let child = if stop == "startup-pipe" {
+                        let child = if matches!(
+                            stop,
+                            "startup-pipe" | "startup-intent" | "startup-receipt"
+                        ) {
                             fs::write(f.repo.join("calc.rs"), "unauthorized startup edit")?;
                             git_command()
                                 .arg("--version")
@@ -1942,7 +1947,33 @@ mod tests {
                     })?;
                     let pipe = child.stdin.take();
                     assert!(child.wait()?.success());
-                    if stop == "startup-pipe" {
+                    let uncertain = matches!(stop, "startup-intent" | "startup-receipt");
+                    if uncertain {
+                        use std::io::Write;
+                        let db = rusqlite::Connection::open(&f.store.db_path)?;
+                        let target = if stop == "startup-intent" {
+                            "dispatched"
+                        } else {
+                            "starting"
+                        };
+                        db.execute_batch(&format!("CREATE TRIGGER crash BEFORE UPDATE OF status ON attempts
+                            WHEN NEW.status='{target}' BEGIN SELECT RAISE(ABORT,'lost stdin receipt'); END"))?;
+                        let mut pipe = pipe.unwrap();
+                        let mut wrote = false;
+                        let err = f
+                            .store
+                            .handoff(&attempt, 1, child.id(), || {
+                                wrote = true;
+                                Ok(pipe.write(b"review")?)
+                            })
+                            .unwrap_err();
+                        assert!(err.to_string().contains("lost stdin receipt"));
+                        assert_eq!(wrote, stop == "startup-receipt");
+                        assert_eq!(f.store.list_attempts(id)?.last().unwrap().status, "sending");
+                        assert!(!sup.step_once("other", 1)?.progressed);
+                        sup.resume_and_reconcile(id, "next")?;
+                        assert!(Scheduler::new(&f.store).held_task_ids(id)?.contains(&1));
+                    } else if stop == "startup-pipe" {
                         use std::io::Write;
                         let mut pipe = pipe.unwrap();
                         let send = f
@@ -1976,7 +2007,11 @@ mod tests {
                     )?;
                     assert_eq!(
                         f.store.list_outbox(id)?.last().unwrap().status,
-                        OutboxStatus::Failed
+                        if uncertain {
+                            OutboxStatus::ReconcileHold
+                        } else {
+                            OutboxStatus::Failed
+                        }
                     );
                     assert_eq!(f.store.list_attempts(id)?.last().unwrap().status, "exited");
                     let events = f.store.read_raw_trace_events(id)?;
