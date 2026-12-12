@@ -171,6 +171,7 @@ fn settings_roots(
     let global = validate_state_dir(global, &[repo, worktree])?;
     let host = validate_state_dir(host, &[repo, worktree, &global])?;
     validate_state_dir(&global, &[&host])?;
+    validate_state_dir(&host.join(crate::resources::LEDGER), &[repo, worktree])?;
     Ok((global, host))
 }
 
@@ -434,6 +435,11 @@ fn enqueue(
         return Ok(None);
     }
     let id = run.run_id.as_str();
+    if kind == ActionKind::WorkerTurn
+        && task(conn, id, tid)?.pre_block_status.as_deref() == Some("verification")
+    {
+        return Ok(None);
+    }
     let aid = if let Some(aid) = action_id {
         if conn
             .prepare("SELECT 1 FROM outbox_actions WHERE run_id=? AND action_id=?")?
@@ -863,6 +869,55 @@ impl StateStore {
         })
     }
 
+    pub(crate) fn begin_verification(
+        &self,
+        id: &str,
+        epoch: i64,
+        tid: i64,
+        rev: &str,
+    ) -> Result<()> {
+        self.mutate(id, Some(epoch), |conn, run| {
+            ensure!(launch_allowed(&run), "Run stopped before verification");
+            ensure!(
+                conn.execute(
+                    "UPDATE tasks SET pre_block_status='verification'
+                WHERE run_id=? AND task_id=? AND status='ready' AND reported_rev=?",
+                    (id, tid, rev)
+                )? == 1,
+                "Missing reported candidate for verification"
+            );
+            Ok(())
+        })
+    }
+
+    pub(crate) fn launch_dod<T>(
+        &self,
+        id: &str,
+        epoch: i64,
+        tid: i64,
+        rev: &str,
+        spawn: impl FnOnce() -> T,
+    ) -> Result<T> {
+        self.mutate(id, Some(epoch), |conn, run| {
+            ensure!(launch_allowed(&run), "Run stopped before DoD");
+            let current = task(conn, id, tid)?;
+            ensure!(
+                current.status == TaskStatus::Ready && current.reported_rev.as_deref() == Some(rev),
+                "Reported candidate changed before DoD"
+            );
+            ensure!(
+                worktree_conflict(conn, &run, ActionKind::WorkerTurn, tid)?.is_none(),
+                "Worktree occupied before DoD"
+            );
+            let disk = crate::disk_gate::snapshot_worktree(Path::new(&run.worktree_path))?;
+            ensure!(
+                disk.git_ok && disk.rev_id == rev,
+                "Worktree changed before DoD"
+            );
+            Ok(spawn())
+        })
+    }
+
     pub(crate) fn worktree_busy(
         &self,
         run: &RunRecord,
@@ -952,7 +1007,7 @@ impl StateStore {
             let now = utc_now();
             match act.kind {
                 ActionKind::WorkerTurn => {
-                    ensure!(conn.execute("UPDATE tasks SET status='running' WHERE run_id=? AND task_id=? AND status='ready'", (run_id,tid))? == 1,
+                    ensure!(conn.execute("UPDATE tasks SET status='running' WHERE run_id=? AND task_id=? AND status='ready' AND pre_block_status IS NOT 'verification'", (run_id,tid))? == 1,
                         InvariantViolationError(format!("Task {tid} is not ready for worker dispatch")));
                     conn.execute("UPDATE runs SET active_writer_attempt_id=?,active_writer_task_id=?,updated_at=? WHERE run_id=?",
                         (attempt_id, tid, &now, run_id))?;
@@ -1510,6 +1565,11 @@ impl StateStore {
                         conn.execute("UPDATE tasks SET status='ready',review_round=0,consecutive_failures=0,last_failure_sig=NULL,
                             reported_rev=NULL,verified_rev=NULL,pass_rev=NULL,pre_block_status=NULL WHERE run_id=? AND task_id=?", (run_id,task_id))?;
                     }
+                    (true,"verification_resources" | "settings_requirements") if t.pre_block_status.as_deref()==Some("verification")
+                        && t.reported_rev.as_deref()==Some(dec.target.as_str()) => {
+                        // Keep the interrupted stage until verification succeeds or fails.
+                        conn.execute("UPDATE tasks SET status='ready',pre_block_status='verification' WHERE run_id=? AND task_id=?", (run_id,task_id))?;
+                    }
                     (true,"read_only_violation" | "candidate_changed") => {
                         conn.execute("UPDATE tasks SET status='ready',reported_rev=NULL,verified_rev=NULL,pass_rev=NULL,pre_block_status=NULL
                             WHERE run_id=? AND task_id=?", (run_id,task_id))?;
@@ -1696,7 +1756,7 @@ fn apply_delivery(
                 .rev
                 .ok_or_else(|| InvariantViolationError("diskVerified requires rev".into()))?;
             if run.active_writer_attempt_id.is_none() {
-                conn.execute("UPDATE tasks SET status='verified',verified_rev=?,consecutive_failures=0,last_failure_sig=NULL
+                conn.execute("UPDATE tasks SET status='verified',verified_rev=?,consecutive_failures=0,last_failure_sig=NULL,pre_block_status=NULL
                     WHERE run_id=? AND task_id=? AND status='ready'", (rev,id,tid))?;
             }
             fields["rev"] = rev.into();
@@ -1715,7 +1775,8 @@ fn apply_delivery(
             fields["rev"] = rev.into();
         }
         DeliveryOutcome::PermissionDenied => {
-            conn.execute("UPDATE tasks SET status='blockedDecision',pre_block_status=status
+            conn.execute("UPDATE tasks SET status='blockedDecision',pre_block_status=CASE
+                WHEN status='ready' AND pre_block_status='verification' THEN 'verification' ELSE status END
                 WHERE run_id=? AND task_id=? AND status NOT IN ('blockedDecision','done','rejected')", (id,tid))?;
             let req = |key: &str| options.permission_request.as_ref()?.get(key)?.as_str();
             open_decision(

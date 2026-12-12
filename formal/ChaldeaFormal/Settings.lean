@@ -390,4 +390,17 @@ theorem no_overbooking (r cap floor free : Nat) :
 example : admit 1 1 2 2 4096 (some 4096) = true := by decide
 example : admit 0 0 2 1 4096 none = false := by decide
 
+-- Resource admission is not permission. Recheck the live lease at each DoD spawn.
+def verifyLaunch (active : Bool) (owner expected reported disk : Nat) : Bool :=
+  active && owner == expected && reported == disk
+
+theorem denied_after_wait (active : Bool) (owner expected reported disk : Nat)
+    (stop : active = false ∨ owner ≠ expected ∨ reported ≠ disk) :
+    verifyLaunch active owner expected reported disk = false := by
+  simp [verifyLaunch]
+  grind
+
+example : verifyLaunch true 3 3 9 9 = true := by decide
+example : verifyLaunch true 4 3 9 9 = false := by decide
+
 end Chaldea.Settings

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self, ErrorKind};
 use std::path::Path;
-use std::process::{Command, ExitStatus, Output, Stdio};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::time::{Duration, SystemTime};
 use wait_timeout::ChildExt;
 
@@ -470,19 +470,20 @@ fn execute(
     cmd: &[String],
     timeout: Duration,
     permit: &mut crate::resources::Permit,
-) -> io::Result<Output> {
+    launch: impl FnOnce(&mut Command, &mut crate::resources::Permit) -> Result<io::Result<Child>>,
+) -> Result<Output> {
     // File captures cannot deadlock a child with full pipes or be held open by grandchildren.
     use std::io::{Read, Seek};
     let mut out = tempfile::tempfile()?;
     let mut err = tempfile::tempfile()?;
-    let mut child = isolate_git(&mut Command::new(&cmd[0]))
+    let mut command = Command::new(&cmd[0]);
+    isolate_git(&mut command)
         .args(&cmd[1..])
         .current_dir(root)
         .stdin(Stdio::null())
         .stdout(out.try_clone()?)
-        .stderr(err.try_clone()?)
-        .spawn()?;
-    permit.started();
+        .stderr(err.try_clone()?);
+    let mut child = launch(&mut command, permit)??;
     let status = match child.wait_timeout(timeout) {
         Ok(Some(status)) => status,
         other => {
@@ -490,7 +491,7 @@ fn execute(
             child.wait()?;
             permit.finished();
             other?;
-            return Err(io::Error::new(ErrorKind::TimedOut, "DoD command timed out"));
+            return Err(io::Error::new(ErrorKind::TimedOut, "DoD command timed out").into());
         }
     };
     permit.finished();
@@ -512,9 +513,13 @@ pub fn run_dod_commands(
     commands: &[Vec<String>],
     timeout: Duration,
 ) -> Result<DodResult> {
-    run_guarded_dod(root, commands, timeout, || {
-        Ok(crate::resources::Permit::default())
-    })
+    run_guarded_dod(
+        root,
+        commands,
+        timeout,
+        || Ok(crate::resources::Permit::default()),
+        |cmd, _| Ok(cmd.spawn()),
+    )
 }
 
 pub(crate) fn run_guarded_dod(
@@ -522,6 +527,7 @@ pub(crate) fn run_guarded_dod(
     commands: &[Vec<String>],
     timeout: Duration,
     mut reserve: impl FnMut() -> Result<crate::resources::Permit>,
+    mut launch: impl FnMut(&mut Command, &mut crate::resources::Permit) -> Result<io::Result<Child>>,
 ) -> Result<DodResult> {
     let mut results = Vec::new();
     for command in commands {
@@ -532,22 +538,26 @@ pub(crate) fn run_guarded_dod(
                 results,
             });
         }
-        let (exit_code, stdout, stderr) = match execute(root, command, timeout, &mut reserve()?) {
-            Ok(o) => (
-                exit_code(o.status),
-                String::from_utf8_lossy(&o.stdout).into_owned(),
-                String::from_utf8_lossy(&o.stderr).into_owned(),
-            ),
-            Err(e) => (
-                if e.kind() == ErrorKind::TimedOut {
-                    124
-                } else {
-                    127
-                },
-                String::new(),
-                e.to_string(),
-            ),
-        };
+        let (exit_code, stdout, stderr) =
+            match execute(root, command, timeout, &mut reserve()?, &mut launch) {
+                Ok(o) => (
+                    exit_code(o.status),
+                    String::from_utf8_lossy(&o.stdout).into_owned(),
+                    String::from_utf8_lossy(&o.stderr).into_owned(),
+                ),
+                Err(error) => {
+                    let e = error.downcast::<io::Error>()?;
+                    (
+                        if e.kind() == ErrorKind::TimedOut {
+                            124
+                        } else {
+                            127
+                        },
+                        String::new(),
+                        e.to_string(),
+                    )
+                }
+            };
         let res = CommandRunResult {
             command: command.clone(),
             cwd: root.display().to_string(),

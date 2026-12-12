@@ -8,6 +8,8 @@ use std::{
 };
 use uuid::Uuid;
 
+pub(crate) const LEDGER: &str = "runtime-slots-v1";
+
 #[derive(Debug, PartialEq)]
 pub(crate) struct Limits {
     root: PathBuf,
@@ -24,7 +26,7 @@ impl Limits {
                 .map_or(default, |v| v.value.as_u64().unwrap())
         };
         Self {
-            root: root.join("runtime-slots-v1"),
+            root: root.join(LEDGER),
             workers: limit("max_workers", u64::MAX),
             reviewers: limit("max_reviewers", u64::MAX),
             heavy: limit("max_heavy_jobs", u64::MAX),

@@ -351,6 +351,20 @@ impl<'a> UnattendedSupervisor<'a> {
             )
         };
         let gate = TaskGate::new(store, epoch, &task, role);
+        if role == "worker" && task.pre_block_status.as_deref() == Some("verification") {
+            let (stable, _, disk) = verify_two_stable_observations(root, self.stability_interval)?;
+            if !stable || task.reported_rev.as_ref() != Some(&disk.rev_id) {
+                gate.block(
+                    "candidate_changed",
+                    &format!("task:{tid}"),
+                    "Reported candidate changed before verification retry",
+                )?;
+                notes.push("Blocked stale verification retry".into());
+            } else {
+                notes.push(gate.verify_and_enqueue_review(root, &disk, stable)?);
+            }
+            return Ok(true);
+        }
         let (prefs, limits) = preferences(store, run)?;
         let permit = Permit::reserve(limits.as_ref(), role)?;
         let binding = if switched { fallback } else { Some(primary) };
@@ -985,12 +999,12 @@ impl<'a> TaskGate<'a> {
             .record_check_failure(&self.task.run_id, self.epoch, self.task.task_id, signature)
     }
 
-    fn requirements_met(&self) -> Result<bool> {
+    fn requirements_met(&self, rev: &str) -> Result<bool> {
         let run = self.store.get_run(&self.task.run_id)?;
         if preferences(self.store, &run).is_err() {
             self.block(
                 "settings_requirements",
-                &format!("task:{}", self.task.task_id),
+                rev,
                 "Cannot load or enforce current settings; repair and revalidate",
             )?;
             return Ok(false);
@@ -1011,7 +1025,13 @@ impl<'a> TaskGate<'a> {
                 flag(escalated)
             ));
         }
-        if !self.requirements_met()? {
+        self.store.begin_verification(
+            &self.task.run_id,
+            self.epoch,
+            self.task.task_id,
+            &after.rev_id,
+        )?;
+        if !self.requirements_met(&after.rev_id)? {
             return Ok("Settings blocked DoD".into());
         }
         let run = self.store.get_run(&self.task.run_id)?;
@@ -1023,15 +1043,30 @@ impl<'a> TaskGate<'a> {
                 let (_, limits) = preferences(self.store, &run)?;
                 Permit::reserve(limits.as_ref(), "dod")
             },
+            |cmd, permit| {
+                self.store.launch_dod(
+                    &run.run_id,
+                    self.epoch,
+                    self.task.task_id,
+                    &after.rev_id,
+                    || {
+                        let child = cmd.spawn();
+                        if child.is_ok() {
+                            permit.started();
+                        }
+                        child
+                    },
+                )
+            },
         );
         let dod = match dod {
             Ok(dod) => dod,
             Err(error) => {
-                self.block(
-                    "host_resources",
-                    &format!("task:{}", self.task.task_id),
-                    &error.to_string(),
-                )?;
+                let current = self.store.get_run(&run.run_id)?;
+                if current.owner_epoch != self.epoch || !crate::store::launch_allowed(&current) {
+                    return Err(error);
+                }
+                self.block("verification_resources", &after.rev_id, &error.to_string())?;
                 return Ok("Host requirements blocked DoD".into());
             }
         };
@@ -1056,7 +1091,7 @@ impl<'a> TaskGate<'a> {
                 flag(escalated)
             ));
         }
-        if !self.requirements_met()? {
+        if !self.requirements_met(&after.rev_id)? {
             return Ok("Settings blocked review scheduling".into());
         }
         let next = self.delivery(
@@ -1104,7 +1139,7 @@ impl<'a> TaskGate<'a> {
             return Ok(());
         };
         if verdict == "pass" && self.task.verified_rev.as_deref() == Some(after.rev_id.as_str()) {
-            if !self.requirements_met()? {
+            if !self.requirements_met(&after.rev_id)? {
                 notes.push("Settings blocked reviewer PASS".into());
                 return Ok(());
             }
@@ -1503,6 +1538,149 @@ mod tests {
     }
 
     #[test]
+    fn derived_ledger_must_not_be_the_checkout() -> Result<()> {
+        let f = Fixture::new()?;
+        let host = f._dir.path().join("host");
+        let global = f._dir.path().join("global");
+        fs::create_dir(&host)?;
+        fs::create_dir(&global)?;
+        let tree = host.join(crate::resources::LEDGER);
+        fs::rename(&f.repo, &tree)?;
+        let result = f.store.create_run(
+            "nested",
+            &tree,
+            &tree,
+            "base",
+            &[calc_task()],
+            2,
+            2.0,
+            "sup",
+            Some((&global, &host)),
+        );
+        assert!(result.is_err());
+        assert!(!tree.join("admission.lock").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn dod_retry_preserves_report_after_normal_exit_and_recovery() -> Result<()> {
+        for scenario in ["normal", "restart", "changed"] {
+            let f = Fixture::new()?;
+            let peer = Fixture::new()?;
+            let host = f._dir.path().join("host");
+            let global = f._dir.path().join("global");
+            fs::create_dir(&host)?;
+            fs::create_dir(&global)?;
+            fs::write(
+                host.join("host.json"),
+                r#"{"version":1,"max_heavy_jobs":1}"#,
+            )?;
+            let start = |fixture: &Fixture| {
+                fixture.store.create_run(
+                    scenario,
+                    &fixture.repo,
+                    &fixture.repo,
+                    &snapshot_worktree(&fixture.repo)?.rev_id,
+                    &[calc_task()],
+                    2,
+                    2.0,
+                    "sup",
+                    Some((&global, &host)),
+                )
+            };
+            start(&f)?;
+            let other = start(&peer)?;
+            let (_, limits) = preferences(&peer.store, &other)?;
+            let occupied = Permit::reserve(limits.as_ref(), "worker")?;
+            let report = f.store.state_dir.join("worker.json");
+            let attempt = f.interrupted_worker(scenario, report.to_str())?;
+            fs::write(
+                f.repo.join("calc.rs"),
+                "pub const fn add(a:i32,b:i32)->i32 {a+b}\n",
+            )?;
+            let disk = snapshot_worktree(&f.repo)?;
+            fs::write(
+                &report,
+                serde_json::to_vec(
+                    &json!({"task_id":1,"rev_id":disk.rev_id,"outcome":"succeeded"}),
+                )?,
+            )?;
+            let worker = script("claude", |_| panic!("retried paid worker"));
+            let mut sup = f.supervisor(policy(), [worker, script("codex", pass)]);
+            let epoch = if scenario == "normal" {
+                f.store
+                    .reconcile_action(scenario, 1, attempt.action_id, Some(true), 0.0)?;
+                let task = f.store.get_task(scenario, 1)?;
+                let mut gate = TaskGate::new(&f.store, 1, &task, "worker");
+                gate.attempt_id = attempt.attempt_id;
+                gate.worker_exited(&disk.rev_id, true)?;
+                gate.attempt_id = 0;
+                gate.verify_and_enqueue_review(&f.repo, &disk, true)?;
+                1
+            } else {
+                sup.resume_and_reconcile(scenario, "next")?.epoch
+            };
+            f.decision(scenario, "verification_resources")?;
+            assert!(!f._dir.path().join("calc.rmeta").exists());
+            assert_eq!(f.store.list_outbox(scenario)?.len(), 1);
+            drop(occupied);
+            f.store
+                .resolve_decision(scenario, 1, true, "Capacity restored")?;
+            if scenario == "changed" {
+                fs::write(f.repo.join("calc.rs"), "changed")?;
+            }
+            sup.run_until_idle(scenario, epoch, 4)?;
+            if scenario == "changed" {
+                f.decision(scenario, "candidate_changed")?;
+                assert!(!f._dir.path().join("calc.rmeta").exists());
+                assert_eq!(f.store.get_run(scenario)?.turns_used, 1);
+            } else {
+                let run = f.store.get_run(scenario)?;
+                assert_eq!((run.status, run.turns_used), (RunStatus::Completed, 2));
+                assert!(f._dir.path().join("calc.rmeta").is_file());
+            }
+            f.review(scenario)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn stop_during_dod_admission_fences_spawn() -> Result<()> {
+        for stop in ["cancel", "takeover"] {
+            let f = Fixture::new()?;
+            f.start(stop, &[calc_task()], 2, 2.0)?;
+            let attempt = f.interrupted_worker(stop, None)?;
+            f.store
+                .reconcile_action(stop, 1, attempt.action_id, Some(true), 0.0)?;
+            let task = f.store.get_task(stop, 1)?;
+            let mut gate = TaskGate::new(&f.store, 1, &task, "worker");
+            gate.attempt_id = attempt.attempt_id;
+            let rev = snapshot_worktree(&f.repo)?.rev_id;
+            gate.worker_exited(&rev, true)?;
+            f.store.begin_verification(stop, 1, 1, &rev)?;
+            let commands = [vec!["git".into(), "init".into(), "../unauthorized".into()]];
+            let result = run_guarded_dod(
+                &f.repo,
+                &commands,
+                Duration::from_secs(5),
+                || {
+                    if stop == "cancel" {
+                        f.store.cancel_run(stop)?;
+                    } else {
+                        f.store.restart_manager(stop, "next")?;
+                    }
+                    Ok(Permit::default())
+                },
+                |cmd, _| f.store.launch_dod(stop, 1, 1, &rev, || cmd.spawn()),
+            );
+            assert!(result.is_err());
+            assert!(!f._dir.path().join("unauthorized").exists());
+            assert_eq!(f.store.list_outbox(stop)?.len(), 1);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn each_dod_command_needs_fresh_capacity() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let host = dir.path().join("host");
@@ -1514,11 +1692,17 @@ mod tests {
             vec!["git".into(), "init".into()],
         ];
         let mut count = 0;
-        let result = run_guarded_dod(dir.path(), &commands, Duration::from_secs(5), || {
-            count += 1;
-            ensure!(count == 1, "capacity unavailable");
-            Permit::reserve(Some(&limits), "dod")
-        });
+        let result = run_guarded_dod(
+            dir.path(),
+            &commands,
+            Duration::from_secs(5),
+            || {
+                count += 1;
+                ensure!(count == 1, "capacity unavailable");
+                Permit::reserve(Some(&limits), "dod")
+            },
+            |cmd, _| Ok(cmd.spawn()),
+        );
         assert_eq!(result.unwrap_err().to_string(), "capacity unavailable");
         assert!(!dir.path().join(".git").exists());
         Ok(())
