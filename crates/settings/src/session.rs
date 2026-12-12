@@ -98,9 +98,10 @@ pub struct ContextEvent {
     pub append_only: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Delivery {
     Set(&'static str),
+    AppendReplacement(String),
     Remove,
     AppendRetirement(&'static str),
 }
@@ -294,14 +295,19 @@ impl Session {
         };
         let changed = next != self.context.acknowledged;
         if changed {
+            let supersedes = event.append_only && self.context.acknowledged.is_some();
             let action = match next {
+                Some(section) if supersedes => Delivery::AppendReplacement(format!(
+                    "Supersede the previous Chaldea guidance section only. Keep existing rules, assignments and gates. {}",
+                    section.text()
+                )),
                 Some(section) => Delivery::Set(section.text()),
                 None if event.append_only => Delivery::AppendRetirement("Retire prior automatic Chaldea guidance. Existing rules, assignments and gates still apply."),
                 None => Delivery::Remove,
             };
             deliver(action)?;
             self.context.acknowledged = next;
-            self.context.fresh_session_required |= next.is_none() && event.append_only;
+            self.context.fresh_session_required |= supersedes;
         }
         Ok(Outcome {
             changed,

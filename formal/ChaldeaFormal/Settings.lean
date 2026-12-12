@@ -141,23 +141,42 @@ theorem exact_only (key : Option Nat) (entry : Checkpoint)
 theorem ambiguous_never_restored (entry : Checkpoint) : restore none entry = none := by
   simp [restore]
 
-def acknowledge (entry : Checkpoint) (epoch : Nat) (mode : Option Mode) (ok : Bool) : Checkpoint :=
-  if ok ∧ entry.lifetime ≤ epoch then
-    {entry with lifetime := epoch, acknowledged := mode}
-  else entry
+def beginEpoch (e : Checkpoint) (n : Nat) : Checkpoint :=
+  if e.lifetime < n then {e with lifetime := n, acknowledged := none} else e
 
-theorem duplicate_ack (e : Checkpoint) (n : Nat) (m : Option Mode) (ok : Bool) :
-    acknowledge (acknowledge e n m ok) n m ok = acknowledge e n m ok := by
-  unfold acknowledge
-  split <;> simp_all
+-- Second component: the delivery callback was invoked, not necessarily accepted.
+def deliver (e : Checkpoint) (n : Nat) (m : Option Mode) (ok : Bool) : Checkpoint × Bool :=
+  let active := beginEpoch e n
+  if n < e.lifetime ∨ active.acknowledged = m then (active, false)
+  else (if ok then {active with acknowledged := m} else active, true)
 
-theorem stale_ack (e : Checkpoint) (n : Nat) (m : Option Mode) (h : n < e.lifetime) :
-    acknowledge e n m true = e := by simp [acknowledge, Nat.not_le.mpr h]
+theorem stale_ack (e : Checkpoint) (n : Nat) (m : Option Mode) (ok : Bool)
+    (h : n < e.lifetime) : deliver e n m ok = (e, false) := by
+  simp [deliver, beginEpoch, h, Nat.not_lt.mpr (Nat.le_of_lt h)]
 
 theorem unchanged_cursor (e : Checkpoint) (n : Nat) (m : Option Mode) (ok : Bool) :
-    (acknowledge e n m ok).cursor = e.cursor := by
-  unfold acknowledge
-  split <;> rfl
+    (deliver e n m ok).1.cursor = e.cursor := by
+  have stable : (beginEpoch e n).cursor = e.cursor := by
+    unfold beginEpoch
+    split <;> rfl
+  simp only [deliver]
+  split <;> cases ok <;> exact stable
+
+theorem acknowledged_suppresses_callback (e : Checkpoint) (n : Nat) (m : Option Mode) :
+    (deliver (deliver e n m true).1 n m true).2 = false := by
+  rcases Nat.lt_trichotomy n e.lifetime with h | h | h
+  · simp [stale_ack e n m true h]
+  · subst n
+    by_cases same : e.acknowledged = m <;> simp [deliver, beginEpoch, same]
+  · have notStale := Nat.not_lt.mpr (Nat.le_of_lt h)
+    cases m <;> simp [deliver, beginEpoch, h, notStale]
+
+theorem failure_retries_after_compact (e : Checkpoint) (n : Nat) (m : Mode)
+    (h : e.lifetime < n) :
+    let failed := (deliver e n (some m) false).1
+    failed.lifetime = n ∧ failed.acknowledged = none ∧
+      (deliver failed n (some m) true).2 = true := by
+  simp [deliver, beginEpoch, h, Nat.not_lt.mpr (Nat.le_of_lt h)]
 
 example : restore (some 2) ⟨2, some .off, 5, 1, none⟩ =
     some ⟨2, some .off, 5, 1, none⟩ := by decide

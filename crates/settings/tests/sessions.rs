@@ -248,6 +248,61 @@ fn replaceable_manual_section_requires_a_request_and_removes_only_its_own_guidan
 }
 
 #[test]
+fn append_replacement_retries_until_ack_and_reports_conflict_until_context_loss() {
+    let f = Fixture::new();
+    let mut s = f.new_session();
+    let first = s.refresh(f.roots(), EVENT, |_| Ok(())).unwrap();
+    assert!(first.changed && !first.fresh_session_required);
+    f.command(&mut s, 1, "chal:mode manual").unwrap();
+    let replacement = |action| {
+        assert!(matches!(action, Delivery::AppendReplacement(text)
+            if text.contains("Supersede") && text.contains("manual")));
+    };
+    assert!(s
+        .refresh(f.roots(), EVENT, |action| {
+            replacement(action);
+            anyhow::bail!("not accepted")
+        })
+        .is_err());
+    let accepted = s
+        .refresh(f.roots(), EVENT, |action| {
+            replacement(action);
+            Ok(())
+        })
+        .unwrap();
+    assert!(accepted.changed && accepted.fresh_session_required);
+    let mut resumed = Session::restore(f.id.clone(), &s.checkpoint().unwrap()).unwrap();
+    let repeat = resumed
+        .refresh(f.roots(), EVENT, |_| panic!("already accepted"))
+        .unwrap();
+    assert!(!repeat.changed && repeat.fresh_session_required);
+    let compact = ContextEvent {
+        lifetime: 2,
+        ..EVENT
+    };
+    assert!(resumed
+        .refresh(f.roots(), compact, |_| anyhow::bail!("failed"))
+        .is_err());
+    let mut retry = Session::restore(f.id.clone(), &resumed.checkpoint().unwrap()).unwrap();
+    assert!(retry
+        .refresh(f.roots(), EVENT, |_| panic!("stale"))
+        .is_err());
+    let restored = retry
+        .refresh(f.roots(), compact, |action| {
+            assert!(matches!(action, Delivery::Set(text) if text.contains("manual")));
+            Ok(())
+        })
+        .unwrap();
+    assert!(restored.changed && !restored.fresh_session_required);
+    assert!(
+        !retry
+            .refresh(f.roots(), compact, |_| panic!("duplicate"))
+            .unwrap()
+            .changed
+    );
+}
+
+#[test]
 fn private_state_is_isolated_bounded_and_rejects_stale_writers() {
     let f = Fixture::new();
     let root = f.tmp.path();
