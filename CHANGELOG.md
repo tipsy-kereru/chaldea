@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.20.0 - 2026-12-13
+
+- Add optional Antigravity CLI guidance for a single trusted workspace, including changed-only invocation hooks, child isolation and recovery after a confirmed standalone `/compact`. No IDE or unattended support is implied.
+
 ## 0.19.0 - 2026-12-13
 
 - Add optional standalone Codex hooks for changed guidance, resume, fork, compaction recovery and isolated subagents. Review all four hooks in a private profile before use. No automatic registration, trust, settings changes or dispatch.

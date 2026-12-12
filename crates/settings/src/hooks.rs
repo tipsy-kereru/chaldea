@@ -16,6 +16,11 @@ pub enum Event<'a> {
     /// Codex splits context loss and the next opportunity to send guidance.
     PostCompact(&'a str),
     Restore,
+    /// Antigravity CLI has no compact event. Match a proposed step with Stop.
+    PrepareCompact(&'a str),
+    FinishCompact {
+        confirmed: bool,
+    },
     Submit {
         explicit: bool,
     },
@@ -35,6 +40,8 @@ struct Journal {
     identity: Identity,
     emitted: Option<Section>,
     compactions: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    compact_pending: bool,
 }
 
 const MAX_COMPACTIONS: usize = 128;
@@ -69,6 +76,8 @@ impl Journal {
                     .emitted
                     .is_none_or(|s| matches!(s, Section::Child) == child)
                 && (!child || saved.compactions.is_empty())
+                && (!saved.compact_pending
+                    || (identity.harness == "agy" && !saved.compactions.is_empty()))
                 && saved.compactions.len() <= MAX_COMPACTIONS
                 && saved.compactions.iter().all(|s| s.len() == 64
                     && s.bytes()
@@ -105,7 +114,11 @@ pub fn emit(
         ensure!(
             !matches!(
                 event,
-                Event::Submit { .. } | Event::PostCompact(_) | Event::Restore
+                Event::Submit { .. }
+                    | Event::PostCompact(_)
+                    | Event::Restore
+                    | Event::PrepareCompact(_)
+                    | Event::FinishCompact { .. }
             ),
             "missing session start"
         );
@@ -114,12 +127,23 @@ pub fn emit(
             identity: identity.clone(),
             emitted: None,
             compactions: BTreeSet::new(),
+            compact_pending: false,
         }
     };
     if matches!(event, Event::Restore) {
         ensure!(!journal.compactions.is_empty(), "missing compaction event");
     }
-    if let Event::Compact(id) | Event::PostCompact(id) = event {
+    if let Event::FinishCompact { confirmed } = event {
+        if journal.compact_pending {
+            journal.compact_pending = false;
+            if confirmed {
+                journal.emitted = None;
+            }
+            lock.replace(original.as_deref(), &journal.encode()?)?;
+        }
+        return Ok(());
+    }
+    if let Event::Compact(id) | Event::PostCompact(id) | Event::PrepareCompact(id) = event {
         ensure!(
             !id.trim().is_empty() && id.len() <= 256 && !id.chars().any(char::is_control),
             "ambiguous compact event"
@@ -133,6 +157,11 @@ pub fn emit(
                 lock.replace(original.as_deref(), b"compaction limit")?;
                 anyhow::bail!("start a new session after 128 compactions");
             }
+            if matches!(event, Event::PrepareCompact(_)) {
+                journal.compact_pending = true;
+                lock.replace(original.as_deref(), &journal.encode()?)?;
+                return Ok(());
+            }
             journal.emitted = None;
             // Context loss persists even if loading the new preferences fails.
             let lost = journal.encode()?;
@@ -141,10 +170,19 @@ pub fn emit(
                 return Ok(());
             }
             original = Some(lost);
+        } else if matches!(event, Event::PrepareCompact(_)) {
+            return Ok(());
         } else if matches!(event, Event::PostCompact(_)) {
             // The host cannot distinguish a replay from two losses in one turn.
             anyhow::bail!("ambiguous repeated compaction");
         }
+    }
+    // A different invocation closes an unconfirmed attempt, even on read error.
+    if journal.compact_pending {
+        journal.compact_pending = false;
+        let cleared = journal.encode()?;
+        lock.replace(original.as_deref(), &cleared)?;
+        original = Some(cleared);
     }
     let next = Session::start(identity)?
         .guidance(roots, matches!(event, Event::Submit { explicit: true }))?

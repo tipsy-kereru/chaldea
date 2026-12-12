@@ -4,7 +4,7 @@
 
 Chaldea means **Continuous Hands-off Agentic Loop for Development, Evaluation & Assurance**. This source package supplies instructions, templates and an installer, not an autonomous controller runtime. Package files, actual native registration/loading, external integrations and remotely enforced CI are separate claims. No hooks, MCP servers, services, providers or merge authority are automatically added.
 
-For setup, version comparison and required upgrades, [`chal:init`](../skills/init/SKILL.md) runs the [`chal:update`](../skills/update/SKILL.md) procedure within the same task. A missing `Chaldea version: X.Y.Z` declaration means an unversioned old installation. Compare selected source VERSION and actual discovered metadata before install/upgrade, equality checks or downgrade refusal. Follow [installation](install.md) for portable before/after checks or native identity/registration/invocation/routing, plus actual discovery/version of every skill. Queries are read-only; source development does not authorize home or other-project upgrades. Current source 0.19.0 does not establish publication of tag `v0.19.0`.
+For setup, version comparison and required upgrades, [`chal:init`](../skills/init/SKILL.md) runs the [`chal:update`](../skills/update/SKILL.md) procedure within the same task. A missing `Chaldea version: X.Y.Z` declaration means an unversioned old installation. Compare selected source VERSION and actual discovered metadata before install/upgrade, equality checks or downgrade refusal. Follow [installation](install.md) for portable before/after checks or native identity/registration/invocation/routing, plus actual discovery/version of every skill. Queries are read-only; source development does not authorize home or other-project upgrades. Current source 0.20.0 does not establish publication of tag `v0.20.0`.
 
 ## Skill invocation and task handoff
 
@@ -121,6 +121,26 @@ Review all four definitions, executable and paths in `/hooks` before trusting th
 - Only `hookSpecificOutput.additionalContext` supplies instructions. `systemMessage` is a UI warning. This adapter reads preferences, not interactive overrides or assignments. It does not register, approve or enforce hooks.
 
 Windows qualification: Codex CLI 0.177.3, local `app-server` over stdio, isolated profile and loopback transport. Untrusted hooks were skipped. With the four exact definitions trusted, startup, repeated submissions, manual compaction and resume delivered one current section. A fork superseded inherited guidance, a change to `off` retired it once and a non-forking child received only its own restriction. A host that copies parent history can retain old text. Other versions, remote delivery, desktop clients and unattended workflows are unverified.
+
+## Standalone Antigravity CLI
+
+Build `cargo build --locked --release -p chaldea-settings --bin chaldea-agy`. Use a dedicated private profile and exactly one trusted workspace. With explicit approval, put the following in a **new** private profile's `~/.gemini/config/hooks.json`, not the checkout or `settings.json`. Use fixed shell-safe absolute paths (native escaped paths and `.exe` on Windows), existing private directories and trusted IDs. Inspect all [active hooks](https://antigravity.google/docs/hooks/) with `/hooks`; use only this set, synchronously, in a new conversation. Stop using the profile to disable it.
+
+```json
+{
+  "chaldea": {
+    "SessionStart": [{"type":"command","command":"/opt/chaldea-agy /work/example /private/global /private/machine /private/emissions example personal"}],
+    "PreInvocation": [{"type":"command","command":"/opt/chaldea-agy /work/example /private/global /private/machine /private/emissions example personal"}],
+    "Stop": [{"type":"command","command":"/opt/chaldea-agy /work/example /private/global /private/machine /private/emissions example personal"}]
+  }
+}
+```
+
+The hook checks both workspace fields against the launch path, not its own working directory. It keys state by `rootConversationId` and `conversationId`. Children receive restrictions only. Pre-invocation callbacks refresh settings even within a turn, but unchanged guidance adds no `injectSteps`. Submitted text cannot save settings. A change supersedes earlier instructions; `off` retires them once. Start a fresh conversation for clean history.
+
+Use bare `/compact` and wait for completion before continuing. The CLI has no dedicated compaction event. Only a matching first invocation and successful idle `TERMINAL_CUSTOM_HOOK` stop mark the section lost. A prompt alone is insufficient. Do not rely on restoration after automatic compaction, `/compact` with a continuation, rewind, fork, changed hook sets or missed callbacks. Use a fresh conversation in those cases or after 128 distinct compact attempts. The private journal and 1 MiB input limits above apply. On hook error, preserve the journal and check the actual context before dependent work. No callback resumes a dispatch, enforces policy or changes host settings.
+
+Windows qualification: Antigravity CLI 1.5.30 in isolated profiles with a loopback Gemini endpoint. The native CLI retained one section across resume and repeated invocations. A `self` subagent received only its own restriction. The next request after bare `/compact` restored one section. A settings change superseded it and `off` retired it once. IDE, ACP, remote models, other versions and unattended runs are unverified.
 
 ## State and ownership
 

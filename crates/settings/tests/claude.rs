@@ -44,11 +44,17 @@ impl Fixture {
     fn codex(&self, input: Value) -> Value {
         self.invoke(env!("CARGO_BIN_EXE_chaldea-codex"), input)
     }
+    fn agy(&self, mut input: Value) -> Value {
+        if input.get("workspacePaths").is_none() {
+            input["workspacePaths"] = json!([self.work]);
+        }
+        self.invoke(env!("CARGO_BIN_EXE_chaldea-agy"), input)
+    }
     fn invoke(&self, binary: &str, mut input: Value) -> Value {
         if input.get("cwd").is_none() {
             input["cwd"] = json!(self.work);
         }
-        if input.get("session_id").is_none() {
+        if input.get("session_id").is_none() && input.get("hookEventName").is_none() {
             input["session_id"] = json!("one");
         }
         let mut child = Command::new(binary)
@@ -66,6 +72,11 @@ impl Fixture {
             .write_all(input.to_string().as_bytes())
             .unwrap();
         let result = child.wait_with_output().unwrap();
+        if !result.status.success() && binary == env!("CARGO_BIN_EXE_chaldea-agy") {
+            assert_eq!(result.status.code(), Some(1));
+            assert!(result.stdout.is_empty());
+            return json!({"failed":true});
+        }
         assert!(result.status.success());
         if result.stdout.is_empty() {
             return Value::Null;
@@ -364,6 +375,106 @@ fn codex_child_prompts_and_forks_cannot_consume_parent_changes() {
     assert!(!context(&change).contains("fresh session"));
     assert!(change["systemMessage"].is_string());
     assert!(f.codex(codex_submit()).is_null());
+}
+
+fn agy_event(name: &str) -> Value {
+    let root = "dae45d9e-fdec-4c11-82ca-cc52ac91275e";
+    json!({"hookEventName":name,"rootConversationId":root,"conversationId":root,
+           "invocationNum":0,"initialNumSteps":1,"lastUserInput":"text"})
+}
+
+fn injected(out: &Value) -> &str {
+    let steps = out["injectSteps"].as_array().unwrap();
+    assert_eq!(steps.len(), 1);
+    steps[0]["systemMessage"]["systemMessage"].as_str().unwrap()
+}
+
+#[test]
+fn agy_repeated_invocations_resume_changes_and_retirement() {
+    let f = Fixture::new();
+    f.mode("auto");
+    let mut pre = agy_event("PreInvocation");
+    assert_eq!(f.agy(pre.clone())["failed"], true);
+    assert!(injected(&f.agy(agy_event("SessionStart"))).contains("Chaldea auto"));
+    for n in [0, 1, 2, 0] {
+        pre["invocationNum"] = json!(n);
+        assert!(f.agy(pre.clone()).is_null());
+    }
+    f.mode("supervised");
+    pre["lastUserInput"] = json!("chal:mode project off");
+    assert!(injected(&f.agy(pre.clone())).contains("Chaldea supervised"));
+    assert!(f.agy(pre.clone()).is_null());
+    f.mode("off");
+    assert!(injected(&f.agy(pre.clone())).starts_with("Retire"));
+    assert!(f.agy(pre).is_null());
+}
+
+#[test]
+fn agy_child_restriction_is_separate_and_ambiguous_roots_are_rejected() {
+    let f = Fixture::new();
+    f.mode("supervised");
+    let mut input = agy_event("SessionStart");
+    f.agy(input.clone());
+    input["conversationId"] = json!("01234567-abcd-4456-a678-123456789abc");
+    assert!(injected(&f.agy(input.clone())).starts_with("Chaldea child:"));
+    input["hookEventName"] = json!("PreInvocation");
+    assert!(f.agy(input.clone()).is_null());
+    for wrong in [json!(null), json!(""), json!("not-a-uuid")] {
+        input["rootConversationId"] = wrong;
+        assert_eq!(f.agy(input.clone())["failed"], true);
+    }
+    let mut pre = agy_event("PreInvocation");
+    pre["workspacePaths"] = json!([f.work, f.user]);
+    assert_eq!(f.agy(pre)["failed"], true);
+    assert!(f.agy(agy_event("PreInvocation")).is_null());
+}
+
+#[test]
+fn agy_only_a_paired_successful_manual_compaction_restores_once() {
+    let f = Fixture::new();
+    f.mode("auto");
+    f.agy(agy_event("SessionStart"));
+    let pre = agy_event("PreInvocation");
+    let mut request = pre.clone();
+    request["lastUserInput"] = json!("/compact");
+    let mut stop = agy_event("Stop");
+    stop["lastUserInput"] = json!("/compact");
+    stop["terminationReason"] = json!("TERMINAL_CUSTOM_HOOK");
+    stop["error"] = json!("");
+    stop["fullyIdle"] = json!(true);
+    stop["continuationActive"] = json!(false);
+    assert!(f.agy(stop.clone()).is_null());
+    assert!(f.agy(pre.clone()).is_null());
+    for (index, (k, v)) in [
+        ("error", json!("failed")),
+        ("fullyIdle", json!(false)),
+        ("continuationActive", json!(true)),
+        ("terminationReason", json!("NO_TOOL_CALL")),
+        ("lastUserInput", json!("quoted /compact")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut failed = stop.clone();
+        failed[k] = v;
+        request["initialNumSteps"] = json!(index);
+        assert!(f.agy(request.clone()).is_null());
+        assert!(f.agy(failed).is_null());
+        assert!(f.agy(stop.clone()).is_null());
+        assert!(f.agy(pre.clone()).is_null());
+    }
+    request["initialNumSteps"] = json!(21);
+    assert!(f.agy(request.clone()).is_null());
+    assert!(f.agy(pre.clone()).is_null());
+    assert!(f.agy(stop.clone()).is_null());
+    assert!(f.agy(pre.clone()).is_null());
+    request["initialNumSteps"] = json!(25);
+    assert!(f.agy(request.clone()).is_null());
+    assert!(f.agy(stop.clone()).is_null());
+    assert!(injected(&f.agy(pre.clone())).starts_with("Chaldea auto"));
+    assert!(f.agy(request).is_null());
+    assert!(f.agy(stop).is_null());
+    assert!(f.agy(pre).is_null());
 }
 
 #[test]

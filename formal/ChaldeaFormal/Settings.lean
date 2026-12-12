@@ -277,4 +277,30 @@ theorem post_restores_once (j : Emission) (turn : Nat) (m : Mode)
 example : postCompact ⟨some .auto, [2]⟩ 3 = some ⟨none, [3, 2]⟩ := by decide
 example : postCompact ⟨some .auto, [2]⟩ 2 = none := by decide
 
+-- A CLI prompt can nominate a step but cannot confirm context loss.
+structure CompactCandidate where
+  journal : Emission
+  pending : Bool
+  deriving DecidableEq
+
+def nominate (c : CompactCandidate) (step : Nat) : CompactCandidate :=
+  if step ∈ c.journal.seen then c
+  else ⟨{ c.journal with seen := step :: c.journal.seen }, true⟩
+
+def finishCompact (c : CompactCandidate) (confirmed : Bool) : CompactCandidate :=
+  ⟨if c.pending && confirmed then { c.journal with guidance := none } else c.journal, false⟩
+
+theorem text_cannot_clear (c : CompactCandidate) (n : Nat) :
+    (finishCompact (nominate c n) false).journal.guidance = c.journal.guidance := by
+  simp [finishCompact, nominate]
+  split <;> rfl
+
+theorem stop_consumes_once (c : CompactCandidate) (n : Nat) (fresh : n ∉ c.journal.seen) :
+    let done := finishCompact (nominate c n) true
+    done.journal.guidance = none ∧ done.pending = false ∧ nominate done n = done := by
+  simp [nominate, finishCompact, fresh]
+
+example : finishCompact ⟨⟨some .auto, [1]⟩, false⟩ true =
+    ⟨⟨some .auto, [1]⟩, false⟩ := by decide
+
 end Chaldea.Settings
