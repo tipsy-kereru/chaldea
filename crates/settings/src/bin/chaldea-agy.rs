@@ -118,6 +118,10 @@ fn run() -> Result<()> {
 }
 
 fn main() -> Result<()> {
+    if std::env::var_os("CHALDEA_MANAGED_TURN").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        io::copy(&mut io::stdin().take(1024 * 1024 + 1), &mut io::sink())?;
+        return Ok(());
+    }
     if run().is_err() {
         bail!("Chaldea guidance unavailable. Check the trusted workspace, identity, settings and emission journal before relying on it.");
     }

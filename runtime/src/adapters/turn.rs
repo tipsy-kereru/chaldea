@@ -77,6 +77,9 @@ fn launch(
     let bin = resolve_binary(kind.name(), binary)
         .ok_or_else(|| anyhow!("{} binary not found on PATH", kind.name()))?;
     let mut prompt = build_role_prompt(task, role, kind != Harness::Codex);
+    if let Some(assignment) = request.assignment {
+        prompt.insert_str(0, assignment);
+    }
     let mut timeout = seconds;
     let cmd = match kind {
         Harness::Claude => {

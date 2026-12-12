@@ -90,6 +90,7 @@ pub struct TurnRequest<'a> {
     pub model: &'a str,
     pub effort: &'a str,
     pub resume_session_id: Option<&'a str>,
+    pub assignment: Option<&'a str>,
 }
 
 pub type ProcessStarted<'a> = dyn FnMut(u32, Option<&str>, Option<&str>) -> Result<()> + 'a;

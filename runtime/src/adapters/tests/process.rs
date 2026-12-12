@@ -147,6 +147,7 @@ fn execute_stdin_timeout_stale_epoch_prespawn_and_reconcile() -> Result<()> {
         model: &attempt.model,
         effort: &attempt.effort,
         resume_session_id: None,
+        assignment: Some("Managed turn: mode=off\n"),
     };
     let mut agy = AgyAdapter {
         binary: binary.clone(),
@@ -173,6 +174,10 @@ fn execute_stdin_timeout_stale_epoch_prespawn_and_reconcile() -> Result<()> {
     assert_eq!(payload.lines().count(), 1);
     let message: Value = serde_json::from_str(&payload)?;
     assert_eq!(message["event"], "user");
+    assert!(message["message"]["content"]
+        .as_str()
+        .unwrap()
+        .starts_with("Managed turn: mode=off\nYou are the Chaldea worker"));
     assert!(message["message"]["content"]
         .as_str()
         .unwrap()
@@ -235,7 +240,7 @@ fn execute_stdin_timeout_stale_epoch_prespawn_and_reconcile() -> Result<()> {
             depends_on: vec![],
         };
         let id = "startup";
-        store.create_run(id, root, root, "base", &[spec], 1, 0.0, "first")?;
+        store.create_run(id, root, root, "base", &[spec], 1, 0.0, "first", None)?;
         let a = store
             .schedule_action(id, 1, 1, ActionKind::WorkerTurn, None, None)?
             .unwrap();

@@ -316,4 +316,34 @@ theorem retire_before_compact (j : Emission) (step : Nat) (old : Mode)
 
 example : (refreshCandidate ⟨⟨some .auto, [1]⟩, true⟩ none).2 = true := by decide
 
+-- The scheduler has already reserved this attempt. Preferences can decorate it,
+-- never reserve another attempt or change a reviewer into a writer.
+structure Assignment where
+  attempt : Nat
+  epoch : Nat
+  round : Nat
+  remaining : Nat
+  reviewer : Bool
+  candidate : Nat
+  deriving DecidableEq
+
+def managed (a : Assignment) (active : Bool) (epoch disk : Nat) (m : Mode) :
+    Option (Assignment × Mode) :=
+  if active ∧ a.epoch = epoch ∧ (a.reviewer → a.candidate = disk)
+    then some (a, m) else none
+
+theorem managed_preserves (a b : Assignment) (active : Bool) (epoch disk : Nat) (m n : Mode)
+    (ok : managed a active epoch disk m = some (b, n)) :
+    b = a ∧ active ∧ b.epoch = epoch ∧ (b.reviewer → b.candidate = disk) := by
+  unfold managed at ok
+  split at ok
+  · rename_i h
+    cases ok
+    exact ⟨rfl, h⟩
+  · contradiction
+
+example : managed ⟨4, 2, 1, 3, true, 7⟩ true 2 8 .supervised = none := by decide
+example : managed ⟨4, 2, 1, 3, true, 7⟩ true 2 7 .off =
+    some (⟨4, 2, 1, 3, true, 7⟩, .off) := by decide
+
 end Chaldea.Settings

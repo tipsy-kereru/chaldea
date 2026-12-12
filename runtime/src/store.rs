@@ -156,6 +156,24 @@ pub fn resolve_git_common_root(worktree: &Path) -> Option<PathBuf> {
     }
 }
 
+fn settings_roots(
+    global: &Path,
+    host: &Path,
+    repo: &Path,
+    worktree: &Path,
+) -> Result<(PathBuf, PathBuf)> {
+    for root in [global, host] {
+        ensure!(
+            root.is_absolute() && root.is_dir(),
+            "Settings require existing absolute directories"
+        );
+    }
+    let global = validate_state_dir(global, &[repo, worktree])?;
+    let host = validate_state_dir(host, &[repo, worktree, &global])?;
+    validate_state_dir(&global, &[&host])?;
+    Ok((global, host))
+}
+
 pub fn validate_state_dir(state_dir: &Path, forbidden_roots: &[&Path]) -> Result<PathBuf> {
     let expanded = absolute(state_dir)?;
     reject_link_ancestors(&expanded)?;
@@ -661,6 +679,42 @@ impl StateStore {
         })
     }
 
+    pub(crate) fn settings(&self, run: &RunRecord) -> Result<Option<chaldea_settings::Resolved>> {
+        let conn = self.connect()?;
+        // Existing pre-settings stores can be opened without a schema migration.
+        if !conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='run_settings')",
+            [],
+            |row| row.get::<_, bool>(0),
+        )? {
+            return Ok(None);
+        }
+        let roots = conn
+            .query_row(
+                "SELECT global_root,host_root FROM run_settings WHERE run_id=?",
+                [&run.run_id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .optional()?;
+        let Some((global, host)) = roots else {
+            return Ok(None);
+        };
+        let project = Path::new(&run.worktree_path);
+        let (global, host) = settings_roots(
+            Path::new(&global),
+            Path::new(&host),
+            Path::new(&run.repo_root),
+            project,
+        )?;
+        use chaldea_settings::{Document, Roots, Scope, Snapshot};
+        let snapshot = Snapshot::load(Roots {
+            global: &global,
+            host: &host,
+            project: Some(project),
+        })?;
+        Ok(Some(snapshot.effective(&Document::empty(Scope::Session))?))
+    }
+
     pub fn create_run(
         &self,
         run_id: &str,
@@ -671,6 +725,7 @@ impl StateStore {
         budget_max_turns: i64,
         budget_max_usd: f64,
         owner_id: &str,
+        settings: Option<(&Path, &Path)>,
     ) -> Result<RunRecord> {
         ensure!(
             !tasks.is_empty(),
@@ -683,12 +738,19 @@ impl StateStore {
         validate_state_dir(&self.state_dir, &[repo_root, worktree_path])?;
         let repo = resolve(repo_root)?;
         let worktree = resolve(worktree_path)?;
+        let roots = settings
+            .map(|(g, h)| settings_roots(g, h, &repo, &worktree))
+            .transpose()?;
         self.transaction(|conn| {
             let created = conn.query_row("INSERT INTO runs
                 (run_id,repo_root,worktree_path,base_rev,budget_max_turns,budget_max_usd,status,owner_id,lease_heartbeat_at,created_at,updated_at)
                 VALUES (?1,?2,?3,?4,?5,?6,'active',?7,?8,?8,?8) RETURNING *",
                 params![run_id, repo.to_str().context("Invalid repo path")?, worktree.to_str().context("Invalid worktree path")?,
                     base_rev, budget_max_turns, budget_max_usd, owner_id, utc_now()], run_row)?;
+            if let Some((global,host)) = roots {
+                conn.execute("INSERT INTO run_settings(run_id,global_root,host_root) VALUES (?,?,?)",
+                    (run_id,global.to_str().context("Invalid global settings path")?,host.to_str().context("Invalid host settings path")?))?;
+            }
             let mut insert = conn.prepare("INSERT INTO tasks
                 (run_id,task_id,title,spec,allowed_paths_json,dod_commands_json,depends_on_json,status)
                 VALUES (?,?,?,?,?,?,?,'ready')")?;
@@ -1442,7 +1504,7 @@ impl StateStore {
                         conn.execute("UPDATE tasks SET status='ready',review_round=0,consecutive_failures=0,last_failure_sig=NULL,
                             reported_rev=NULL,verified_rev=NULL,pass_rev=NULL,pre_block_status=NULL WHERE run_id=? AND task_id=?", (run_id,task_id))?;
                     }
-                    (true,"read_only_violation") => {
+                    (true,"read_only_violation" | "candidate_changed") => {
                         conn.execute("UPDATE tasks SET status='ready',reported_rev=NULL,verified_rev=NULL,pass_rev=NULL,pre_block_status=NULL
                             WHERE run_id=? AND task_id=?", (run_id,task_id))?;
                     }
@@ -1718,7 +1780,7 @@ mod tests {
         let repo = tmp.path().join("repo");
         fs::create_dir(&repo)?;
         let store = StateStore::new(&tmp.path().join("external"), &[&repo])?;
-        store.create_run(ID, &repo, &repo, "abc123", tasks, turns, usd, "mgr-1")?;
+        store.create_run(ID, &repo, &repo, "abc123", tasks, turns, usd, "mgr-1", None)?;
         Ok((tmp, store))
     }
 
@@ -1870,7 +1932,17 @@ mod tests {
         assert!(!external.exists());
         let store = StateStore::new(&external, &[])?;
         assert!(store
-            .create_run(ID, root.path(), &repo, "base", &[spec(1)], 2, 0.0, "mgr")
+            .create_run(
+                ID,
+                root.path(),
+                &repo,
+                "base",
+                &[spec(1)],
+                2,
+                0.0,
+                "mgr",
+                None
+            )
             .unwrap_err()
             .is::<StatePathSecurityError>());
         assert!(store.list_runs()?.is_empty());
@@ -2354,8 +2426,19 @@ mod tests {
             4,
             0.0,
             "mgr",
+            None,
         )?;
-        store.create_run("other", &repo, &other, "base", &[spec(1)], 4, 0.0, "mgr")?;
+        store.create_run(
+            "other",
+            &repo,
+            &other,
+            "base",
+            &[spec(1)],
+            4,
+            0.0,
+            "mgr",
+            None,
+        )?;
         for id in [ID, "alias", "other"] {
             store.schedule_action(id, 1, 1, ActionKind::WorkerTurn, Some(1), None)?;
         }
@@ -2430,6 +2513,7 @@ mod tests {
                 4,
                 0.0,
                 "mgr",
+                None,
             )?;
             store.receive_delivery_and_schedule(
                 ID,
@@ -2586,6 +2670,7 @@ mod tests {
         let db = state.join(DEFAULT_DB_FILENAME);
         let conn = Connection::open(&db)?;
         conn.execute_batch(SCHEMA)?;
+        conn.execute_batch("DROP TABLE run_settings")?;
         conn.execute("INSERT INTO runs (run_id,repo_root,worktree_path,base_rev,budget_max_turns,budget_max_usd,
             owner_epoch,owner_id,lease_heartbeat_at,status,created_at,updated_at)
             VALUES (?1,?2,?2,'abc',4,0.0,7,'owner','ts','active','ts','ts')",(ID,repo.to_str().unwrap()))?;
@@ -2598,6 +2683,7 @@ mod tests {
         drop(conn);
         let store = StateStore::open(&state, &[], DEFAULT_DB_FILENAME, false)?;
         assert_eq!(store.validate_run_isolation(ID, &[])?.owner_epoch, 7);
+        assert!(store.settings(&store.get_run(ID)?)?.is_none());
         assert_eq!(store.list_attempts(ID)?[0].exit_code, Some(3_221_225_786));
         assert_eq!(store.get_task(ID, 1)?.allowed_paths, ["한글", "a.rs"]);
         assert_eq!(store.get_task(ID, 1)?.dod_commands, [["cargo", "test"]]);

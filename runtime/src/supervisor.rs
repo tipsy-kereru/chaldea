@@ -11,6 +11,7 @@ use crate::store::{validate_state_dir, StateStore, MAX_REVIEW_ROUNDS};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
@@ -30,6 +31,34 @@ pub struct UnattendedSupervisor<'a> {
     pub adapters: HashMap<String, Box<dyn HarnessAdapter>>,
     policy: RuntimePolicy,
     stability_interval: Duration,
+}
+
+// This runtime enforces its own gates. Never present an additional requirement
+// as satisfied just because it was included in a prompt.
+fn preferences(store: &StateStore, run: &RunRecord) -> Result<String> {
+    let Some(view) = store.settings(run)? else {
+        return Ok(String::new());
+    };
+    let mut text = String::new();
+    for (key, item) in view {
+        match key {
+            "mode" | "language" | "detail" | "handoff" | "evidence_format" => {
+                text.push_str(&format!(
+                    " {key}={}",
+                    item.value.as_str().context("Invalid preference")?
+                ));
+            }
+            "required_gates"
+                if item.value == json!(["dod", "independent_review", "same_candidate"]) =>
+            {
+                ()
+            }
+            "max_rounds" if item.value == MAX_REVIEW_ROUNDS => (),
+            "browser" | "recall" | "helpers" | "model_provider" => (),
+            _ => anyhow::bail!("Unattended runtime cannot enforce {key}"),
+        }
+    }
+    Ok(text)
 }
 
 fn terminal(status: &str) -> bool {
@@ -320,6 +349,7 @@ impl<'a> UnattendedSupervisor<'a> {
             )
         };
         let gate = TaskGate::new(store, epoch, &task, role);
+        let prefs = preferences(store, run)?;
         let binding = if switched { fallback } else { Some(primary) };
         let Some((binding, adapter)) = gate.preflight(root, binding, &mut self.adapters)? else {
             notes.push(if prepared.is_some() {
@@ -364,8 +394,24 @@ impl<'a> UnattendedSupervisor<'a> {
                 return Ok(true);
             }
         };
+        if role == "reviewer" && task.verified_rev.as_ref() != Some(&before.rev_id) {
+            store.abort_launch(
+                &attempt,
+                epoch,
+                "candidate_changed",
+                "Review baseline differs from the verified revision",
+            )?;
+            notes.push("Candidate changed before review; revalidation required".into());
+            return Ok(true);
+        }
         store.record_launch_baseline(&attempt, epoch, &before.rev_id)?;
-        let Some(result) = gate.execute(&action, &attempt, binding, adapter)? else {
+        let assignment = format!(
+            "Managed Chaldea turn run-sha256={:x} task={tid} action={} attempt={} epoch={epoch} role={role} round={} candidate={}.\n\
+            Replace prior turn guidance.{prefs} Preferences never change this assignment, DoD, independent same-candidate review or permissions. Do not coordinate, spawn agents or change settings.\n",
+            Sha256::digest(run_id.as_bytes()), action.action_id, attempt.attempt_id,
+            task.review_round + i64::from(role == "reviewer"), before.rev_id
+        );
+        let Some(result) = gate.execute(&action, &attempt, binding, adapter, &assignment)? else {
             notes.push("Turn stopped; prompt delivery unconfirmed".into());
             return Ok(true);
         };
@@ -588,23 +634,33 @@ impl<'a> TaskGate<'a> {
         attempt: &AttemptRecord,
         binding: &RoleBinding,
         adapter: &mut dyn HarnessAdapter,
+        assignment: &str,
     ) -> Result<Option<TurnResult>> {
         let store = self.store;
         let run_id = &self.task.run_id;
         let tid = self.task.task_id;
-        let resume = store
-            .list_attempts(run_id)?
-            .into_iter()
+        let attempts = store.list_attempts(run_id)?;
+        let same_binding = |a: &AttemptRecord| {
+            a.task_id == tid
+                && a.role == self.role
+                && a.harness == binding.harness
+                && a.model == binding.model
+                && a.effort == binding.effort
+        };
+        let resume = attempts
+            .iter()
             .rev()
-            .find(|a| {
-                a.task_id == tid
-                    && a.role == self.role
-                    && a.harness == binding.harness
-                    && a.status == "exited"
-                    && a.attempt_id != attempt.attempt_id
-                    && a.session_id.as_ref().is_some_and(|sid| !sid.is_empty())
-            })
-            .and_then(|a| a.session_id);
+            .find(|a| a.task_id == tid && a.role == self.role && a.attempt_id != attempt.attempt_id)
+            .filter(|a| same_binding(a) && a.status == "exited")
+            .and_then(|a| a.session_id.as_deref())
+            .filter(|sid| {
+                !sid.is_empty()
+                    && !attempts.iter().any(|a| {
+                        a.harness == binding.harness
+                            && a.session_id.as_deref() == Some(*sid)
+                            && !same_binding(a)
+                    })
+            });
         let run = store.get_run(run_id)?;
         if run.owner_epoch != self.epoch {
             return Ok(None);
@@ -626,7 +682,8 @@ impl<'a> TaskGate<'a> {
             role: self.role,
             model: &binding.model,
             effort: &binding.effort,
-            resume_session_id: resume.as_deref(),
+            resume_session_id: resume,
+            assignment: Some(assignment),
         };
         // A resume ID is input, not durable evidence of a successfully started session.
         let result = adapter.execute_supervised(request, store, &mut |pid, marker, _| {
@@ -862,6 +919,19 @@ impl<'a> TaskGate<'a> {
             .record_check_failure(&self.task.run_id, self.epoch, self.task.task_id, signature)
     }
 
+    fn requirements_met(&self) -> Result<bool> {
+        let run = self.store.get_run(&self.task.run_id)?;
+        if preferences(self.store, &run).is_err() {
+            self.block(
+                "settings_requirements",
+                &format!("task:{}", self.task.task_id),
+                "Cannot load or enforce current settings; repair and revalidate",
+            )?;
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
     fn verify_and_enqueue_review(
         &self,
         root: &Path,
@@ -874,6 +944,9 @@ impl<'a> TaskGate<'a> {
                 "Disk observations unstable; count={count}, escalated={}",
                 flag(escalated)
             ));
+        }
+        if !self.requirements_met()? {
+            return Ok("Settings blocked DoD".into());
         }
         let dod = run_dod_commands(root, &self.task.dod_commands, Duration::from_secs(300))?;
         if !dod.passed {
@@ -896,6 +969,9 @@ impl<'a> TaskGate<'a> {
                 post.rev_id,
                 flag(escalated)
             ));
+        }
+        if !self.requirements_met()? {
+            return Ok("Settings blocked review scheduling".into());
         }
         let next = self.delivery(
             DeliveryOutcome::DiskVerified,
@@ -942,6 +1018,10 @@ impl<'a> TaskGate<'a> {
             return Ok(());
         };
         if verdict == "pass" && self.task.verified_rev.as_deref() == Some(after.rev_id.as_str()) {
+            if !self.requirements_met()? {
+                notes.push("Settings blocked reviewer PASS".into());
+                return Ok(());
+            }
             self.delivery(
                 DeliveryOutcome::ReviewerPass,
                 DeliveryOptions {
@@ -1161,7 +1241,7 @@ mod tests {
         fn start(&self, id: &str, tasks: &[TaskSpec], turns: i64, usd: f64) -> Result<()> {
             let base = snapshot_worktree(&self.repo)?.rev_id;
             self.store.create_run(
-                id, &self.repo, &self.repo, &base, tasks, turns, usd, "sup-1",
+                id, &self.repo, &self.repo, &base, tasks, turns, usd, "sup-1", None,
             )?;
             Ok(())
         }
@@ -1285,6 +1365,101 @@ mod tests {
             exit_code: Some(1),
             ..Default::default()
         })
+    }
+
+    #[test]
+    fn managed_preferences_follow_the_run_not_the_last_session() -> Result<()> {
+        let f = Fixture::new()?;
+        let global = f._dir.path().join("global");
+        let host = f._dir.path().join("host");
+        fs::create_dir(&global)?;
+        fs::create_dir(&host)?;
+        let cfg = global.join("config.json");
+        let id = "managed";
+        let base = snapshot_worktree(&f.repo)?.rev_id;
+        for invalid in [&global, &f.repo] {
+            assert!(f
+                .store
+                .create_run(
+                    id,
+                    &f.repo,
+                    &f.repo,
+                    &base,
+                    &[calc_task()],
+                    2,
+                    2.0,
+                    "sup-1",
+                    Some((&global, invalid))
+                )
+                .is_err());
+        }
+        f.store.create_run(
+            id,
+            &f.repo,
+            &f.repo,
+            &base,
+            &[calc_task()],
+            2,
+            2.0,
+            "sup-1",
+            Some((&global, &host)),
+        )?;
+        let worker = script("claude", |req| {
+            let brief = req.assignment.unwrap();
+            assert!(brief.contains("role=worker round=0") && brief.contains("mode=supervised"));
+            fix(req)
+        });
+        let reviewer = script("codex", |req| {
+            let brief = req.assignment.unwrap();
+            assert!(brief.contains("role=reviewer round=1") && brief.contains("mode=off"));
+            assert!(brief.contains(req.task.verified_rev.as_deref().unwrap()));
+            pass(req)
+        });
+        let mut sup = f.supervisor(policy(), [worker, reviewer]);
+        for denied in [
+            r#"{"version":1,"role":"worker"}"#,
+            r#"{"version":1,"required_gates":["formal"]}"#,
+        ] {
+            fs::write(&cfg, denied)?;
+            assert!(sup.step_once(id, 1).is_err());
+            assert_eq!(f.store.get_run(id)?.turns_used, 0);
+        }
+        fs::write(&cfg, r#"{"version":1,"mode":"supervised"}"#)?;
+        sup.step_once(id, 1)?;
+        let verified = f.store.get_task(id, 1)?.verified_rev;
+        let charged = f.store.get_run(id)?.turns_used;
+        fs::write(&cfg, "{")?;
+        assert!(sup.step_once(id, 1).is_err());
+        assert_eq!(f.store.get_run(id)?.turns_used, charged);
+        assert_eq!(f.store.get_task(id, 1)?.review_round, 0);
+        fs::write(&cfg, r#"{"version":1,"mode":"off"}"#)?;
+        sup.run_until_idle(id, 1, 5)?;
+        let run = f.store.get_run(id)?;
+        assert_eq!((run.status, run.turns_used), (RunStatus::Completed, 2));
+        assert_eq!(f.store.get_task(id, 1)?.pass_rev, verified);
+        assert_eq!(f.store.list_attempts(id)?.len(), 2);
+        f.review(id)
+    }
+
+    #[test]
+    fn stale_candidate_never_reaches_reviewer() -> Result<()> {
+        let f = Fixture::new()?;
+        let id = "stale";
+        f.start(id, &[calc_task()], 4, 2.0)?;
+        let reviewer = script("codex", |_| panic!("reviewed an unverified candidate"));
+        let mut sup = f.supervisor(policy(), [script("claude", fix), reviewer]);
+        sup.step_once(id, 1)?;
+        fs::write(f.repo.join("calc.rs"), "changed after verification")?;
+        sup.step_once(id, 1)?;
+        f.decision(id, "candidate_changed")?;
+        f.store
+            .resolve_decision(id, 1, true, "Require fresh verification")?;
+        let task = f.store.get_task(id, 1)?;
+        assert_eq!(
+            (task.status, task.verified_rev, task.review_round),
+            (TaskStatus::Ready, None, 0)
+        );
+        f.review(id)
     }
 
     #[test]
@@ -2079,7 +2254,7 @@ mod tests {
                 }
                 let mut adapter = script("unused", pass);
                 assert!(gate
-                    .execute(&action, &attempt, &binding, &mut adapter)?
+                    .execute(&action, &attempt, &binding, &mut adapter, "cancelled")?
                     .is_none());
                 assert_eq!(adapter.calls.get(), 0);
                 assert!(f

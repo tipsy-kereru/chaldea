@@ -135,6 +135,10 @@ fn run(harness: &str, started: &mut bool) -> Result<()> {
 }
 
 pub fn main(harness: &str) -> Result<()> {
+    if std::env::var_os("CHALDEA_MANAGED_TURN").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        io::copy(&mut io::stdin().take(1024 * 1024 + 1), &mut io::sink())?;
+        return Ok(());
+    }
     let mut started = false;
     if run(harness, &mut started).is_err() {
         if started {

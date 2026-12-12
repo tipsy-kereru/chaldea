@@ -61,6 +61,7 @@ impl OwnedChild {
         cwd: &Path,
     ) -> io::Result<Self> {
         let child = isolate_git(&mut Command::new(binary))
+            .env("CHALDEA_MANAGED_TURN", "1")
             .args(args)
             .current_dir(cwd)
             .stdin(Stdio::piped())

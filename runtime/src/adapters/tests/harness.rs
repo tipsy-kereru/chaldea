@@ -11,6 +11,7 @@ fn main() {
         println!("--input-format --output-format --mode --model --effort --resume --sandbox --settings --disable-slash-commands --print-timeout");
         return;
     }
+    assert_eq!(env::var("CHALDEA_MANAGED_TURN").as_deref(), Ok("1"));
     assert!(!args
         .iter()
         .any(|s| s.starts_with("--print=") || s.contains("Fix add")));

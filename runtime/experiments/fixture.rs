@@ -96,7 +96,7 @@ pub fn start(
     )?;
     let base = git(&repo, &["rev-parse", "HEAD"])?;
     let store = StateStore::new(&root.join(format!("{id}-state")), &[&repo])?;
-    store.create_run(id, &repo, &repo, &base, tasks, turns, usd, owner)?;
+    store.create_run(id, &repo, &repo, &base, tasks, turns, usd, owner, None)?;
     Ok((store, repo))
 }
 

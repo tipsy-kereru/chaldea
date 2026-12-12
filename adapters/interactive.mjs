@@ -21,6 +21,7 @@ function request(binary, data) {
 }
 
 export default function interactive(pi, options) {
+  if (process.env.CHALDEA_MANAGED_TURN === '1') return;
   const { harness, project, profile, sessionControls = false } = options;
   if (harness !== 'omp' && harness !== 'pi') throw Error('Unknown Chaldea host');
   const binary = canonical(options.binary);

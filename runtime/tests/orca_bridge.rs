@@ -261,7 +261,7 @@ fn orca_probe_and_detach_never_cancels_run() -> Result<()> {
         dod_commands: vec![],
         depends_on: vec![],
     };
-    store.create_run(id, &repo, &repo, "head1", &[task], 3, 1.0, "mgr-1")?;
+    store.create_run(id, &repo, &repo, "head1", &[task], 3, 1.0, "mgr-1", None)?;
     let attached = cli_json(root, &["orca-attach", "--run-id", id])?;
     assert_eq!(attached["orca"]["attached"], true);
     assert_eq!(attached["orca"]["available"], false);

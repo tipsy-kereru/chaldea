@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.21.0 - 2026-12-13
+
+- Bind optional trusted preferences to an unattended run. Preserve role and budget across preference changes, reject stale review candidates and suppress competing interactive guidance in managed children.
+
 ## 0.20.0 - 2026-12-13
 
 - Add optional Antigravity CLI guidance for a single trusted workspace, including changed-only invocation hooks, child isolation and recovery after a confirmed standalone `/compact`. No IDE or unattended support is implied.

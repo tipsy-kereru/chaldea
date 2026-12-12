@@ -168,7 +168,7 @@ mod tests {
                 depends_on: if i == 2 { vec![1] } else { vec![] },
             })
             .collect::<Vec<_>>();
-        store.create_run(ID, &repo, &repo, "base0", &tasks, 6, 5.0, "mgr-1")?;
+        store.create_run(ID, &repo, &repo, "base0", &tasks, 6, 5.0, "mgr-1", None)?;
         Ok((tmp, store))
     }
 

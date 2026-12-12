@@ -89,6 +89,31 @@ impl Fixture {
     }
 }
 
+#[test]
+fn managed_turn_suppresses_standalone_hooks_before_identity_or_journal_access() {
+    for binary in [
+        env!("CARGO_BIN_EXE_chaldea-claude"),
+        env!("CARGO_BIN_EXE_chaldea-codex"),
+        env!("CARGO_BIN_EXE_chaldea-agy"),
+    ] {
+        let mut child = Command::new(binary)
+            .env("CHALDEA_MANAGED_TURN", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(br#"{"prompt":"not an assignment"}"#)
+            .unwrap();
+        let result = child.wait_with_output().unwrap();
+        assert!(result.status.success() && result.stdout.is_empty() && result.stderr.is_empty());
+    }
+}
+
 fn start(source: &str) -> Value {
     json!({"hook_event_name":"SessionStart", "source":source})
 }

@@ -6,6 +6,19 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import interactive from './interactive.mjs';
 
+test('a managed child registers neither controls nor standalone guidance', t => {
+  const key = 'CHALDEA_MANAGED_TURN';
+  const prior = process.env[key];
+  t.after(() => {
+    if (prior === undefined) delete process.env[key];
+    else process.env[key] = prior;
+  });
+  process.env[key] = '1';
+  const registered = [];
+  interactive({ on: name => registered.push(name), registerCommand: name => registered.push(name) });
+  assert.deepEqual(registered, []);
+});
+
 const binary = fileURLToPath(new URL('../target/release/chaldea-interactive' +
   (process.platform === 'win32' ? '.exe' : ''), import.meta.url));
 function fixture(t) {

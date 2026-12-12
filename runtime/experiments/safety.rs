@@ -57,6 +57,7 @@ pub fn restart(root: &Path, child: &str, interval: Duration) -> Result<Value> {
                 model: "default",
                 effort: "default",
                 resume_session_id: None,
+                assignment: None,
             },
             None,
         )?;

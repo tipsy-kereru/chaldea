@@ -21,6 +21,12 @@ CREATE TABLE IF NOT EXISTS runs (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS run_settings (
+    run_id TEXT PRIMARY KEY REFERENCES runs(run_id) ON DELETE CASCADE,
+    global_root TEXT NOT NULL,
+    host_root TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS tasks (
     run_id TEXT NOT NULL,
     task_id INTEGER NOT NULL CHECK (task_id >= 0),

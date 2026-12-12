@@ -47,6 +47,12 @@ enum Command {
         worktree: PathBuf,
         #[arg(long)]
         repo_root: Option<PathBuf>,
+        /// Opt into trusted project preferences and this private global directory
+        #[arg(long, requires = "settings_host")]
+        settings_global: Option<PathBuf>,
+        /// Separate machine-local directory for host limits
+        #[arg(long, requires = "settings_global")]
+        settings_host: Option<PathBuf>,
         /// JSON file defining approved tasks
         #[arg(long)]
         spec: PathBuf,
@@ -336,6 +342,8 @@ fn main() -> Result<ExitCode> {
         Command::Start {
             worktree,
             repo_root,
+            settings_global,
+            settings_host,
             spec,
             run_id,
             budget_turns,
@@ -371,6 +379,7 @@ fn main() -> Result<ExitCode> {
                 budget_turns,
                 budget_usd,
                 &owner_id(owner),
+                settings_global.as_deref().zip(settings_host.as_deref()),
             )?;
             json!({"run_id": run.run_id, "owner_epoch": run.owner_epoch, "base_rev": run.base_rev,
                    "state_dir": store.state_dir, "task_count": specs.len()})
