@@ -193,6 +193,43 @@ fn delayed_compaction_replay_neither_repeats_nor_hides_retirement() {
 }
 
 #[test]
+fn corrupt_history_cannot_turn_a_delayed_callback_into_context_loss() {
+    use sha2::{Digest, Sha256};
+    let f = Fixture::new();
+    f.mode("auto");
+    assert!(context(&f.call(compact("A"))).contains("Chaldea auto"));
+    let path = fs::read_dir(&f.state)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.to_string_lossy().ends_with(".emission.json"))
+        .unwrap();
+    let original: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    f.mode("off");
+    let excessive: Vec<_> = (0..129).map(|n| format!("{n:064x}")).collect();
+    for history in [
+        json!(["z".repeat(64)]),
+        json!(["A".repeat(64)]),
+        json!(["0".repeat(63)]),
+        json!(excessive),
+        json!(["0".repeat(64)]),
+    ] {
+        let mut record = original.clone();
+        record["journal"]["compactions"] = history.clone();
+        // Exercise structural checks with a matching checksum, and damage
+        // a syntactically valid digest without updating its checksum.
+        if history != json!(["0".repeat(64)]) {
+            let hash = Sha256::digest(serde_json::to_vec(&record["journal"]).unwrap());
+            record["sha256"] = json!(format!("{hash:x}"));
+        }
+        let bad = serde_json::to_vec(&record).unwrap();
+        fs::write(&path, &bad).unwrap();
+        unavailable(&f.call(compact("A")));
+        unavailable(&f.call(submit()));
+        assert_eq!(fs::read(&path).unwrap(), bad);
+    }
+}
+
+#[test]
 fn oversized_submit_is_not_accepted_or_truncated() {
     let f = Fixture::new();
     f.mode("auto");

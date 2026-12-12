@@ -32,6 +32,49 @@ struct Journal {
     compactions: BTreeSet<String>,
 }
 
+const MAX_COMPACTIONS: usize = 128;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Record<T> {
+    journal: T,
+    sha256: String,
+}
+
+impl Journal {
+    // Detect accidental changes even when the result is still valid JSON.
+    // This is not authentication: the directory must remain private.
+    fn encode(&self) -> Result<Vec<u8>> {
+        let hash = Sha256::digest(serde_json::to_vec(self)?);
+        Ok(serde_json::to_vec(&Record {
+            journal: self,
+            sha256: format!("{hash:x}"),
+        })?)
+    }
+
+    fn decode(bytes: &[u8], identity: &Identity) -> Result<Self> {
+        let saved = serde_json::from_slice::<Record<Self>>(bytes)
+            .context("invalid or pending emission")?
+            .journal;
+        let child = matches!(identity.subject, Subject::Child(_));
+        ensure!(
+            saved.version == 1
+                && &saved.identity == identity
+                && saved
+                    .emitted
+                    .is_none_or(|s| matches!(s, Section::Child) == child)
+                && (!child || saved.compactions.is_empty())
+                && saved.compactions.len() <= MAX_COMPACTIONS
+                && saved.compactions.iter().all(|s| s.len() == 64
+                    && s.bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+                && saved.encode()? == bytes,
+            "invalid emission journal"
+        );
+        Ok(saved)
+    }
+}
+
 /// Use a dedicated private directory outside worktrees and preferences. Only
 /// the owner may write it. Serialize host callbacks for a given conversation.
 pub fn emit(
@@ -52,15 +95,7 @@ pub fn emit(
     let lock = storage::lock(&path)?;
     let mut original = storage::read(&path)?;
     let mut journal = if let Some(bytes) = &original {
-        let saved: Journal =
-            serde_json::from_slice(bytes).context("invalid or pending emission")?;
-        ensure!(
-            saved.version == 1
-                && saved.identity == identity
-                && serde_json::to_vec(&saved)? == *bytes,
-            "invalid emission journal"
-        );
-        saved
+        Journal::decode(bytes, &identity)?
     } else {
         ensure!(
             !matches!(event, Event::Submit { .. }),
@@ -83,13 +118,13 @@ pub fn emit(
             .insert(format!("{:x}", Sha256::digest(id)))
         {
             // Never evict an old event: its replay could silently undo retirement.
-            if journal.compactions.len() > 128 {
+            if journal.compactions.len() > MAX_COMPACTIONS {
                 lock.replace(original.as_deref(), b"compaction limit")?;
                 anyhow::bail!("start a new session after 128 compactions");
             }
             journal.emitted = None;
             // Context loss persists even if loading the new preferences fails.
-            let lost = serde_json::to_vec(&journal)?;
+            let lost = journal.encode()?;
             lock.replace(original.as_deref(), &lost)?;
             original = Some(lost);
         }
@@ -107,14 +142,14 @@ pub fn emit(
     let inherited = original.is_none() && matches!(event, Event::Resume);
     let supersedes = inherited || journal.emitted.is_some();
     let changed = inherited || next != journal.emitted;
-    journal.emitted = next;
-    let bytes = serde_json::to_vec(&journal)?;
     if !changed {
-        if original.as_ref() != Some(&bytes) {
-            lock.replace(original.as_deref(), &bytes)?;
+        if original.is_none() {
+            lock.replace(None, &journal.encode()?)?;
         }
         return Ok(());
     }
+    journal.emitted = next;
+    let bytes = journal.encode()?;
     let text = next.map(|mode| match mode {
         Section::Child => "Chaldea child: follow only your own trusted assignment. No parent authority or new permissions.",
         Section::Main(mode) => mode.text(),
