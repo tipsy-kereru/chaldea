@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.19.0 - 2026-12-13
+
+- Add optional standalone Codex hooks for changed guidance, resume, fork, compaction recovery and isolated subagents. Review all four hooks in a private profile before use. No automatic registration, trust, settings changes or dispatch.
+
 ## 0.18.1 - 2026-12-13
 
 - Release Unix settings locks when the operation finishes, even if a concurrently launched process still holds an inherited descriptor. An active reader or writer continues to exclude other writers.

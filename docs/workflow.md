@@ -4,7 +4,7 @@
 
 Chaldea means **Continuous Hands-off Agentic Loop for Development, Evaluation & Assurance**. This source package supplies instructions, templates and an installer, not an autonomous controller runtime. Package files, actual native registration/loading, external integrations and remotely enforced CI are separate claims. No hooks, MCP servers, services, providers or merge authority are automatically added.
 
-For setup, version comparison and required upgrades, [`chal:init`](../skills/init/SKILL.md) runs the [`chal:update`](../skills/update/SKILL.md) procedure within the same task. A missing `Chaldea version: X.Y.Z` declaration means an unversioned old installation. Compare selected source VERSION and actual discovered metadata before install/upgrade, equality checks or downgrade refusal. Follow [installation](install.md) for portable before/after checks or native identity/registration/invocation/routing, plus actual discovery/version of every skill. Queries are read-only; source development does not authorize home or other-project upgrades. Current source 0.18.1 does not establish publication of tag `v0.18.1`.
+For setup, version comparison and required upgrades, [`chal:init`](../skills/init/SKILL.md) runs the [`chal:update`](../skills/update/SKILL.md) procedure within the same task. A missing `Chaldea version: X.Y.Z` declaration means an unversioned old installation. Compare selected source VERSION and actual discovered metadata before install/upgrade, equality checks or downgrade refusal. Follow [installation](install.md) for portable before/after checks or native identity/registration/invocation/routing, plus actual discovery/version of every skill. Queries are read-only; source development does not authorize home or other-project upgrades. Current source 0.19.0 does not establish publication of tag `v0.19.0`.
 
 ## Skill invocation and task handoff
 
@@ -100,6 +100,27 @@ All three events are required. Use the same settings roots as OMP/Pi and an exis
 Hook input is limited to 1 MiB. After 128 distinct compactions, use a new session: further context loss fences the old journal rather than forgetting earlier event IDs. A temporary settings error during compaction does not erase the need to restore guidance after repair.
 
 Windows qualification: Claude Code 2.1.332, `--restricted --strict-mcp-config` with an isolated trusted worktree, private launch settings and a loopback-only observer. Startup, submitted changes, `SubagentStart`, `/compact`, `--continue` and `/clear` reached the native hooks. Only child guidance reached the test subagent. Remote models, other versions, other platforms and dispatch enforcement are unverified.
+
+## Standalone Codex
+
+Build `cargo build --locked --release -p chaldea-settings --bin chaldea-codex`. Use [Codex command hooks](https://developers.openai.com/codex/hooks) only with an approved, private `CODEX_HOME` dedicated to one trusted worktree and profile. Do not install project hooks, share the profile with managed runs or bypass hook trust. Without that approval use the explicit skills.
+
+Put this command under each of `SessionStart`, `PostCompact`, `UserPromptSubmit` and `SubagentStart` in the private profile's `hooks.json`. For example, save the following as `command.json` outside the checkout and use the Claude `jq` example above with `PostCompact` added to its array and a **new** `hooks.json` destination. Codex uses a shell command, not Claude's argument array. Substitute fixed, trusted, shell-safe absolute paths and IDs only. On Windows use native paths, JSON-escaped backslashes and the `.exe` suffix. Never interpolate event data.
+
+```json
+{
+  "type": "command",
+  "command": "/opt/chaldea/target/release/chaldea-codex /work/example /private/global /private/machine /private/emissions example personal"
+}
+```
+
+Review all four definitions, executable and paths in `/hooks` before trusting them. Restart with a fresh conversation and verify all four are enabled, trusted and synchronous. A changed definition requires review again. To disable, stop using this profile. Missing, disabled or untrusted hooks mean **unverified** delivery; do not rely on partial registration. The private directory, serialization, journal recovery and input limits above apply here too.
+
+- A fork uses its own thread ID and supersedes inherited reminders. A resume reuses only that thread's journal. `SubagentStart` keys child restrictions by parent session and agent ID. Child submissions cannot change the parent's guidance. No hook reads a transcript, restores a role or grants permission.
+- `PostCompact` records context loss without sending instructions. `SessionStart` with source `compact` then refreshes guidance. Codex supplies a turn ID only on the first of these events. A replay or multiple losses with the same turn ID cannot be distinguished: the adapter warns rather than guessing. Use a fresh thread if that happens or a callback is missed. Turning guidance off retires it once; only a fresh thread removes old text.
+- Only `hookSpecificOutput.additionalContext` supplies instructions. `systemMessage` is a UI warning. This adapter reads preferences, not interactive overrides or assignments. It does not register, approve or enforce hooks.
+
+Windows qualification: Codex CLI 0.177.3, local `app-server` over stdio, isolated profile and loopback transport. Untrusted hooks were skipped. With the four exact definitions trusted, startup, repeated submissions, manual compaction and resume delivered one current section. A fork superseded inherited guidance, a change to `off` retired it once and a non-forking child received only its own restriction. A host that copies parent history can retain old text. Other versions, remote delivery, desktop clients and unattended workflows are unverified.
 
 ## State and ownership
 

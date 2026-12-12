@@ -259,4 +259,22 @@ theorem no_inherited_lock (copies : Nat) :
 example : closeFd ⟨2, true⟩ = ⟨1, true⟩ := by decide
 example : releaseGuard ⟨2, true⟩ = ⟨1, false⟩ := by decide
 
+-- Codex supplies a turn ID on PostCompact, not on SessionStart.
+-- A repeated loss token cannot authorize another restoration.
+def postCompact (j : Emission) (turn : Nat) : Option Emission :=
+  if turn ∈ j.seen then none else some (loss j turn)
+
+theorem post_restores_once (j : Emission) (turn : Nat) (m : Mode)
+    (fresh : turn ∉ j.seen) :
+    ∃ pending, postCompact j turn = some pending ∧
+      (emit pending (some m)).2 = true ∧
+      (emit (emit pending (some m)).1 (some m)).2 = false ∧
+      postCompact (emit pending (some m)).1 turn = none := by
+  refine ⟨loss j turn, ?_, compact_restores j turn m fresh, repeated_hook_silent _ _, ?_⟩
+  · simp [postCompact, fresh]
+  · simp [postCompact, emit, loss, fresh]
+
+example : postCompact ⟨some .auto, [2]⟩ 3 = some ⟨none, [3, 2]⟩ := by decide
+example : postCompact ⟨some .auto, [2]⟩ 2 = none := by decide
+
 end Chaldea.Settings

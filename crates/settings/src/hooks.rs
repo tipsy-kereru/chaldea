@@ -13,7 +13,12 @@ pub enum Event<'a> {
     Start,
     Resume,
     Compact(&'a str),
-    Submit { explicit: bool },
+    /// Codex splits context loss and the next opportunity to send guidance.
+    PostCompact(&'a str),
+    Restore,
+    Submit {
+        explicit: bool,
+    },
     Child,
 }
 
@@ -98,7 +103,10 @@ pub fn emit(
         Journal::decode(bytes, &identity)?
     } else {
         ensure!(
-            !matches!(event, Event::Submit { .. }),
+            !matches!(
+                event,
+                Event::Submit { .. } | Event::PostCompact(_) | Event::Restore
+            ),
             "missing session start"
         );
         Journal {
@@ -108,7 +116,10 @@ pub fn emit(
             compactions: BTreeSet::new(),
         }
     };
-    if let Event::Compact(id) = event {
+    if matches!(event, Event::Restore) {
+        ensure!(!journal.compactions.is_empty(), "missing compaction event");
+    }
+    if let Event::Compact(id) | Event::PostCompact(id) = event {
         ensure!(
             !id.trim().is_empty() && id.len() <= 256 && !id.chars().any(char::is_control),
             "ambiguous compact event"
@@ -126,7 +137,13 @@ pub fn emit(
             // Context loss persists even if loading the new preferences fails.
             let lost = journal.encode()?;
             lock.replace(original.as_deref(), &lost)?;
+            if matches!(event, Event::PostCompact(_)) {
+                return Ok(());
+            }
             original = Some(lost);
+        } else if matches!(event, Event::PostCompact(_)) {
+            // The host cannot distinguish a replay from two losses in one turn.
+            anyhow::bail!("ambiguous repeated compaction");
         }
     }
     let next = Session::start(identity)?

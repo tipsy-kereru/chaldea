@@ -38,14 +38,20 @@ impl Fixture {
         )
         .unwrap();
     }
-    fn call(&self, mut input: Value) -> Value {
+    fn call(&self, input: Value) -> Value {
+        self.invoke(env!("CARGO_BIN_EXE_chaldea-claude"), input)
+    }
+    fn codex(&self, input: Value) -> Value {
+        self.invoke(env!("CARGO_BIN_EXE_chaldea-codex"), input)
+    }
+    fn invoke(&self, binary: &str, mut input: Value) -> Value {
         if input.get("cwd").is_none() {
             input["cwd"] = json!(self.work);
         }
         if input.get("session_id").is_none() {
             input["session_id"] = json!("one");
         }
-        let mut child = Command::new(env!("CARGO_BIN_EXE_chaldea-claude"))
+        let mut child = Command::new(binary)
             .args([&self.work, &self.user, &self.host, &self.state])
             .args(["project", "profile"])
             .current_dir(&self.work)
@@ -275,6 +281,89 @@ fn compact_capacity_fences_instead_of_forgetting_earlier_ids() {
     assert!(context(&f.call(compact("0"))).starts_with("Chaldea auto"));
     unavailable(&f.call(compact("128")));
     unavailable(&f.call(submit()));
+}
+
+fn post(turn: &str) -> Value {
+    json!({"hook_event_name":"PostCompact","trigger":"manual","turn_id":turn})
+}
+
+fn codex_submit() -> Value {
+    let mut event = submit();
+    event["turn_id"] = json!("current");
+    event
+}
+
+#[test]
+fn codex_pairs_loss_with_next_context_without_replaying_or_touching_claude() {
+    let f = Fixture::new();
+    f.mode("supervised");
+    f.call(start("startup"));
+    unavailable(&f.codex(post("A")));
+    unavailable(&f.codex(start("compact")));
+    assert!(context(&f.codex(start("startup"))).starts_with("Chaldea supervised"));
+    unavailable(&f.codex(compact("not-a-codex-id")));
+    for turn in ["A", "B"] {
+        assert!(f.codex(post(turn)).is_null());
+        assert!(context(&f.codex(start("compact"))).starts_with("Chaldea supervised"));
+        assert!(f.codex(start("compact")).is_null());
+        assert!(f.codex(start("resume")).is_null());
+    }
+    unavailable(&f.codex(post("A")));
+    assert!(f.codex(start("compact")).is_null());
+    f.mode("off");
+    assert!(context(&f.codex(codex_submit())).starts_with("Retire"));
+    assert!(f.codex(codex_submit()).is_null());
+    assert!(context(&f.call(submit())).starts_with("Retire"));
+    unavailable(&f.call(post("C")));
+}
+
+#[test]
+fn codex_restores_after_repair_and_rejects_missing_or_wrong_event_metadata() {
+    let f = Fixture::new();
+    f.mode("auto");
+    f.codex(start("startup"));
+    unavailable(&f.codex(submit()));
+    unavailable(&f.codex(post("")));
+    let mut wrong = post("T");
+    wrong["trigger"] = json!("unknown");
+    unavailable(&f.codex(wrong));
+    assert!(f.codex(codex_submit()).is_null());
+    f.mode("broken");
+    let mut loss = post("T");
+    loss["trigger"] = json!("auto");
+    assert!(f.codex(loss).is_null());
+    unavailable(&f.codex(start("compact")));
+    f.mode("auto");
+    assert!(context(&f.codex(codex_submit())).starts_with("Chaldea auto"));
+    assert!(f.codex(start("compact")).is_null());
+}
+
+#[test]
+fn codex_child_prompts_and_forks_cannot_consume_parent_changes() {
+    let f = Fixture::new();
+    f.mode("supervised");
+    f.codex(start("startup"));
+    let mut child =
+        json!({"hook_event_name":"SubagentStart","turn_id":"T","agent_type":"coordinator"});
+    unavailable(&f.codex(child.clone()));
+    child["agent_id"] = json!("child");
+    assert!(context(&f.codex(child.clone())).starts_with("Chaldea child:"));
+    assert!(f.codex(child.clone()).is_null());
+    f.mode("auto");
+    child["hook_event_name"] = json!("UserPromptSubmit");
+    child["prompt"] = json!("chal:mode project off");
+    assert!(f.codex(child.clone()).is_null());
+    child.as_object_mut().unwrap().remove("agent_id");
+    unavailable(&f.codex(child));
+    let mut fork = start("fork");
+    fork["session_id"] = json!("fork");
+    assert!(context(&f.codex(fork.clone())).starts_with("Supersede"));
+    assert!(f.codex(fork).is_null());
+    let change = f.codex(codex_submit());
+    assert!(context(&change).contains("Chaldea auto"));
+    assert!(!context(&change).contains("fresh session"));
+    assert!(change["systemMessage"].is_string());
+    assert!(f.codex(codex_submit()).is_null());
 }
 
 #[test]
