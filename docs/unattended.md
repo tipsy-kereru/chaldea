@@ -77,7 +77,7 @@ An interrupted supervisor or uncertain child exit can leave a reservation (`role
 
 Each supervised DoD command owns an empty `dod-<worktree hash>` directory in the external state directory through confirmed exit and the disk check. `status` reports `verification_hold` while this marker blocks an otherwise ready run. A replacement manager waits even if the host has spare capacity. A crash may leave this marker without a live manager; apply the same exit confirmation and explicit cleanup approval as for a host reservation. Retry only after reconciling side effects.
 
-A worktree mutation during a command stops subsequent commands and counts as a failed check. Admission failures, including inability to create the marker, do not count as command failures. Another writer's edits during a denial are not attributed to DoD.
+A worktree mutation or unreadable disk audit after a command stops subsequent commands and counts as a failed check. Admission failures, including inability to create the marker, do not count as command failures. Another writer's edits during a denial are not attributed to DoD. After a successful worker receipt, recovery resumes verification of the reported revision, not a new worker. A failed final resource check leaves an already charged action prepared for retry.
 
 ## Host restart and OS service note
 

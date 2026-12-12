@@ -439,4 +439,26 @@ example : audit true true true 7 8 = .failure := by decide
 example : audit true true true 7 7 = .verified := by decide
 example : audit false false false 7 8 = .retry := by decide
 
+-- A dispatch transaction publishes the reservation only after final admission.
+inductive Stage where
+  | prepared | reserved | worker | verification | review
+  deriving DecidableEq
+
+def reserveTurn (approved : Bool) (turns : Nat) : Stage × Nat :=
+  (if approved then .reserved else .prepared, turns)
+
+theorem denied_keeps_preparation (turns : Nat) :
+    reserveTurn false turns = (.prepared, turns) := rfl
+
+-- The path check precedes the report receipt; recovery reads this single durable stage.
+def afterReceipt (audited reported : Bool) : Stage :=
+  if audited && reported then .verification else .worker
+
+theorem retry_requires_audit (a r : Bool) :
+    afterReceipt a r = .verification ↔ a ∧ r := by
+  cases a <;> cases r <;> decide
+
+example : afterReceipt true true ≠ .worker := by decide
+example : reserveTurn true 2 = (.reserved, 2) := by decide
+
 end Chaldea.Settings

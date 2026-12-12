@@ -881,27 +881,6 @@ impl StateStore {
         })
     }
 
-    pub(crate) fn begin_verification(
-        &self,
-        id: &str,
-        epoch: i64,
-        tid: i64,
-        rev: &str,
-    ) -> Result<()> {
-        self.mutate(id, Some(epoch), |conn, run| {
-            ensure!(launch_allowed(&run), "Run stopped before verification");
-            ensure!(
-                conn.execute(
-                    "UPDATE tasks SET pre_block_status='verification'
-                WHERE run_id=? AND task_id=? AND status='ready' AND reported_rev=?",
-                    (id, tid, rev)
-                )? == 1,
-                "Missing reported candidate for verification"
-            );
-            Ok(())
-        })
-    }
-
     pub(crate) fn launch_dod(
         &self,
         id: &str,
@@ -915,7 +894,9 @@ impl StateStore {
             ensure!(launch_allowed(&run), "Run stopped before DoD");
             let current = task(conn, id, tid)?;
             ensure!(
-                current.status == TaskStatus::Ready && current.reported_rev.as_deref() == Some(rev),
+                current.status == TaskStatus::Ready
+                    && current.pre_block_status.as_deref() == Some("verification")
+                    && current.reported_rev.as_deref() == Some(rev),
                 "Reported candidate changed before DoD"
             );
             ensure!(
@@ -968,10 +949,12 @@ impl StateStore {
             effort,
             report_path,
             "dispatched",
+            || Ok(()),
         )
+        .map(|(records, ())| records)
     }
 
-    pub(crate) fn reserve_action(
+    pub(crate) fn reserve_action<T>(
         &self,
         run_id: &str,
         epoch: i64,
@@ -979,7 +962,8 @@ impl StateStore {
         role: &str,
         binding: &crate::adapters::RoleBinding,
         report_path: Option<&str>,
-    ) -> Result<(OutboxRecord, AttemptRecord)> {
+        observe: impl FnOnce() -> Result<T>,
+    ) -> Result<((OutboxRecord, AttemptRecord), T)> {
         self.begin_attempt(
             run_id,
             epoch,
@@ -990,10 +974,11 @@ impl StateStore {
             &binding.effort,
             report_path,
             "reserved",
+            observe,
         )
     }
 
-    fn begin_attempt(
+    fn begin_attempt<T>(
         &self,
         run_id: &str,
         epoch: i64,
@@ -1004,7 +989,8 @@ impl StateStore {
         effort: &str,
         report_path: Option<&str>,
         status: &str,
-    ) -> Result<(OutboxRecord, AttemptRecord)> {
+        observe: impl FnOnce() -> Result<T>,
+    ) -> Result<((OutboxRecord, AttemptRecord), T)> {
         self.mutate(run_id, Some(epoch), |conn, run| {
             ensure!(matches!(run.status, RunStatus::Active | RunStatus::BudgetExhausted),
                 InvariantViolationError(format!("Cannot dispatch in run status {}", run.status)));
@@ -1048,7 +1034,8 @@ impl StateStore {
             conn.execute("UPDATE outbox_actions SET status=?,attempt_id=?,updated_at=? WHERE run_id=? AND action_id=?",
                 (act.status,attempt_id,&act.updated_at,run_id,action_id))?;
             trace(conn, &run, "manager", "dispatchAction", json!({"epoch":epoch,"actionId":action_id,"attempt":attempt_id}))?;
-            Ok((act, attempt))
+            // A definitive resource denial rolls back the reservation, not the paid preparation.
+            Ok(((act, attempt), observe()?))
         })
     }
 
@@ -1761,8 +1748,17 @@ fn apply_delivery(
             let rev = options.rev.ok_or_else(|| {
                 InvariantViolationError("workerExited requires attempt_id and rev".into())
             })?;
-            conn.execute("UPDATE tasks SET status='ready',reported_rev=? WHERE run_id=? AND task_id=? AND status='running'",
-                (options.reported.then_some(rev),id,tid))?;
+            // The supervisor audits paths before this receipt, including during recovery.
+            conn.execute(
+                "UPDATE tasks SET status='ready',reported_rev=?,pre_block_status=?
+                WHERE run_id=? AND task_id=? AND status='running'",
+                (
+                    options.reported.then_some(rev),
+                    options.reported.then_some("verification"),
+                    id,
+                    tid,
+                ),
+            )?;
             attempt_outcome = Some(if options.reported {
                 "succeeded"
             } else {

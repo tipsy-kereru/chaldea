@@ -555,11 +555,19 @@ pub(crate) fn run_guarded_dod(
         let output = execute(root, command, timeout, &mut permit, &mut launch)?;
         // Audit before another cooperating writer can acquire this worktree.
         if let Some(rev) = candidate {
-            let post = snapshot_worktree(root)?;
-            if !post.git_ok || post.rev_id != rev {
+            let failure = match snapshot_worktree(root) {
+                Ok(post) if !post.git_ok => Some("dod-audit-failed"),
+                Ok(post) if post.rev_id != rev => Some("dod-mutated-worktree"),
+                Ok(_) => None,
+                Err(error) => {
+                    eprintln!("Post-command worktree audit failed: {error}");
+                    Some("dod-audit-failed")
+                }
+            };
+            if let Some(reason) = failure {
                 return Ok(DodResult {
                     passed: false,
-                    failure_sig: Some("dod-mutated-worktree".into()),
+                    failure_sig: Some(reason.into()),
                     results,
                 });
             }

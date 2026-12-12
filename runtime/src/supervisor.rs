@@ -224,8 +224,6 @@ impl<'a> UnattendedSupervisor<'a> {
                     let task = self.store.get_task(run_id, tid)?;
                     let mut gate = TaskGate::new(self.store, epoch, &task, "worker");
                     gate.attempt_id = id;
-                    gate.worker_exited(&after.rev_id, reported)?;
-                    notes.push(format!("Confirmed prior writer attempt {id} exited ({}, report_matched={}); cleared writer lock", exit.reason, flag(reported)));
                     progressed = true;
 
                     // Recovery has no live baseline. Audit the entire delta, including commits.
@@ -240,12 +238,15 @@ impl<'a> UnattendedSupervisor<'a> {
                         diff_check_ok: true,
                         diff_stat: String::new(),
                     };
-                    gate.attempt_id = 0;
-                    if gate.audit_paths(root, &before, &after, true)?.is_none()
-                        && reported
-                        && !scheduler.held_task_ids(run_id)?.contains(&tid)
-                    {
-                        notes.push(gate.verify_and_enqueue_review(root, &after, stable)?);
+                    if let Some(note) = gate.audit_paths(root, &before, &after, true)? {
+                        notes.push(note);
+                    } else {
+                        gate.worker_exited(&after.rev_id, reported)?;
+                        notes.push(format!("Confirmed prior writer attempt {id} exited ({}, report_matched={}); cleared writer lock", exit.reason, flag(reported)));
+                        gate.attempt_id = 0;
+                        if reported && !scheduler.held_task_ids(run_id)?.contains(&tid) {
+                            notes.push(gate.verify_and_enqueue_review(root, &after, stable)?);
+                        }
                     }
                 } else {
                     notes.push(format!(
@@ -397,9 +398,15 @@ impl<'a> UnattendedSupervisor<'a> {
         let mut gate = TaskGate::new(store, epoch, &task, role);
         // Reserve before observing: a whole competing turn could otherwise fit between
         // the baseline and dispatch, attributing its writes to this attempt.
-        let (action, attempt) = gate.dispatch(action.action_id, binding)?;
+        let ((action, attempt), baseline) = gate.dispatch(action.action_id, binding, || {
+            let baseline = snapshot_worktree(root);
+            let (_, fresh) = preferences(store, run)?;
+            ensure!(fresh == limits, "Resource limits changed before launch");
+            permit.check(fresh.as_ref())?;
+            Ok(baseline)
+        })?;
         gate.attempt_id = attempt.attempt_id;
-        let before = match snapshot_worktree(root) {
+        let before = match baseline {
             Ok(before) if before.git_ok => before,
             failed => {
                 let reason = match failed {
@@ -428,14 +435,6 @@ impl<'a> UnattendedSupervisor<'a> {
             Sha256::digest(run_id.as_bytes()), action.action_id, attempt.attempt_id,
             task.review_round + i64::from(role == "reviewer"), before.rev_id
         );
-        if let Err(error) = preferences(store, run).and_then(|(_, fresh)| {
-            ensure!(fresh == limits, "Resource limits changed before launch");
-            permit.check(fresh.as_ref())
-        }) {
-            store.abort_launch(&attempt, epoch, "host_resources", &error.to_string())?;
-            notes.push("Host requirements changed before launch".into());
-            return Ok(true);
-        }
         let Some(result) =
             gate.execute(&action, &attempt, binding, adapter, &assignment, permit)?
         else {
@@ -640,7 +639,12 @@ impl<'a> TaskGate<'a> {
         Ok(Some((binding, adapter.as_mut())))
     }
 
-    fn dispatch(&self, id: i64, binding: &RoleBinding) -> Result<(OutboxRecord, AttemptRecord)> {
+    fn dispatch<T>(
+        &self,
+        id: i64,
+        binding: &RoleBinding,
+        observe: impl FnOnce() -> Result<T>,
+    ) -> Result<((OutboxRecord, AttemptRecord), T)> {
         let store = self.store;
         let run_id = &self.task.run_id;
         let tid = self.task.task_id;
@@ -657,7 +661,15 @@ impl<'a> TaskGate<'a> {
             .as_ref()
             .map(|p| p.to_str().context("Invalid report path"))
             .transpose()?;
-        store.reserve_action(run_id, self.epoch, id, self.role, binding, report_path)
+        store.reserve_action(
+            run_id,
+            self.epoch,
+            id,
+            self.role,
+            binding,
+            report_path,
+            observe,
+        )
     }
 
     fn execute(
@@ -988,9 +1000,6 @@ impl<'a> TaskGate<'a> {
         }
         let task = self.store.get_task(&self.task.run_id, tid)?;
         let gate = TaskGate::new(self.store, self.epoch, &task, "worker");
-        if let Some(note) = gate.audit_paths(root, before, &after, false)? {
-            return Ok(note);
-        }
         gate.verify_and_enqueue_review(root, &after, stable)
     }
 
@@ -1025,16 +1034,14 @@ impl<'a> TaskGate<'a> {
                 flag(escalated)
             ));
         }
-        self.store.begin_verification(
-            &self.task.run_id,
-            self.epoch,
-            self.task.task_id,
-            &after.rev_id,
-        )?;
+        let run = self.store.get_run(&self.task.run_id)?;
+        ensure!(
+            run.owner_epoch == self.epoch && crate::store::launch_allowed(&run),
+            "Run stopped before verification"
+        );
         if !self.requirements_met(&after.rev_id)? {
             return Ok("Settings blocked DoD".into());
         }
-        let run = self.store.get_run(&self.task.run_id)?;
         let dod = run_guarded_dod(
             root,
             &self.task.dod_commands,
@@ -1620,7 +1627,6 @@ mod tests {
                 gate.worker_exited(&disk.rev_id, true)?;
                 gate.attempt_id = 0;
                 if scenario == "concurrent" {
-                    f.store.begin_verification(scenario, 1, 1, &disk.rev_id)?;
                     f.start("writer", &[calc_task()], 2, 2.0)?;
                     let writer = f.interrupted_worker("writer", None)?;
                     let path = f.repo.join("calc.rs");
@@ -1673,6 +1679,54 @@ mod tests {
     }
 
     #[test]
+    fn takeover_after_worker_ack_preserves_the_paid_review_turn() -> Result<()> {
+        let f = Fixture::new()?;
+        let id = "receipt";
+        f.start(id, &[calc_task()], 2, 2.0)?;
+        let attempt = f.interrupted_worker(id, None)?;
+        f.store
+            .reconcile_action(id, 1, attempt.action_id, Some(true), 0.0)?;
+        let task = f.store.get_task(id, 1)?;
+        let mut gate = TaskGate::new(&f.store, 1, &task, "worker");
+        gate.attempt_id = attempt.attempt_id;
+        let before = snapshot_worktree(&f.repo)?;
+        fs::write(
+            f.repo.join("calc.rs"),
+            "pub const fn add(a:i32,b:i32)->i32 {a+b}\n",
+        )?;
+        let after = snapshot_worktree(&f.repo)?;
+        assert!(gate.audit_paths(&f.repo, &before, &after, false)?.is_none());
+        gate.worker_exited(&after.rev_id, true)?;
+        let mut sup = f.supervisor(
+            policy(),
+            [
+                script("claude", |_| panic!("duplicate worker")),
+                script("codex", pass),
+            ],
+        );
+        let epoch = sup.resume_and_reconcile(id, "takeover")?.epoch;
+        sup.step_once(id, epoch)?;
+        assert!(f._dir.path().join("calc.rmeta").is_file());
+        let action = f.store.list_outbox(id)?.pop().unwrap();
+        assert_eq!(action.kind, ActionKind::ReviewerTurn);
+        let task = f.store.get_task(id, 1)?;
+        let gate = TaskGate::new(&f.store, epoch, &task, "reviewer");
+        let err = gate
+            .dispatch(action.action_id, &policy().reviewer, || -> Result<()> {
+                anyhow::bail!("memory below floor")
+            })
+            .unwrap_err();
+        assert_eq!(err.to_string(), "memory below floor");
+        assert_eq!(f.store.list_attempts(id)?.len(), 1);
+        assert_eq!(f.store.list_outbox(id)?[1].status, OutboxStatus::Prepared);
+        sup.run_until_idle(id, epoch, 3)?;
+        let run = f.store.get_run(id)?;
+        assert_eq!((run.status, run.turns_used), (RunStatus::Completed, 2));
+        assert_eq!(f.store.get_task(id, 1)?.pass_rev, Some(after.rev_id));
+        f.review(id)
+    }
+
+    #[test]
     fn stop_during_dod_admission_fences_spawn() -> Result<()> {
         for stop in ["cancel", "takeover"] {
             let f = Fixture::new()?;
@@ -1685,7 +1739,6 @@ mod tests {
             gate.attempt_id = attempt.attempt_id;
             let rev = snapshot_worktree(&f.repo)?.rev_id;
             gate.worker_exited(&rev, true)?;
-            f.store.begin_verification(stop, 1, 1, &rev)?;
             let commands = [vec!["git".into(), "init".into(), "../unauthorized".into()]];
             let result = run_guarded_dod(
                 &f.repo,
@@ -1744,7 +1797,6 @@ mod tests {
         let mut gate = TaskGate::new(&f.store, 1, &task, "worker");
         gate.attempt_id = attempt.attempt_id;
         gate.worker_exited(&rev, true)?;
-        f.store.begin_verification(id, 1, 1, &rev)?;
         let (_, limits) = preferences(&f.store, &run)?;
         let mut permit = Permit::reserve(limits.as_ref(), "dod")?;
         let mut command = git_command();
@@ -2677,7 +2729,8 @@ mod tests {
                 };
                 let task = f.store.get_task(id, 1)?;
                 let mut gate = TaskGate::new(&f.store, 1, &task, role);
-                let (action, attempt) = gate.dispatch(action.action_id, &binding)?;
+                let ((action, attempt), ()) =
+                    gate.dispatch(action.action_id, &binding, || Ok(()))?;
                 gate.attempt_id = attempt.attempt_id;
                 assert!(!sup.step_once("other", 1)?.progressed);
                 if stop.starts_with("startup-") {
@@ -3018,6 +3071,30 @@ mod tests {
         );
         assert_eq!(f.store.get_run(id)?.turns_used, 1);
         Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unsafe_dod_output_counts_as_failed_audit_not_admission() -> Result<()> {
+        let f = Fixture::new()?;
+        let id = "dod-audit";
+        let mut spec = task(1, "calc.rs");
+        spec.dod_commands = vec![
+            vec!["sh".into(), "-c".into(), "touch 'a:b'; exit 1".into()],
+            vec!["git".into(), "init".into(), "../must-not-run".into()],
+        ];
+        f.start(id, &[spec], 4, 2.0)?;
+        let mut sup = f.supervisor(policy(), [script("claude", fix)]);
+        for count in 1..=3 {
+            sup.step_once(id, 1)?;
+            let task = f.store.get_task(id, 1)?;
+            assert_eq!(task.last_failure_sig.as_deref(), Some("dod-audit-failed"));
+            assert_eq!(task.consecutive_failures, count);
+            assert!(!f._dir.path().join("must-not-run").exists());
+            fs::remove_file(f.repo.join("a:b"))?;
+        }
+        f.decision(id, "new_scope_decision")?;
+        f.review(id)
     }
 
     #[test]

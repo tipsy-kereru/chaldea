@@ -244,8 +244,15 @@ fn execute_stdin_timeout_stale_epoch_prespawn_and_reconcile() -> Result<()> {
         let a = store
             .schedule_action(id, 1, 1, ActionKind::WorkerTurn, None, None)?
             .unwrap();
-        let (action, attempt) =
-            store.reserve_action(id, 1, a.action_id, "worker", &RoleBinding::default(), None)?;
+        let ((action, attempt), ()) = store.reserve_action(
+            id,
+            1,
+            a.action_id,
+            "worker",
+            &RoleBinding::default(),
+            None,
+            || Ok(()),
+        )?;
         let request = TurnRequest {
             run: &store.get_run(id)?,
             action: &action,
