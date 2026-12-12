@@ -679,7 +679,10 @@ impl StateStore {
         })
     }
 
-    pub(crate) fn settings(&self, run: &RunRecord) -> Result<Option<chaldea_settings::Resolved>> {
+    pub(crate) fn settings(
+        &self,
+        run: &RunRecord,
+    ) -> Result<Option<(PathBuf, chaldea_settings::Resolved)>> {
         let conn = self.connect()?;
         // Existing pre-settings stores can be opened without a schema migration.
         if !conn.query_row(
@@ -712,7 +715,10 @@ impl StateStore {
             host: &host,
             project: Some(project),
         })?;
-        Ok(Some(snapshot.effective(&Document::empty(Scope::Session))?))
+        Ok(Some((
+            host,
+            snapshot.effective(&Document::empty(Scope::Session))?,
+        )))
     }
 
     pub fn create_run(

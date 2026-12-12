@@ -373,4 +373,21 @@ example : ¬ separated [some 1, some 2, some 3] (some 2) := by
   have := ok (some 2) (by simp)
   contradiction
 
+-- One serialized admission, counting unresolved owners as occupied slots.
+def admit (roleCount heavyCount roleCap heavyCap floor : Nat) (available : Option Nat) : Bool :=
+  match available with
+  | none => false
+  | some free => decide (roleCount < roleCap ∧ heavyCount < heavyCap ∧ floor ≤ free)
+
+theorem admitted_bounds (r h rc hc floor : Nat) (m : Option Nat)
+    (ok : admit r h rc hc floor m = true) :
+    r + 1 ≤ rc ∧ h + 1 ≤ hc ∧ ∃ free, m = some free ∧ floor ≤ free := by
+  cases m <;> simp_all [admit] <;> omega
+
+theorem no_overbooking (r cap floor free : Nat) :
+    admit r cap (r+1) cap floor (some free) = false := by simp [admit]
+
+example : admit 1 1 2 2 4096 (some 4096) = true := by decide
+example : admit 0 0 2 1 4096 none = false := by decide
+
 end Chaldea.Settings

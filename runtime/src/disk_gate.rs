@@ -465,7 +465,12 @@ fn signature(res: &CommandRunResult) -> String {
     format!("{:x}", Sha256::digest(raw))[..16].into()
 }
 
-fn execute(root: &Path, cmd: &[String], timeout: Duration) -> io::Result<Output> {
+fn execute(
+    root: &Path,
+    cmd: &[String],
+    timeout: Duration,
+    permit: &mut crate::resources::Permit,
+) -> io::Result<Output> {
     // File captures cannot deadlock a child with full pipes or be held open by grandchildren.
     use std::io::{Read, Seek};
     let mut out = tempfile::tempfile()?;
@@ -477,15 +482,18 @@ fn execute(root: &Path, cmd: &[String], timeout: Duration) -> io::Result<Output>
         .stdout(out.try_clone()?)
         .stderr(err.try_clone()?)
         .spawn()?;
+    permit.started();
     let status = match child.wait_timeout(timeout) {
         Ok(Some(status)) => status,
         other => {
             let _ = child.kill();
             child.wait()?;
+            permit.finished();
             other?;
             return Err(io::Error::new(ErrorKind::TimedOut, "DoD command timed out"));
         }
     };
+    permit.finished();
     let capture = |file: &mut File| -> io::Result<Vec<u8>> {
         file.rewind()?;
         let mut bytes = Vec::new();
@@ -504,6 +512,17 @@ pub fn run_dod_commands(
     commands: &[Vec<String>],
     timeout: Duration,
 ) -> Result<DodResult> {
+    run_guarded_dod(root, commands, timeout, || {
+        Ok(crate::resources::Permit::default())
+    })
+}
+
+pub(crate) fn run_guarded_dod(
+    root: &Path,
+    commands: &[Vec<String>],
+    timeout: Duration,
+    mut reserve: impl FnMut() -> Result<crate::resources::Permit>,
+) -> Result<DodResult> {
     let mut results = Vec::new();
     for command in commands {
         if command.is_empty() {
@@ -513,7 +532,7 @@ pub fn run_dod_commands(
                 results,
             });
         }
-        let (exit_code, stdout, stderr) = match execute(root, command, timeout) {
+        let (exit_code, stdout, stderr) = match execute(root, command, timeout, &mut reserve()?) {
             Ok(o) => (
                 exit_code(o.status),
                 String::from_utf8_lossy(&o.stdout).into_owned(),

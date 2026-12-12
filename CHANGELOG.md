@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.22.0 - 2026-12-13
+
+- Enforce shared host and project resource limits for opted-in unattended turns and DoD commands. Unconfirmed exits retain their reservations until reconciled.
+
 ## 0.21.0 - 2026-12-13
 
 - Bind optional trusted preferences to an unattended run. Preserve role and budget across preference changes, reject stale review candidates and suppress competing interactive guidance in managed children.

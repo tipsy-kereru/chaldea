@@ -1,11 +1,12 @@
 //! Single-host unattended turns, restart reconciliation and independent review.
 use crate::adapters::{HarnessAdapter, RoleBinding, RuntimePolicy, TurnRequest, TurnResult};
 use crate::disk_gate::{
-    check_allowed_paths, run_dod_commands, snapshot_worktree, verify_two_stable_observations,
+    check_allowed_paths, run_guarded_dod, snapshot_worktree, verify_two_stable_observations,
     WorktreeSnapshot,
 };
 use crate::models::*;
 use crate::process_fence::verify_process_exited;
+use crate::resources::{Limits, Permit};
 use crate::scheduler::Scheduler;
 use crate::store::{validate_state_dir, StateStore, MAX_REVIEW_ROUNDS};
 use anyhow::{ensure, Context, Result};
@@ -35,10 +36,11 @@ pub struct UnattendedSupervisor<'a> {
 
 // This runtime enforces its own gates. Never present an additional requirement
 // as satisfied just because it was included in a prompt.
-fn preferences(store: &StateStore, run: &RunRecord) -> Result<String> {
-    let Some(view) = store.settings(run)? else {
-        return Ok(String::new());
+fn preferences(store: &StateStore, run: &RunRecord) -> Result<(String, Option<Limits>)> {
+    let Some((host, mut view)) = store.settings(run)? else {
+        return Ok((String::new(), None));
     };
+    let limits = Limits::take(host, &mut view);
     let mut text = String::new();
     for (key, item) in view {
         match key {
@@ -58,7 +60,7 @@ fn preferences(store: &StateStore, run: &RunRecord) -> Result<String> {
             _ => anyhow::bail!("Unattended runtime cannot enforce {key}"),
         }
     }
-    Ok(text)
+    Ok((text, Some(limits)))
 }
 
 fn terminal(status: &str) -> bool {
@@ -349,7 +351,8 @@ impl<'a> UnattendedSupervisor<'a> {
             )
         };
         let gate = TaskGate::new(store, epoch, &task, role);
-        let prefs = preferences(store, run)?;
+        let (prefs, limits) = preferences(store, run)?;
+        let permit = Permit::reserve(limits.as_ref(), role)?;
         let binding = if switched { fallback } else { Some(primary) };
         let Some((binding, adapter)) = gate.preflight(root, binding, &mut self.adapters)? else {
             notes.push(if prepared.is_some() {
@@ -411,7 +414,17 @@ impl<'a> UnattendedSupervisor<'a> {
             Sha256::digest(run_id.as_bytes()), action.action_id, attempt.attempt_id,
             task.review_round + i64::from(role == "reviewer"), before.rev_id
         );
-        let Some(result) = gate.execute(&action, &attempt, binding, adapter, &assignment)? else {
+        if let Err(error) = preferences(store, run).and_then(|(_, fresh)| {
+            ensure!(fresh == limits, "Resource limits changed before launch");
+            permit.check(fresh.as_ref())
+        }) {
+            store.abort_launch(&attempt, epoch, "host_resources", &error.to_string())?;
+            notes.push("Host requirements changed before launch".into());
+            return Ok(true);
+        }
+        let Some(result) =
+            gate.execute(&action, &attempt, binding, adapter, &assignment, permit)?
+        else {
             notes.push("Turn stopped; prompt delivery unconfirmed".into());
             return Ok(true);
         };
@@ -640,6 +653,7 @@ impl<'a> TaskGate<'a> {
         binding: &RoleBinding,
         adapter: &mut dyn HarnessAdapter,
         assignment: &str,
+        mut permit: Permit,
     ) -> Result<Option<TurnResult>> {
         let store = self.store;
         let run_id = &self.task.run_id;
@@ -718,6 +732,7 @@ impl<'a> TaskGate<'a> {
             assignment: Some(assignment),
         };
         // A resume ID is input, not durable evidence of a successfully started session.
+        permit.started();
         let result = adapter.execute_supervised(request, store, &mut |pid, marker, _| {
             store.authorize_prompt(attempt, self.epoch, pid, marker)
         });
@@ -732,11 +747,19 @@ impl<'a> TaskGate<'a> {
                     "launch_interrupted",
                     &err.to_string(),
                 )? {
+                    permit.finished();
                     return Ok(None);
                 }
                 return Err(err);
             }
         };
+        if result.exit_code.is_some()
+            || (result.pid.is_some()
+                && verify_process_exited(result.pid, result.pid_start_time.as_deref())
+                    .confirmed_exited)
+        {
+            permit.finished();
+        }
         let returned = result.session_id.as_deref().filter(|sid| !sid.is_empty());
         if result.status == "completed"
             && ((shared_review && returned.is_none())
@@ -991,7 +1014,27 @@ impl<'a> TaskGate<'a> {
         if !self.requirements_met()? {
             return Ok("Settings blocked DoD".into());
         }
-        let dod = run_dod_commands(root, &self.task.dod_commands, Duration::from_secs(300))?;
+        let run = self.store.get_run(&self.task.run_id)?;
+        let dod = run_guarded_dod(
+            root,
+            &self.task.dod_commands,
+            Duration::from_secs(300),
+            || {
+                let (_, limits) = preferences(self.store, &run)?;
+                Permit::reserve(limits.as_ref(), "dod")
+            },
+        );
+        let dod = match dod {
+            Ok(dod) => dod,
+            Err(error) => {
+                self.block(
+                    "host_resources",
+                    &format!("task:{}", self.task.task_id),
+                    &error.to_string(),
+                )?;
+                return Ok("Host requirements blocked DoD".into());
+            }
+        };
         if !dod.passed {
             let sig = dod.failure_sig.as_deref();
             let (count, escalated) =
@@ -1408,6 +1451,77 @@ mod tests {
             exit_code: Some(1),
             ..Default::default()
         })
+    }
+
+    #[test]
+    fn host_and_project_limits_block_before_charge_then_allow_dod_and_review() -> Result<()> {
+        let f = Fixture::new()?;
+        let host = f._dir.path().join("host");
+        let global = f._dir.path().join("global");
+        fs::create_dir(&host)?;
+        fs::create_dir(&global)?;
+        let id = "resources";
+        let config = host.join("host.json");
+        fs::write(
+            &config,
+            r#"{"version":1,"max_workers":2,"max_heavy_jobs":2}"#,
+        )?;
+        fs::write(
+            f.repo.join(".chaldea-settings.json"),
+            r#"{"version":1,"max_workers":1,"min_free_memory_mib":1}"#,
+        )?;
+        let run = f.store.create_run(
+            id,
+            &f.repo,
+            &f.repo,
+            &snapshot_worktree(&f.repo)?.rev_id,
+            &[calc_task()],
+            2,
+            2.0,
+            "sup",
+            Some((&global, &host)),
+        )?;
+        let mut sup = f.supervisor(policy(), [script("claude", fix), script("codex", pass)]);
+        let (_, limits) = preferences(&f.store, &run)?;
+        let occupied = Permit::reserve(limits.as_ref(), "worker")?;
+        let denied = sup.step_once(id, 1).unwrap_err();
+        assert!(denied.to_string().contains("worker slot"), "{denied}");
+        drop(occupied);
+        fs::write(
+            &config,
+            r#"{"version":1,"min_build_memory_mib":4294967295}"#,
+        )?;
+        let denied = sup.step_once(id, 1).unwrap_err();
+        assert!(denied.to_string().contains("memory"), "{denied}");
+        assert_eq!(f.store.get_run(id)?.turns_used, 0);
+        assert!(f.store.list_attempts(id)?.is_empty());
+        fs::write(&config, r#"{"version":1,"max_heavy_jobs":1}"#)?;
+        sup.run_until_idle(id, 1, 4)?;
+        assert_eq!(f.store.get_run(id)?.status, RunStatus::Completed);
+        assert_eq!(f.store.get_run(id)?.turns_used, 2);
+        f.review(id)
+    }
+
+    #[test]
+    fn each_dod_command_needs_fresh_capacity() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let host = dir.path().join("host");
+        fs::create_dir(&host)?;
+        let mut view = chaldea_settings::Resolved::new();
+        let limits = Limits::take(host, &mut view);
+        let commands = vec![
+            vec!["git".into(), "--version".into()],
+            vec!["git".into(), "init".into()],
+        ];
+        let mut count = 0;
+        let result = run_guarded_dod(dir.path(), &commands, Duration::from_secs(5), || {
+            count += 1;
+            ensure!(count == 1, "capacity unavailable");
+            Permit::reserve(Some(&limits), "dod")
+        });
+        assert_eq!(result.unwrap_err().to_string(), "capacity unavailable");
+        assert!(!dir.path().join(".git").exists());
+        Ok(())
     }
 
     #[test]
@@ -2437,7 +2551,14 @@ mod tests {
                 }
                 let mut adapter = script("unused", pass);
                 assert!(gate
-                    .execute(&action, &attempt, &binding, &mut adapter, "cancelled")?
+                    .execute(
+                        &action,
+                        &attempt,
+                        &binding,
+                        &mut adapter,
+                        "cancelled",
+                        Permit::default()
+                    )?
                     .is_none());
                 assert_eq!(adapter.calls.get(), 0);
                 assert!(f
