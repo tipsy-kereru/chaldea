@@ -97,6 +97,8 @@ All three events are required. Use the same settings roots as OMP/Pi and an exis
 - Submitted turns re-read settings. A leading `chal:` or `/chal:` can request manual guidance but never changes a setting. A change supersedes previous guidance; turning it off retires it once. Start a fresh conversation to remove earlier reminders completely. Warnings use `systemMessage`, not model instructions.
 - Journals contain identity and emission bookkeeping, not prompt content, secrets or approval. They record stdout, **not** provider receipt. A missing start, corrupt journal, interrupted output or unsupported payload makes guidance unavailable. Stop dependent actions, preserve the journal and its backups, and reconcile the actual context; if uncertain use a new session ID. Do not delete a live journal to retry. Claude may continue without optional guidance; no hook enforces a gate.
 
+Hook input is limited to 1 MiB. After 128 distinct compactions, use a new session: further context loss fences the old journal rather than forgetting earlier event IDs. A temporary settings error during compaction does not erase the need to restore guidance after repair.
+
 Windows qualification: Claude Code 2.1.332, `--restricted --strict-mcp-config` with an isolated trusted worktree, private launch settings and a loopback-only observer. Startup, submitted changes, `SubagentStart`, `/compact`, `--continue` and `/clear` reached the native hooks. Only child guidance reached the test subagent. Remote models, other versions, other platforms and dispatch enforcement are unverified.
 
 ## State and ownership

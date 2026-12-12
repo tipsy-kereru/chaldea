@@ -161,6 +161,85 @@ fn bad_input_never_falls_back_to_a_new_session_or_discloses_text() {
     assert!(!bad.to_string().contains("malformed-private-marker"));
 }
 
+fn compact(id: &str) -> Value {
+    json!({"hook_event_name":"SessionStart","source":"compact","prompt_id":id})
+}
+
+#[test]
+fn compact_with_unreadable_preferences_restores_once_after_repair() {
+    let f = Fixture::new();
+    f.mode("auto");
+    f.call(start("startup"));
+    f.mode("bad");
+    unavailable(&f.call(compact("A")));
+    f.mode("auto");
+    assert!(context(&f.call(submit())).starts_with("Chaldea auto"));
+    assert!(f.call(start("resume")).is_null());
+    assert!(f.call(compact("A")).is_null());
+}
+
+#[test]
+fn delayed_compaction_replay_neither_repeats_nor_hides_retirement() {
+    let f = Fixture::new();
+    f.mode("auto");
+    f.call(start("startup"));
+    for id in ["A", "B"] {
+        assert!(context(&f.call(compact(id))).starts_with("Chaldea auto"));
+    }
+    assert!(f.call(compact("A")).is_null());
+    f.mode("off");
+    assert!(context(&f.call(compact("A"))).starts_with("Retire"));
+    assert!(f.call(submit()).is_null());
+}
+
+#[test]
+fn oversized_submit_is_not_accepted_or_truncated() {
+    let f = Fixture::new();
+    f.mode("auto");
+    f.call(start("startup"));
+    let mut input = json!({"cwd": f.work, "session_id":"one", "hook_event_name":"UserPromptSubmit","prompt":""});
+    let length = 1024 * 1024 - input.to_string().len();
+    input["prompt"] = json!("x".repeat(length));
+    assert!(f.call(input.clone()).is_null());
+    input["prompt"] = json!("x".repeat(length + 1));
+    unavailable(&f.call(input));
+    assert!(f.call(submit()).is_null());
+}
+
+#[test]
+fn compact_capacity_fences_instead_of_forgetting_earlier_ids() {
+    let f = Fixture::new();
+    f.mode("off");
+    let id = Identity {
+        project: "project".into(),
+        worktree: f.work.clone(),
+        harness: "claude".into(),
+        profile: "profile".into(),
+        native_session: "one".into(),
+        branch: "native".into(),
+        subject: Subject::Conversation,
+    };
+    let roots = Roots {
+        project: Some(&f.work),
+        global: &f.user,
+        host: &f.host,
+    };
+    for index in 0..128 {
+        emit(
+            id.clone(),
+            roots,
+            &f.state,
+            Event::Compact(&index.to_string()),
+            |_, _| panic!("off"),
+        )
+        .unwrap();
+    }
+    f.mode("auto");
+    assert!(context(&f.call(compact("0"))).starts_with("Chaldea auto"));
+    unavailable(&f.call(compact("128")));
+    unavailable(&f.call(submit()));
+}
+
 #[test]
 fn interrupted_output_is_fenced_instead_of_blindly_replayed() {
     let f = Fixture::new();

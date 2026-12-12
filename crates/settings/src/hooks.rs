@@ -4,6 +4,8 @@ use crate::session::{replacement, Guidance, Identity, Session, Subject, RETIREME
 use crate::{storage, Roots};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 #[derive(Clone, Copy)]
@@ -27,7 +29,7 @@ struct Journal {
     version: u8,
     identity: Identity,
     emitted: Option<Section>,
-    compact: Option<String>,
+    compactions: BTreeSet<String>,
 }
 
 /// Use a dedicated private directory outside worktrees and preferences. Only
@@ -48,7 +50,7 @@ pub fn emit(
         .private_path(state)?
         .with_extension("emission.json");
     let lock = storage::lock(&path)?;
-    let original = storage::read(&path)?;
+    let mut original = storage::read(&path)?;
     let mut journal = if let Some(bytes) = &original {
         let saved: Journal =
             serde_json::from_slice(bytes).context("invalid or pending emission")?;
@@ -68,7 +70,7 @@ pub fn emit(
             version: 1,
             identity: identity.clone(),
             emitted: None,
-            compact: None,
+            compactions: BTreeSet::new(),
         }
     };
     if let Event::Compact(id) = event {
@@ -76,9 +78,20 @@ pub fn emit(
             !id.trim().is_empty() && id.len() <= 256 && !id.chars().any(char::is_control),
             "ambiguous compact event"
         );
-        if journal.compact.as_deref() != Some(id) {
-            journal.compact = Some(id.to_owned());
+        if journal
+            .compactions
+            .insert(format!("{:x}", Sha256::digest(id)))
+        {
+            // Never evict an old event: its replay could silently undo retirement.
+            if journal.compactions.len() > 128 {
+                lock.replace(original.as_deref(), b"compaction limit")?;
+                anyhow::bail!("start a new session after 128 compactions");
+            }
             journal.emitted = None;
+            // Context loss persists even if loading the new preferences fails.
+            let lost = serde_json::to_vec(&journal)?;
+            lock.replace(original.as_deref(), &lost)?;
+            original = Some(lost);
         }
     }
     let next = Session::start(identity)?

@@ -203,22 +203,32 @@ example : appendOverride ⟨1, 2, 3⟩ ⟨2, 2, 3⟩ true true true = false := b
 -- Hook output is an emission, never an acknowledgement or a grant.
 structure Emission where
   guidance : Option Mode
-  compact : Option Nat
+  seen : List Nat
   deriving DecidableEq
 
-def emit (prior : Emission) (compact : Option Nat) (guidance : Option Mode) :
-    Emission × Bool :=
-  let lost := compact.isSome && decide (compact ≠ prior.compact)
-  (⟨guidance, compact.or prior.compact⟩,
-   if lost then guidance.isSome else decide (prior.guidance ≠ guidance))
+-- Persist this transition even if reading the new preferences then fails.
+def loss (j : Emission) (id : Nat) : Emission :=
+  if id ∈ j.seen then j else ⟨none, id :: j.seen⟩
 
-theorem repeated_hook_silent (j : Emission) (c : Option Nat) (s : Option Mode) :
-    (emit (emit j c s).1 c s).2 = false := by
-  cases c <;> simp [emit, Option.or]
+def emit (j : Emission) (g : Option Mode) : Emission × Bool :=
+  (⟨g, j.seen⟩, decide (j.guidance ≠ g))
+
+theorem repeated_hook_silent (j : Emission) (s : Option Mode) :
+    (emit (emit j s).1 s).2 = false := by simp [emit]
 
 theorem compact_restores (j : Emission) (id : Nat) (m : Mode)
-    (fresh : some id ≠ j.compact) : (emit j (some id) (some m)).2 = true := by
-  simp [emit, fresh]
+    (fresh : id ∉ j.seen) : (emit (loss j id) (some m)).2 = true := by
+  simp [loss, emit, fresh]
+
+theorem delayed_compact (j : Emission) (a b : Nat) (m : Mode) :
+    let current := (emit (loss (loss j a) b) (some m)).1
+    (emit (loss current a) (some m)).2 = false ∧
+    (emit (loss current a) none).2 = true := by
+  have seen : a ∈ (loss (loss j a) b).seen := by
+    unfold loss
+    split <;> split <;> simp_all
+  generalize loss (loss j a) b = prior at seen ⊢
+  simp [emit, loss, seen]
 
 def recordFor (parent child : Emission) (isChild : Bool) : Emission :=
   if isChild then child else parent
@@ -226,7 +236,7 @@ def recordFor (parent child : Emission) (isChild : Bool) : Emission :=
 theorem no_parent_inheritance (a b child : Emission) :
     recordFor a child true = recordFor b child true := by rfl
 
-example : emit ⟨some .auto, none⟩ (some 1) (some .auto) =
-    (⟨some .auto, some 1⟩, true) := by decide
+example : emit (loss ⟨some .auto, []⟩ 1) (some .auto) =
+    (⟨some .auto, [1]⟩, true) := by decide
 
 end Chaldea.Settings
