@@ -4,3 +4,4 @@ import ChaldeaFormal.Runtime
 import ChaldeaFormal.RuntimeTrace
 import ChaldeaFormal.Install
 import ChaldeaFormal.Launch
+import ChaldeaFormal.Settings
