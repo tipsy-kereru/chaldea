@@ -454,6 +454,11 @@ impl<'a> UnattendedSupervisor<'a> {
             after
         };
         match result.status.as_str() {
+            "session_conflict" => {
+                gate.block("independent_session", &format!("task:{tid}"),
+                    "Returned session conflicts with a prior assignment or lacks independence evidence")?;
+                notes.push(format!("Blocked task {tid}: unverified session identity"));
+            }
             "permission_denied" => {
                 let request = |key: &str| result.permission_request.as_ref()?.get(key)?.as_str();
                 let reason = if result.summary.is_empty() {
@@ -647,20 +652,20 @@ impl<'a> TaskGate<'a> {
                 && a.model == binding.model
                 && a.effort == binding.effort
         };
+        let conflicts = |sid: &str| {
+            attempts.iter().any(|a| {
+                a.harness == binding.harness
+                    && a.session_id.as_deref() == Some(sid)
+                    && !same_binding(a)
+            })
+        };
         let resume = attempts
             .iter()
             .rev()
             .find(|a| a.task_id == tid && a.role == self.role && a.attempt_id != attempt.attempt_id)
             .filter(|a| same_binding(a) && a.status == "exited")
             .and_then(|a| a.session_id.as_deref())
-            .filter(|sid| {
-                !sid.is_empty()
-                    && !attempts.iter().any(|a| {
-                        a.harness == binding.harness
-                            && a.session_id.as_deref() == Some(*sid)
-                            && !same_binding(a)
-                    })
-            });
+            .filter(|sid| !sid.is_empty() && !conflicts(sid));
         let run = store.get_run(run_id)?;
         if run.owner_epoch != self.epoch {
             return Ok(None);
@@ -689,7 +694,7 @@ impl<'a> TaskGate<'a> {
         let result = adapter.execute_supervised(request, store, &mut |pid, marker, _| {
             store.authorize_prompt(attempt, self.epoch, pid, marker)
         });
-        let result = match result {
+        let mut result = match result {
             Ok(result) => result,
             Err(err) => {
                 // Native children have dropped their pipes and run the exit guard.
@@ -705,6 +710,25 @@ impl<'a> TaskGate<'a> {
                 return Err(err);
             }
         };
+        let returned = result.session_id.as_deref().filter(|sid| !sid.is_empty());
+        let unproven_review = self.role == "reviewer"
+            && attempts.iter().any(|a| {
+                a.harness == binding.harness
+                    && a.role == "worker"
+                    && a.task_id == tid
+                    && matches!(a.outcome.as_deref(), Some("succeeded" | "exited_no_report"))
+                    && (returned.is_none() || a.session_id.as_deref().is_none_or(str::is_empty))
+            });
+        if result.status == "completed"
+            && (unproven_review
+                || returned.is_some_and(conflicts)
+                || (resume.is_some() && returned != resume))
+        {
+            result.status = "session_conflict".into();
+            result.verdict = None;
+            result.reported = false;
+            result.session_id = None;
+        }
         if result.pid.is_some() || result.session_id.is_some() {
             store.record_attempt_process(
                 run_id,
@@ -1416,6 +1440,13 @@ mod tests {
             pass(req)
         });
         let mut sup = f.supervisor(policy(), [worker, reviewer]);
+        let project = f.repo.join(".chaldea-settings.json");
+        fs::write(&project, r#"{"version":1,"required_gates":["security"]}"#)?;
+        let error = sup.step_once(id, 1).unwrap_err();
+        assert!(error.to_string().contains("required_gates"), "{error}");
+        assert!(f.store.list_attempts(id)?.is_empty());
+        assert_eq!(f.store.get_run(id)?.turns_used, 0);
+        fs::remove_file(project)?;
         for denied in [
             r#"{"version":1,"role":"worker"}"#,
             r#"{"version":1,"required_gates":["formal"]}"#,
@@ -1439,6 +1470,50 @@ mod tests {
         assert_eq!(f.store.get_task(id, 1)?.pass_rev, verified);
         assert_eq!(f.store.list_attempts(id)?.len(), 2);
         f.review(id)
+    }
+
+    #[test]
+    fn shared_harness_needs_distinct_worker_and_reviewer_receipts() -> Result<()> {
+        for id in ["same", "missing-worker", "missing-reviewer", "distinct"] {
+            let f = Fixture::new()?;
+            f.start(id, &[calc_task()], 3, 2.0)?;
+            let both = script("claude", |req| {
+                let id = req.run.run_id.as_str();
+                if req.role == "worker" {
+                    let mut result = fix(req)?;
+                    if id == "missing-worker" {
+                        result.session_id = None;
+                    }
+                    return Ok(result);
+                }
+                let mut result = pass(req)?;
+                result.cost_usd = 0.25;
+                result.session_id = match id {
+                    "same" => Some("claude-s1".into()),
+                    "missing-reviewer" => None,
+                    _ => Some("review-only".into()),
+                };
+                Ok(result)
+            });
+            let mut p = policy();
+            p.reviewer = binding("claude", "another-model", "high");
+            let mut sup = f.supervisor(p, [both]);
+            sup.run_until_idle(id, 1, 5)?;
+            let run = f.store.get_run(id)?;
+            assert_eq!((run.turns_used, run.cost_usd), (2, 0.25));
+            if id == "distinct" {
+                assert_eq!(run.status, RunStatus::Completed);
+            } else {
+                f.decision(id, "independent_session")?;
+                let task = f.store.get_task(id, 1)?;
+                assert_eq!(
+                    (task.review_round, task.pass_rev, run.completions),
+                    (0, None, 0)
+                );
+            }
+            f.review(id)?;
+        }
+        Ok(())
     }
 
     #[test]

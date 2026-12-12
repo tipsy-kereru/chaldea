@@ -346,4 +346,17 @@ example : managed ⟨4, 2, 1, 3, true, 7⟩ true 2 8 .supervised = none := by de
 example : managed ⟨4, 2, 1, 3, true, 7⟩ true 2 7 .off =
     some (⟨4, 2, 1, 3, true, 7⟩, .off) := by decide
 
+-- A different model is not evidence of a different session.
+def independent (worker reviewer : Option Nat) : Bool :=
+  match worker, reviewer with
+  | some w, some r => w != r
+  | _, _ => false
+
+theorem distinct_receipts (w r : Option Nat) (ok : independent w r = true) :
+    w.isSome ∧ r.isSome ∧ w ≠ r := by
+  cases w <;> cases r <;> simp_all [independent]
+
+example : independent (some 4) (some 5) = true := by decide
+example : independent (some 4) (some 4) = false := by decide
+
 end Chaldea.Settings

@@ -15,6 +15,7 @@ static VERDICT: LazyLock<Regex> = LazyLock::new(|| {
 #[derive(Debug, Default)]
 pub struct ParsedTurn {
     pub session_id: Option<String>,
+    conflicting_session: bool,
     pub text: String,
     pub cost_usd: f64,
     pub is_error: bool,
@@ -30,7 +31,11 @@ pub struct ParsedTurn {
 impl ParsedTurn {
     pub(super) fn session(&mut self, id: &Value) {
         if let Some(id) = id.as_str().filter(|id| safe_token(id)) {
-            self.session_id = Some(id.into());
+            if let Some(old) = &self.session_id {
+                self.conflicting_session |= old != id;
+            } else {
+                self.session_id = Some(id.into());
+            }
         }
     }
 
@@ -41,6 +46,10 @@ impl ParsedTurn {
     }
 
     pub(super) fn finish(mut self, exit_code: i64, stderr: &str) -> Self {
+        if self.conflicting_session {
+            self.session_id = None;
+            self.errors.push("Conflicting harness session IDs".into());
+        }
         self.is_error |= exit_code != 0 || !self.errors.is_empty();
         let denied = self.permission_denied || !self.permission_denials.is_empty();
         // Only harness diagnostics can authorize fallback, never a response or a denied turn.

@@ -55,11 +55,13 @@ cd formal && .lake/build/bin/chaldea-trace --runtime-single /abs/trace.json
 
 ## Managed turns
 
-To trust this checkout's `.chaldea/config.json` for a new run, add **both** `--settings-global /absolute/private/global` and `--settings-host /absolute/private/host` to `start`. Use existing, separate directories outside the checkout, inaccessible to workers. Keep the roots stable and the project config under trusted control. The store binds their locations, not their contents, to this run. Omit both for no preference reads, as on existing runs. Do not resume an opted-in database with older software that ignores these bindings.
+To trust this checkout's `.chaldea-settings.json` for a new run, add **both** `--settings-global /absolute/private/global` and `--settings-host /absolute/private/host` to `start`. Use existing, separate directories outside the checkout, inaccessible to workers. Keep the roots stable and the project config under trusted control. The store binds their locations, not their contents, to this run. Omit both for no preference reads, as on existing runs. Do not resume an opted-in database with older software that ignores these bindings.
 
 The supervisor reads `config.json`, project preferences and `host.json` before dispatch, before and after DoD and before accepting PASS. No interactive session overrides or model selection carry over. Unsupported requirements (including extra gates, stricter caps and resource limits) or unreadable settings stop the affected transition. Repair before retrying; an already prepared action retains its original budget charge. After a turn, resolve any open decision explicitly. Coordinate changes between turns: these checks are snapshots, not filesystem monitoring.
 
 The managed brief identifies the run by SHA-256, task, action, attempt, epoch, role, review round and candidate. Only enumerated presentation preferences accompany it. Even `off` leaves the mandatory assignment intact. A changed candidate blocks review and requires fresh verification. Resume uses the same task, role and harness/model/effort binding, not another role's latest session. Keep a dedicated trusted harness profile per run.
+
+When worker and reviewer share a harness, both must return distinct session IDs. A conflicting receipt blocks the turn after accounting and disk checks, without crediting a verdict. If a worker ID is unavailable, use a different approved reviewer harness.
 
 Native children receive `CHALDEA_MANAGED_TURN=1`. It only suppresses standalone Chaldea hooks and extension registration; it grants no permissions. If the harness strips environment variables or external hooks run elsewhere, isolate the managed profile from interactive integrations. Do not enable both without verifying propagation.
 
