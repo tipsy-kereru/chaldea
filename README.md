@@ -6,7 +6,7 @@ Chaldea is a workflow skill package for coding agents. It connects an approved g
 
 The goal is fewer repeated instructions such as “continue,” not fewer quality checks. **Hands-off means working autonomously within an agreed scope:** the agent proceeds through ready work, while new permissions, unresolved risks, and decisions outside that scope remain explicit gates.
 
-**Source package: 0.18.0.** [VERSION](VERSION) is authoritative. Confirm the remote tag before installing and the loaded version after restarting your harness. See the [changelog](CHANGELOG.md) and [installation guide](docs/install.md#0-version-pinned-installation-and-upgrades).
+**Source package: 0.18.1.** [VERSION](VERSION) is authoritative. Confirm the remote tag before installing and the loaded version after restarting your harness. See the [changelog](CHANGELOG.md) and [installation guide](docs/install.md#0-version-pinned-installation-and-upgrades).
 
 **Upgrading from Python?** The installer, package verifier and optional unattended runner now use Rust. The portable skills keep their names. Use `bash install.sh` from the new package; for unattended runs, [stop the old supervisor and back up its SQLite database](docs/unattended.md#cli-quick-reference) before switching to `chaldea-runtime`.
 
@@ -157,7 +157,7 @@ The v0.12.0 installer did not put Python scripts in the portable skill root. A n
 `chal:init` compares the selected source VERSION with both the managed project declaration and actual installed metadata. Successful setup records one line:
 
 ```text
-Chaldea version: 0.18.0
+Chaldea version: 0.18.1
 ```
 
 | Existing declaration | Init behavior |

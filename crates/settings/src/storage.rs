@@ -55,9 +55,12 @@ impl ReadSet {
         read(path)
     }
 
-    pub fn finish(self) -> Result<()> {
+    pub fn finish(mut self) -> Result<()> {
         for path in &self.absent {
-            ensure!(reader_lock(path)?.is_none(), "settings changed during read");
+            if let Some(lock) = reader_lock(path)? {
+                self.held.push(lock);
+                anyhow::bail!("settings changed during read");
+            }
         }
         Ok(())
     }
@@ -69,6 +72,24 @@ pub(crate) struct Locked<'a> {
     name: &'a str,
     #[cfg(windows)]
     _lock: File,
+}
+
+// A concurrent fork can retain the open file description until exec, even
+// with O_CLOEXEC. End flock ownership here, not at the last descriptor close.
+#[cfg(unix)]
+impl Drop for ReadSet {
+    fn drop(&mut self) {
+        for file in &self.held {
+            let _ = file.unlock();
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Locked<'_> {
+    fn drop(&mut self) {
+        let _ = self.dir.fd.unlock();
+    }
 }
 
 // Never wait while holding another scope: overlapping or aliased roots
@@ -830,6 +851,29 @@ mod tests {
         assert!(reset().save(access, &session).is_err());
         assert_eq!(fs::read(path).unwrap(), late);
         assert_eq!(fs::read(target).unwrap(), old);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inherited_descriptors_do_not_extend_reader_or_writer_exclusion() {
+        let (_temp, root) = fixture();
+        let path = root.join("config.json");
+        let mut reads = ReadSet::default();
+        assert_eq!(reads.read(&path).unwrap(), None);
+        // dup and fork share the same open file description.
+        let inherited_reader = reads.held[0].try_clone().unwrap();
+        assert!(lock(&path).is_err());
+        reads.finish().unwrap();
+
+        let writer = lock(&path).unwrap();
+        let inherited_writer = writer.dir.fd.try_clone().unwrap();
+        writer.replace(None, b"first").unwrap();
+        assert!(lock(&path).is_err());
+        drop(writer);
+
+        replace(&path, Some(b"first"), b"next").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"next");
+        drop((inherited_reader, inherited_writer));
     }
 
     #[test]

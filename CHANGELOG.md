@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.18.1 - 2026-12-13
+
+- Release Unix settings locks when the operation finishes, even if a concurrently launched process still holds an inherited descriptor. An active reader or writer continues to exclude other writers.
+
 ## 0.18.0 - 2026-12-12
 
 - Add optional standalone Claude Code command hooks for session start, resume, compaction, submitted turns and isolated children. Repeated events do not repeat unchanged guidance. Submitted text never saves a preference or confers authority. No automatic hook registration.

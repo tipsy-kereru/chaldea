@@ -239,4 +239,24 @@ theorem no_parent_inheritance (a b child : Emission) :
 example : emit (loss ⟨some .auto, []⟩ 1) (some .auto) =
     (⟨some .auto, [1]⟩, true) := by decide
 
+-- Unix flock belongs to the open file description, not a particular fd.
+-- An inherited duplicate keeps a close-only lock until the last close.
+structure FileLock where
+  handles : Nat
+  held : Bool
+  deriving DecidableEq
+
+def closeFd (f : FileLock) : FileLock :=
+  ⟨f.handles - 1, f.held && decide (1 < f.handles)⟩
+
+def releaseGuard (f : FileLock) : FileLock :=
+  closeFd { f with held := false }
+
+theorem no_inherited_lock (copies : Nat) :
+    releaseGuard ⟨copies + 1, true⟩ = ⟨copies, false⟩ := by
+  simp [releaseGuard, closeFd]
+
+example : closeFd ⟨2, true⟩ = ⟨1, true⟩ := by decide
+example : releaseGuard ⟨2, true⟩ = ⟨1, false⟩ := by decide
+
 end Chaldea.Settings

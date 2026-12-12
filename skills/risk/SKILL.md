@@ -1,7 +1,7 @@
 ---
 name: risk
 description: "Conservatively assess actual change content, impact, and trust boundaries and record required human approval; neither author identity nor file extension establishes low risk or automatic merge authority."
-metadata: {"version": "0.18.0"}
+metadata: {"version": "0.18.1"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
