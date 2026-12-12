@@ -158,27 +158,25 @@ pub fn emit(
                 anyhow::bail!("start a new session after 128 compactions");
             }
             if matches!(event, Event::PrepareCompact(_)) {
+                // This request still sees the old context until Stop confirms loss.
                 journal.compact_pending = true;
-                lock.replace(original.as_deref(), &journal.encode()?)?;
-                return Ok(());
+            } else {
+                journal.emitted = None;
             }
-            journal.emitted = None;
-            // Context loss persists even if loading the new preferences fails.
-            let lost = journal.encode()?;
-            lock.replace(original.as_deref(), &lost)?;
+            // Persist the transition even if loading the new preferences fails.
+            let updated = journal.encode()?;
+            lock.replace(original.as_deref(), &updated)?;
             if matches!(event, Event::PostCompact(_)) {
                 return Ok(());
             }
-            original = Some(lost);
-        } else if matches!(event, Event::PrepareCompact(_)) {
-            return Ok(());
+            original = Some(updated);
         } else if matches!(event, Event::PostCompact(_)) {
             // The host cannot distinguish a replay from two losses in one turn.
             anyhow::bail!("ambiguous repeated compaction");
         }
     }
     // A different invocation closes an unconfirmed attempt, even on read error.
-    if journal.compact_pending {
+    if journal.compact_pending && !matches!(event, Event::PrepareCompact(_)) {
         journal.compact_pending = false;
         let cleared = journal.encode()?;
         lock.replace(original.as_deref(), &cleared)?;

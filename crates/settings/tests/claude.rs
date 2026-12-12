@@ -430,6 +430,36 @@ fn agy_child_restriction_is_separate_and_ambiguous_roots_are_rejected() {
 }
 
 #[test]
+fn agy_refreshes_even_the_compaction_request_before_forgetting_context() {
+    let f = Fixture::new();
+    f.mode("supervised");
+    f.agy(agy_event("SessionStart"));
+    let mut request = agy_event("PreInvocation");
+    request["lastUserInput"] = json!("/compact");
+    let mut stop = agy_event("Stop");
+    stop["lastUserInput"] = json!("/compact");
+    stop["terminationReason"] = json!("TERMINAL_CUSTOM_HOOK");
+    stop["fullyIdle"] = json!(true);
+    stop["continuationActive"] = json!(false);
+    stop["error"] = json!("");
+    f.mode("off");
+    assert!(injected(&f.agy(request.clone())).starts_with("Retire"));
+    assert!(f.agy(request.clone()).is_null());
+    assert!(f.agy(stop.clone()).is_null());
+    assert!(f.agy(agy_event("PreInvocation")).is_null());
+
+    f.mode("auto");
+    request["initialNumSteps"] = json!(4);
+    assert!(injected(&f.agy(request.clone())).starts_with("Chaldea auto"));
+    assert!(f.agy(stop.clone()).is_null());
+    assert!(injected(&f.agy(agy_event("PreInvocation"))).starts_with("Chaldea auto"));
+    f.mode("off");
+    assert!(injected(&f.agy(request)).starts_with("Retire"));
+    assert!(f.agy(stop).is_null());
+    assert!(f.agy(agy_event("PreInvocation")).is_null());
+}
+
+#[test]
 fn agy_only_a_paired_successful_manual_compaction_restores_once() {
     let f = Fixture::new();
     f.mode("auto");

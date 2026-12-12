@@ -303,4 +303,17 @@ theorem stop_consumes_once (c : CompactCandidate) (n : Nat) (fresh : n ∉ c.jou
 example : finishCompact ⟨⟨some .auto, [1]⟩, false⟩ true =
     ⟨⟨some .auto, [1]⟩, false⟩ := by decide
 
+-- The compact request itself sees preferences before confirmation.
+def refreshCandidate (c : CompactCandidate) (mode : Option Mode) : CompactCandidate × Bool :=
+  let out := emit c.journal mode
+  (⟨out.1, c.pending⟩, out.2)
+
+theorem retire_before_compact (j : Emission) (step : Nat) (old : Mode)
+    (active : j.guidance = some old) (fresh : step ∉ j.seen) :
+    let out := refreshCandidate (nominate ⟨j, false⟩ step) none
+    out.2 = true ∧ out.1.pending = true ∧ (refreshCandidate out.1 none).2 = false := by
+  simp [refreshCandidate, nominate, emit, active, fresh]
+
+example : (refreshCandidate ⟨⟨some .auto, [1]⟩, true⟩ none).2 = true := by decide
+
 end Chaldea.Settings
