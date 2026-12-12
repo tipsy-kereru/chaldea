@@ -148,7 +148,7 @@ pub fn child(exe: &Path) -> Result<()> {
             } else {
                 fs::write("calc.rs", FIXED)?;
             }
-            let session = if name == "exp4-perm-repo" { "claude-subproc-2" } else { "claude-subproc-1" };
+            let session = if prompt.contains("task 2:") { "claude-subproc-2" } else { "claude-subproc-1" };
             println!("{}", json!({"type":"system","session_id":session}));
             println!("{}", json!({"type":"result","session_id":session,"total_cost_usd":0.01,
                 "result": if violation { "Done" } else { "Fixed calc.add" }}));
