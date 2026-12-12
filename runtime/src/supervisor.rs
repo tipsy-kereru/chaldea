@@ -659,11 +659,38 @@ impl<'a> TaskGate<'a> {
                     && !same_binding(a)
             })
         };
+        // Even a denied or rate-limited worker can leave edits behind.
+        let shared_review = self.role == "reviewer"
+            && attempts
+                .iter()
+                .any(|a| a.harness == binding.harness && a.role == "worker");
+        if shared_review
+            && attempts.iter().any(|a| {
+                a.harness == binding.harness
+                    && a.role == "worker"
+                    && a.session_id.as_deref().is_none_or(str::is_empty)
+            })
+        {
+            store.abort_launch(
+                attempt,
+                self.epoch,
+                "independent_session",
+                "Missing worker session receipt; use a different approved reviewer harness",
+            )?;
+            return Ok(None);
+        }
         let resume = attempts
             .iter()
             .rev()
             .find(|a| a.task_id == tid && a.role == self.role && a.attempt_id != attempt.attempt_id)
-            .filter(|a| same_binding(a) && a.status == "exited")
+            .filter(|a| {
+                same_binding(a)
+                    && a.status == "exited"
+                    && matches!(
+                        a.outcome.as_deref(),
+                        Some("succeeded" | "requestChanges" | "conditionalPass")
+                    )
+            })
             .and_then(|a| a.session_id.as_deref())
             .filter(|sid| !sid.is_empty() && !conflicts(sid));
         let run = store.get_run(run_id)?;
@@ -711,23 +738,15 @@ impl<'a> TaskGate<'a> {
             }
         };
         let returned = result.session_id.as_deref().filter(|sid| !sid.is_empty());
-        let unproven_review = self.role == "reviewer"
-            && attempts.iter().any(|a| {
-                a.harness == binding.harness
-                    && a.role == "worker"
-                    && a.task_id == tid
-                    && matches!(a.outcome.as_deref(), Some("succeeded" | "exited_no_report"))
-                    && (returned.is_none() || a.session_id.as_deref().is_none_or(str::is_empty))
-            });
         if result.status == "completed"
-            && (unproven_review
+            && ((shared_review && returned.is_none())
                 || returned.is_some_and(conflicts)
                 || (resume.is_some() && returned != resume))
         {
+            // Keep the returned ID as negative evidence across approval and retry.
             result.status = "session_conflict".into();
             result.verdict = None;
             result.reported = false;
-            result.session_id = None;
         }
         if result.pid.is_some() || result.session_id.is_some() {
             store.record_attempt_process(
@@ -1500,7 +1519,11 @@ mod tests {
             let mut sup = f.supervisor(p, [both]);
             sup.run_until_idle(id, 1, 5)?;
             let run = f.store.get_run(id)?;
-            assert_eq!((run.turns_used, run.cost_usd), (2, 0.25));
+            assert_eq!(run.turns_used, 2);
+            assert_eq!(
+                run.cost_usd,
+                if id == "missing-worker" { 0.0 } else { 0.25 }
+            );
             if id == "distinct" {
                 assert_eq!(run.status, RunStatus::Completed);
             } else {
@@ -1514,6 +1537,91 @@ mod tests {
             f.review(id)?;
         }
         Ok(())
+    }
+
+    #[test]
+    fn conflicting_worker_receipt_survives_retry_and_prevents_reviewer_resume() -> Result<()> {
+        let f = Fixture::new()?;
+        let id = "retry-session";
+        f.start(id, &[calc_task()], 6, 2.0)?;
+        let both = script("claude", |req| {
+            let mut result = match req.attempt.attempt_id {
+                1 => return fix(req),
+                2 => TurnResult {
+                    verdict: Some("requestChanges".into()),
+                    ..completed("Changes required")
+                },
+                3 => {
+                    assert_eq!(req.resume_session_id, Some("claude-s1"));
+                    fs::write(
+                        Path::new(&req.run.worktree_path).join("calc.rs"),
+                        "pub const fn add(a:i32, b:i32) -> i32 { b + a }\n",
+                    )?;
+                    TurnResult {
+                        reported: true,
+                        ..completed("Edited")
+                    }
+                }
+                4 => {
+                    assert!(req.resume_session_id.is_none());
+                    return Ok(TurnResult {
+                        reported: true,
+                        session_id: Some("fresh-worker".into()),
+                        ..completed("Verified retained change")
+                    });
+                }
+                5 => pass(req)?,
+                _ => panic!("unexpected retry"),
+            };
+            result.session_id = Some("review-session".into());
+            Ok(result)
+        });
+        let mut p = policy();
+        p.reviewer = p.worker.clone();
+        let mut sup = f.supervisor(p, [both]);
+        sup.run_until_idle(id, 1, 6)?;
+        f.decision(id, "independent_session")?;
+        assert_eq!(
+            f.store.list_attempts(id)?[2].session_id.as_deref(),
+            Some("review-session")
+        );
+        f.store
+            .resolve_decision(id, 1, true, "Retry with a fresh worker")?;
+        sup.run_until_idle(id, 1, 6)?;
+        f.decision(id, "independent_session")?;
+        let task = f.store.get_task(id, 1)?;
+        assert_eq!((task.review_round, task.pass_rev), (1, None));
+        assert_eq!(f.store.list_attempts(id)?.len(), 5);
+        f.review(id)
+    }
+
+    #[test]
+    fn missing_rate_limited_worker_identity_blocks_review_after_fallback() -> Result<()> {
+        let f = Fixture::new()?;
+        let id = "fallback-session";
+        f.start(id, &[calc_task()], 4, 2.0)?;
+        let primary = script("claude", |req| {
+            assert_eq!(req.role, "worker", "unproven reviewer launched");
+            fix(req)?;
+            rate_limit(req)
+        });
+        let fallback = script("fb-w", |req| {
+            assert!(req.resume_session_id.is_none());
+            Ok(TurnResult {
+                reported: true,
+                session_id: Some("fallback".into()),
+                ..completed("Verified retained edit")
+            })
+        });
+        let mut p = both_fallbacks();
+        p.reviewer = p.worker.clone();
+        let mut sup = f.supervisor(p, [primary, fallback]);
+        sup.run_until_idle(id, 1, 6)?;
+        f.decision(id, "independent_session")?;
+        let task = f.store.get_task(id, 1)?;
+        assert!(task.worker_fallback_active && task.verified_rev.is_some());
+        assert_eq!((task.review_round, task.pass_rev), (0, None));
+        f.review(id)
     }
 
     #[test]

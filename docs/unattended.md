@@ -61,7 +61,7 @@ The supervisor reads `config.json`, project preferences and `host.json` before d
 
 The managed brief identifies the run by SHA-256, task, action, attempt, epoch, role, review round and candidate. Only enumerated presentation preferences accompany it. Even `off` leaves the mandatory assignment intact. A changed candidate blocks review and requires fresh verification. Resume uses the same task, role and harness/model/effort binding, not another role's latest session. Keep a dedicated trusted harness profile per run.
 
-When worker and reviewer share a harness, both must return distinct session IDs. A conflicting receipt blocks the turn after accounting and disk checks, without crediting a verdict. If a worker ID is unavailable, use a different approved reviewer harness.
+When worker and reviewer share a harness, they must return distinct session IDs. Every worker attempt on that harness counts, even after denial, rate limiting, retry or fallback. A missing worker receipt stops review before launch; use a different approved reviewer harness. A conflicting receipt is retained after accounting and disk checks, never credited as a verdict or reused to resume either role.
 
 Native children receive `CHALDEA_MANAGED_TURN=1`. It only suppresses standalone Chaldea hooks and extension registration; it grants no permissions. If the harness strips environment variables or external hooks run elsewhere, isolate the managed profile from interactive integrations. Do not enable both without verifying propagation.
 

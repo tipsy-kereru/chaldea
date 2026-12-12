@@ -359,4 +359,18 @@ theorem distinct_receipts (w r : Option Nat) (ok : independent w r = true) :
 example : independent (some 4) (some 5) = true := by decide
 example : independent (some 4) (some 4) = false := by decide
 
+-- Retry and fallback append receipts; they do not replace earlier contributors.
+def separated (workers : List (Option Nat)) (reviewer : Option Nat) : Prop :=
+  ∀ w ∈ workers, independent w reviewer = true
+
+theorem retry_retains_conflict (workers later : List (Option Nat)) (r : Option Nat)
+    (bad : ¬ separated workers r) : ¬ separated (workers ++ later) r := by
+  intro ok
+  exact bad (fun w hw => ok w (List.mem_append_left _ hw))
+
+example : ¬ separated [some 1, some 2, some 3] (some 2) := by
+  intro ok
+  have := ok (some 2) (by simp)
+  contradiction
+
 end Chaldea.Settings
