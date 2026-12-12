@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.0 - 2026-12-12
+
+- Add host-neutral `chal:settings`, `chal:mode` and `chal:status` operations. Preview resets and durable changes before confirmation, reject duplicate control events and distinguish configured settings from delivery and enforcement evidence. No hooks or native commands are installed.
+
 ## 0.14.0 - 2026-12-12
 
 - Add an optional Rust settings library for scoped preferences, provenance, stricter limits and confirmed single-key saves. Reset removes only the selected override, not mandatory gates, other scopes' requirements, dispatch policy or run state. Portable installation does not enable hooks or create settings files.

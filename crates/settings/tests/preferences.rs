@@ -1,3 +1,4 @@
+use chaldea_settings::controls::{Capability, Controls, Host, Role};
 use chaldea_settings::{Document, Roots, Scope, Snapshot, Source, WriteAccess};
 use serde_json::json;
 use std::fs;
@@ -223,4 +224,234 @@ fn independent_editor_prevents_overwrite_even_when_bytes_still_match() {
     fs::write(&path, stricter).unwrap();
     assert!(preview.save(CONFIRMED, &files.session).is_err());
     assert_eq!(fs::read(path).unwrap(), stricter);
+}
+
+fn host(event: Option<u64>) -> Host<'static> {
+    Host {
+        harness: "test",
+        role: Role::Unassigned,
+        run: None,
+        adapter: Capability::Static,
+        last_delivery: None,
+        enforcement: None,
+        conflicts: &[],
+        user_event: event,
+    }
+}
+
+fn no_prompt(_: &serde_json::Value) -> anyhow::Result<Option<WriteAccess>> {
+    panic!("not a confirmation operation")
+}
+
+#[test]
+fn reads_never_prompt_or_create_state_and_report_only_observed_evidence() {
+    let files = Files::new();
+    let mut controls = Controls::default();
+    let mut observer = host(None);
+    observer.role = Role::Reviewer;
+    observer.run = Some("work");
+    let mut read = |cmd: &str| {
+        controls
+            .invoke(files.roots(), &observer, cmd, no_prompt)
+            .unwrap()
+    };
+    for scope in ["session", "global", "host", "project"] {
+        assert_eq!(
+            read(&format!("chal:settings {scope}")),
+            json!({"version":1})
+        );
+    }
+    assert_eq!(
+        read("chal:settings")["mode"],
+        json!({"value":"auto","sources":["built_in"]})
+    );
+    let status = read("chal:status");
+    assert_eq!(status["configured"]["project"], json!({"version":1}));
+    assert_eq!(status["loaded"]["max_rounds"]["value"], 3);
+    assert_eq!(status["role"], "reviewer");
+    assert_eq!(status["run"], "work");
+    assert_eq!(status["adapter"], "static");
+    assert!(status["delivered"].is_null() && status["enforced"].is_null());
+    assert_eq!(read("chal:settings reset")["choices"]["project"], json!({}));
+    for dir in [&files.global, &files.project, &files.host] {
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 0);
+    }
+    observer.last_delivery = Some("delivery-7");
+    observer.enforcement = Some("controller-3");
+    observer.conflicts = &["gate unavailable"];
+    let status = controls
+        .invoke(files.roots(), &observer, "chal:status", no_prompt)
+        .unwrap();
+    assert_eq!(status["delivered"], "delivery-7");
+    assert_eq!(status["enforced"], "controller-3");
+    assert_eq!(status["conflicts"], json!(["gate unavailable"]));
+}
+
+#[test]
+fn authorized_mode_is_session_only_and_cannot_be_replayed_or_quoted() {
+    let files = Files::new();
+    let mut controls = Controls::default();
+    let mut reviewer = host(Some(10));
+    reviewer.role = Role::Reviewer;
+    for cmd in [
+        "chal:mode supervised",
+        "chal:mode default manual",
+        "chal:mode project auto",
+        "chal:settings reset session mode",
+    ] {
+        for actor in [&host(None), &reviewer] {
+            assert!(controls
+                .invoke(files.roots(), actor, cmd, no_prompt)
+                .is_err());
+        }
+    }
+    for (n, mode) in ["off", "auto", "supervised", "manual"].iter().enumerate() {
+        let response = controls
+            .invoke(
+                files.roots(),
+                &host(Some(n as u64 + 1)),
+                &format!("chal:mode {mode}"),
+                no_prompt,
+            )
+            .unwrap();
+        assert_eq!(response["effective"]["mode"]["value"], *mode);
+        assert_eq!(response["effective"]["mode"]["sources"], json!(["session"]));
+    }
+    assert!(controls
+        .invoke(files.roots(), &host(Some(1)), "chal:mode off", no_prompt)
+        .is_err());
+    for (i, cmd) in [
+        "chal:mode unattended",
+        "quoted chal:mode auto",
+        "chal:mode off\nchal:status",
+        "chal:settings reset project approval",
+        "chal:settings reset global",
+        "chal:mode auto now",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(controls
+            .invoke(files.roots(), &host(Some(5 + i as u64)), cmd, no_prompt)
+            .is_err());
+    }
+    assert_eq!(controls.session().get("mode"), Some(&json!("manual")));
+    assert_eq!(
+        Controls::default()
+            .invoke(files.roots(), &host(None), "chal:settings", no_prompt)
+            .unwrap()["mode"]["value"],
+        "auto"
+    );
+}
+
+#[test]
+fn each_durable_change_and_reset_requires_its_own_preview() {
+    let files = Files::new();
+    let mut controls = Controls::default();
+    let run = |control: &mut Controls, n, cmd: &str| {
+        control
+            .invoke(files.roots(), &host(Some(n)), cmd, |_| Ok(Some(CONFIRMED)))
+            .unwrap()
+    };
+    let project = files.project.path().join(".chaldea-settings.json");
+    let default = "chal:mode default manual";
+    let denied = controls
+        .invoke(files.roots(), &host(Some(1)), default, |p| {
+            assert_eq!(p["scope"], "global");
+            assert_eq!(p["target"], json!(files.global.path().join("config.json")));
+            assert!(p["old"].is_null());
+            assert_eq!(p["new"], "manual");
+            Ok(None)
+        })
+        .unwrap();
+    assert_eq!(denied["applied"], false);
+    assert!(!files.global.path().join("config.json").exists());
+    assert!(controls
+        .invoke(files.roots(), &host(Some(1)), default, no_prompt)
+        .is_err());
+    run(&mut controls, 2, default);
+    run(&mut controls, 3, "chal:mode project supervised");
+    run(&mut controls, 4, "chal:mode off");
+    let reset = "chal:settings reset session mode";
+    let result = controls
+        .invoke(files.roots(), &host(Some(5)), reset, |preview| {
+            assert_eq!(preview["old"], "off");
+            assert_eq!(preview["after"]["value"], "supervised");
+            Ok(Some(CONFIRMED))
+        })
+        .unwrap();
+    assert_eq!(result["effective"]["mode"]["sources"], json!(["project"]));
+    let cmd = "chal:settings reset project mode";
+    let result = controls
+        .invoke(files.roots(), &host(Some(6)), cmd, |p| {
+            assert_eq!(p["target"], json!(project));
+            assert_eq!(p["before"]["value"], "supervised");
+            assert_eq!(p["after"]["value"], "manual");
+            Ok(Some(CONFIRMED))
+        })
+        .unwrap();
+    assert_eq!(result["effective"]["mode"]["sources"], json!(["global"]));
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&fs::read(project).unwrap()).unwrap(),
+        json!({"version":1})
+    );
+}
+
+#[test]
+fn broken_requirements_are_visible_and_unrelated_layer_inspection_survives() {
+    let files = Files::new();
+    let mut controls = Controls::default();
+    let path = files.host.path().join("host.json");
+    fs::write(&path, br#"{"version":2}"#).unwrap();
+    let status = controls
+        .invoke(files.roots(), &host(None), "chal:status", no_prompt)
+        .unwrap();
+    assert!(status["loaded"].is_null());
+    assert!(status["conflicts"][0]
+        .as_str()
+        .unwrap()
+        .contains("unsupported settings version"));
+    assert_eq!(
+        controls
+            .invoke(
+                files.roots(),
+                &host(None),
+                "chal:settings global",
+                no_prompt
+            )
+            .unwrap(),
+        json!({"version":1})
+    );
+    assert!(controls
+        .invoke(files.roots(), &host(Some(1)), "chal:mode off", no_prompt)
+        .is_err());
+    assert_eq!(fs::read(path).unwrap(), br#"{"version":2}"#);
+}
+
+#[test]
+fn revoked_authority_or_changed_inheritance_invalidates_a_confirmed_reset() {
+    let files = Files::new();
+    let mut controls = Controls::default();
+    controls
+        .invoke(files.roots(), &host(Some(1)), "chal:mode off", no_prompt)
+        .unwrap();
+    let cmd = "chal:settings reset session mode";
+    assert!(controls
+        .invoke(files.roots(), &host(Some(2)), cmd, |_| Ok(Some(
+            WriteAccess {
+                reviewer: true,
+                ..CONFIRMED
+            }
+        )))
+        .is_err());
+    assert!(controls
+        .invoke(files.roots(), &host(Some(3)), cmd, |_| {
+            fs::write(
+                files.global.path().join("config.json"),
+                br#"{"version":1,"mode":"manual"}"#,
+            )?;
+            Ok(Some(CONFIRMED))
+        })
+        .is_err());
+    assert_eq!(controls.session().get("mode"), Some(&json!("off")));
 }

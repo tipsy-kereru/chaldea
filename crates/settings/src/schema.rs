@@ -117,8 +117,10 @@ fn validate(scope: Scope, key: &str, value: Option<&Value>) -> Result<()> {
 }
 
 /// One validated layer. Only explicit settings and the version are serialized.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(transparent)]
 pub struct Document {
+    #[serde(skip)]
     scope: Scope,
     fields: Map<String, Value>,
 }

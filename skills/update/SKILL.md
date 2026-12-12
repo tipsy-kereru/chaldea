@@ -1,7 +1,7 @@
 ---
 name: update
 description: "Inspect installed Chaldea versions read-only or upgrade explicitly approved targets from pinned source, comparing versions before same-scope migration and separating portable checks, native discovery, and new-session loading without automatic downgrade."
-metadata: {"version": "0.14.0"}
+metadata: {"version": "0.15.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -9,7 +9,7 @@ metadata: {"version": "0.14.0"}
 
 Invocation: logical `chal:update`; native `/chal:update`; portable `chal-update`. Accept English and Korean requests. Select the user's explicit response language, otherwise the current request's language; preserve machine fields and identifiers.
 
-This skill is not an update daemon, hook, or new CLI. Installed `metadata.version` and the [0.14.0 installation reference](https://github.com/tipsy-kereru/chaldea/blob/v0.14.0/docs/install.md#0-version-pinned-installation-and-upgrades) prove neither the latest release nor publication of v0.14.0. Use actual selected remote-tag/checkout instructions. Approved local development source is not a published release.
+This skill is not an update daemon, hook, or new CLI. Installed `metadata.version` and the [0.15.0 installation reference](https://github.com/tipsy-kereru/chaldea/blob/v0.15.0/docs/install.md#0-version-pinned-installation-and-upgrades) prove neither the latest release nor publication of v0.15.0. Use actual selected remote-tag/checkout instructions. Approved local development source is not a published release.
 
 ## Request and authority
 
@@ -21,7 +21,7 @@ Before changing names or paths, compare the managed AGENTS declaration, all actu
 
 Approval does not include new MCP/hooks/servers, switching plugin/portable mode, global authentication/external settings, provider transfer, or automatic merge. Reuse existing approved SSH/HTTPS GitHub authentication without inspecting/outputting keys/tokens.
 
-At a version check, follow the [optional Ponytail companion check](https://github.com/tipsy-kereru/chaldea/blob/v0.14.0/docs/install.md#ponytail-companion-check) and, for an installed pstack, the [pstack companion check](https://github.com/tipsy-kereru/chaldea/blob/v0.14.0/docs/install.md#pstack-companion-check) (or the same sections in the selected checkout). Reuse unchanged comparisons less than a week old. Report the installed and candidate versions per harness; offer an update only for a confirmed older copy. Neither companion is installed or upgraded on Chaldea authority. Lean is not a companion: a version check reports elan and the stable Lean toolchain against their latest releases, and an approved upgrade also upgrades them with the [Lean toolchain procedure](https://github.com/tipsy-kereru/chaldea/blob/v0.14.0/docs/install.md#6-lean-toolchain) (D022).
+At a version check, follow the [optional Ponytail companion check](https://github.com/tipsy-kereru/chaldea/blob/v0.15.0/docs/install.md#ponytail-companion-check) and, for an installed pstack, the [pstack companion check](https://github.com/tipsy-kereru/chaldea/blob/v0.15.0/docs/install.md#pstack-companion-check) (or the same sections in the selected checkout). Reuse unchanged comparisons less than a week old. Report the installed and candidate versions per harness; offer an update only for a confirmed older copy. Neither companion is installed or upgraded on Chaldea authority. Lean is not a companion: a version check reports elan and the stable Lean toolchain against their latest releases, and an approved upgrade also upgrades them with the [Lean toolchain procedure](https://github.com/tipsy-kereru/chaldea/blob/v0.15.0/docs/install.md#6-lean-toolchain) (D022).
 
 ## 1. Select an actual release
 
@@ -31,7 +31,7 @@ Use an explicitly approved exact tag; otherwise query remote tags read-only:
 git ls-remote --tags --refs git@github.com:tipsy-kereru/chaldea.git
 ```
 
-Among stable `refs/tags/vMAJOR.MINOR.PATCH` names with no unnecessary leading zeros, compare three integer components and choose the greatest SemVer: `v0.14.0 > v0.9.9`, not lexical/date/output order. Exclude `-rc`/`-beta`/`+build` by default; `--refs` omits peeled `^{}` rows. Actual remote tags do not require GitHub Release entries. Never substitute main for the latest release.
+Among stable `refs/tags/vMAJOR.MINOR.PATCH` names with no unnecessary leading zeros, compare three integer components and choose the greatest SemVer: `v0.15.0 > v0.9.9`, not lexical/date/output order. Exclude `-rc`/`-beta`/`+build` by default; `--refs` omits peeled `^{}` rows. Actual remote tags do not require GitHub Release entries. Never substitute main for the latest release.
 
 Network/authentication failure or no tags means unconfirmed. Cached links/old local versions cannot establish latest. An already approved HTTPS URL is acceptable; never bypass SSH host-key verification. Lookup-only requests end with current/candidate/difference/confirmation limits. A lower target is not an automatic upgrade: stop without writing. Explicit downgrade approval and target compatibility/recovery guidance are prerequisites to any separately authorized recovery; do not invent force flags or bypass installer refusal.
 
@@ -48,7 +48,7 @@ git describe --tags --exact-match
 bash install.sh --version
 ```
 
-Compare the selected tag's peeled commit with HEAD; `describe` alone is insufficient when multiple tags share a commit. Confirm VERSION, selected tag, installer version, and every catalog skill's metadata; disagreement blocks writes. Read selected-checkout installation section 0, change record, VERSION, and actual installer/environment contract. Source metadata 0.14.0 does not create an unpublished tag. For an explicitly approved local source, record actual path/revision/dirty identity and apply the same checks without claiming a release. If private web docs cannot be read, use approved local checkout materials.
+Compare the selected tag's peeled commit with HEAD; `describe` alone is insufficient when multiple tags share a commit. Confirm VERSION, selected tag, installer version, and every catalog skill's metadata; disagreement blocks writes. Read selected-checkout installation section 0, change record, VERSION, and actual installer/environment contract. Source metadata 0.15.0 does not create an unpublished tag. For an explicitly approved local source, record actual path/revision/dirty identity and apply the same checks without claiming a release. If private web docs cannot be read, use approved local checkout materials.
 
 ## 3. Upgrade only the selected mode and scope
 

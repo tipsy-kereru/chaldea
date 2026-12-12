@@ -28,6 +28,7 @@
 //! external editors, sync tools and checkout changes out of the participating
 //! roots throughout save. If it cannot establish this, allow previews only.
 //! Filesystem rename is not a compare-and-swap against independent writers.
+pub mod controls;
 mod schema;
 mod storage;
 
@@ -53,7 +54,16 @@ struct Layer {
 }
 
 impl Layer {
-    fn load(reads: &mut storage::ReadSet, scope: Scope, path: PathBuf) -> Result<Self> {
+    fn load(reads: &mut storage::ReadSet, roots: Roots<'_>, scope: Scope) -> Result<Self> {
+        let path = match scope {
+            Scope::Global => roots.global.join("config.json"),
+            Scope::Host => roots.host.join("host.json"),
+            Scope::Project => roots
+                .project
+                .context("no trusted project")?
+                .join(".chaldea-settings.json"),
+            Scope::Session => anyhow::bail!("session settings are not a file"),
+        };
         ensure!(path.is_absolute(), "settings root must be absolute");
         let original = reads.read(&path)?;
         let document = match &original {
@@ -80,12 +90,12 @@ impl Snapshot {
     pub fn load(roots: Roots<'_>) -> Result<Self> {
         let mut reads = storage::ReadSet::default();
         let snapshot = Self {
-            global: Layer::load(&mut reads, Scope::Global, roots.global.join("config.json"))?,
+            global: Layer::load(&mut reads, roots, Scope::Global)?,
             project: roots
                 .project
-                .map(|p| Layer::load(&mut reads, Scope::Project, p.join(".chaldea-settings.json")))
+                .map(|_| Layer::load(&mut reads, roots, Scope::Project))
                 .transpose()?,
-            host: Layer::load(&mut reads, Scope::Host, roots.host.join("host.json"))?,
+            host: Layer::load(&mut reads, roots, Scope::Host)?,
         };
         reads.finish()?;
         Ok(snapshot)
@@ -175,6 +185,19 @@ pub struct WriteAccess {
     pub coordinated_writers: bool,
 }
 
+impl WriteAccess {
+    fn require_confirmation(self) -> Result<()> {
+        ensure!(!self.reviewer, "reviewers cannot save settings");
+        ensure!(
+            self.authorized_control,
+            "explicit settings control required"
+        );
+        ensure!(self.trusted_target, "untrusted settings target");
+        ensure!(self.confirmed, "confirm the settings preview first");
+        Ok(())
+    }
+}
+
 pub struct Preview<'a> {
     snapshot: &'a Snapshot,
     session: &'a Document,
@@ -212,13 +235,7 @@ impl Preview<'_> {
 
     /// Apply exactly the previewed change. Returns false for an unchanged value.
     pub fn save(self, access: WriteAccess, current_session: &Document) -> Result<bool> {
-        ensure!(!access.reviewer, "reviewers cannot save settings");
-        ensure!(
-            access.authorized_control,
-            "explicit settings control required"
-        );
-        ensure!(access.trusted_target, "untrusted settings target");
-        ensure!(access.confirmed, "confirm the settings preview first");
+        access.require_confirmation()?;
         ensure!(access.coordinated_writers, "writer isolation required");
         ensure!(self.session == current_session, "stale session preview");
         let changed = self.old() != self.new_value();

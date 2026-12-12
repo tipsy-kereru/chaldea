@@ -89,4 +89,36 @@ theorem accepted_read_is_stable (f : ReadFence) (ok : f.appeared = false) :
 
 example : ReadFence := ⟨false, true, 2, by simp, by simp⟩
 
+structure Control where
+  sequence : Nat
+  explicitUser : Bool
+  reviewer : Bool
+  previewRequired : Bool
+  confirmed : Bool
+
+-- Reserve the event before prompting. A refused confirmation is not reusable.
+def accept (last : Nat) (c : Control) : Nat × Bool :=
+  if c.explicitUser ∧ ¬c.reviewer ∧ last < c.sequence then
+    (c.sequence, !c.previewRequired || c.confirmed)
+  else (last, false)
+
+theorem accepted_control (last : Nat) (c : Control) (h : (accept last c).2 = true) :
+    c.explicitUser ∧ ¬c.reviewer ∧ last < c.sequence ∧
+      (c.previewRequired = true → c.confirmed = true) := by
+  unfold accept at h
+  split at h
+  · rename_i ok
+    refine ⟨ok.1, ok.2.1, ok.2.2, ?_⟩
+    intro required
+    simpa [required] using h
+  · contradiction
+
+theorem no_replay (last : Nat) (c : Control) :
+    (accept (accept last c).1 c).2 = false := by
+  unfold accept
+  split <;> simp_all
+
+example : accept 0 ⟨1, true, false, true, true⟩ = (1, true) := by decide
+example : accept 0 ⟨1, true, false, true, false⟩ = (1, false) := by decide
+
 end Chaldea.Settings

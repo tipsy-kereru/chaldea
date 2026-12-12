@@ -1,7 +1,7 @@
 ---
 name: review-eval
 description: "Design review evaluations and blind instruction-ablation pruning studies from real defects, false positives, intended behavior, and clean changes; run only within approved budgets with blinded inputs separated from labels."
-metadata: {"version": "0.14.0"}
+metadata: {"version": "0.15.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 

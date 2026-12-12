@@ -1,7 +1,7 @@
 ---
 name: harness
 description: "Discover coding harnesses, logins, quotas and Artificial Analysis rankings, show the project policy read-only, or recommend, confirm and save coordinator, worker-tier, reviewer, fallback and approval rows."
-metadata: {"version": "0.14.0"}
+metadata: {"version": "0.15.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
