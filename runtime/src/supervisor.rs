@@ -366,7 +366,7 @@ impl<'a> UnattendedSupervisor<'a> {
         };
         store.record_launch_baseline(&attempt, epoch, &before.rev_id)?;
         let Some(result) = gate.execute(&action, &attempt, binding, adapter)? else {
-            notes.push("Turn stopped before prompt delivery".into());
+            notes.push("Turn stopped; prompt delivery unconfirmed".into());
             return Ok(true);
         };
         gate.exit_code = result.exit_code;
