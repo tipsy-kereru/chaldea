@@ -2,7 +2,7 @@
 
 ## 0.14.0 - 2026-12-12
 
-- Add an optional Rust settings library for scoped preferences, provenance, stricter limits and confirmed single-key saves. A reset restores inheritance without changing required gates, dispatch policy or run state. Portable installation does not enable hooks or create settings files.
+- Add an optional Rust settings library for scoped preferences, provenance, stricter limits and confirmed single-key saves. Reset removes only the selected override, not mandatory gates, other scopes' requirements, dispatch policy or run state. Portable installation does not enable hooks or create settings files.
 
 ## 0.13.0 - 2026-12-12
 

@@ -23,6 +23,11 @@
 //! separate machine-local one for host limits. Project preferences live beside
 //! the project rules, never in the run store. On replacement keep the original
 //! bytes in a sibling `.bak-…` file. Do not check backups or locks into Git.
+//!
+//! Writes require **all** writers to use this protocol. The host must hold
+//! external editors, sync tools and checkout changes out of the participating
+//! roots throughout save. If it cannot establish this, allow previews only.
+//! Filesystem rename is not a compare-and-swap against independent writers.
 mod schema;
 mod storage;
 
@@ -32,30 +37,23 @@ use anyhow::{ensure, Context, Result};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-/// The embedding host supplies trusted, absolute directories. Never derive them
-/// from settings, prompt text or the most recently opened project.
+/// Trusted absolute directories, not fields from a checkout or a prompt.
+/// Omit a project that has not been independently trusted.
 #[derive(Clone, Copy, Debug)]
-pub enum Target<'a> {
-    Global(&'a Path),
-    Project(&'a Path),
-    Host(&'a Path),
+pub struct Roots<'a> {
+    pub global: &'a Path,
+    pub project: Option<&'a Path>,
+    pub host: &'a Path,
 }
 
-/// A read-only snapshot. An absent file inherits; an invalid file is an error.
-pub struct Snapshot {
-    scope: Scope,
+struct Layer {
     path: PathBuf,
     original: Option<Vec<u8>>,
     document: Document,
 }
 
-impl Snapshot {
-    pub fn load(target: Target<'_>) -> Result<Self> {
-        let (scope, path) = match target {
-            Target::Global(root) => (Scope::Global, root.join("config.json")),
-            Target::Project(root) => (Scope::Project, root.join(".chaldea-settings.json")),
-            Target::Host(root) => (Scope::Host, root.join("host.json")),
-        };
+impl Layer {
+    fn load(scope: Scope, path: PathBuf) -> Result<Self> {
         ensure!(path.is_absolute(), "settings root must be absolute");
         let original = storage::read(&path)?;
         let document = match &original {
@@ -64,26 +62,100 @@ impl Snapshot {
             None => Document::empty(scope),
         };
         Ok(Self {
-            scope,
             path,
             original,
             document,
         })
     }
+}
 
-    pub fn document(&self) -> &Document {
-        &self.document
+/// One consistent preview input. Writes validate all layers again under lock.
+pub struct Snapshot {
+    global: Layer,
+    project: Option<Layer>,
+    host: Layer,
+}
+
+impl Snapshot {
+    pub fn load(roots: Roots<'_>) -> Result<Self> {
+        Ok(Self {
+            global: Layer::load(Scope::Global, roots.global.join("config.json"))?,
+            project: roots
+                .project
+                .map(|p| Layer::load(Scope::Project, p.join(".chaldea-settings.json")))
+                .transpose()?,
+            host: Layer::load(Scope::Host, roots.host.join("host.json"))?,
+        })
     }
 
-    /// `None` removes only this override. Resolve `after()` against the other
-    /// scopes to show the inherited result before asking for confirmation.
-    pub fn preview<'a>(&'a self, key: &'a str, value: Option<Value>) -> Result<Preview<'a>> {
-        let mut after = self.document.clone();
+    fn layers(&self) -> impl Iterator<Item = (Scope, &Layer)> {
+        [
+            (Scope::Global, Some(&self.global)),
+            (Scope::Project, self.project.as_ref()),
+            (Scope::Host, Some(&self.host)),
+        ]
+        .into_iter()
+        .filter_map(|(scope, layer)| layer.map(|l| (scope, l)))
+    }
+
+    fn layer(&self, scope: Scope) -> Result<&Layer> {
+        self.layers()
+            .find(|(s, _)| *s == scope)
+            .map(|(_, layer)| layer)
+            .context("scope is not a trusted persistent target")
+    }
+
+    pub fn document(&self, scope: Scope) -> Result<&Document> {
+        Ok(&self.layer(scope)?.document)
+    }
+
+    pub fn effective(&self, session: &Document) -> Result<Resolved> {
+        self.view(session, None)
+    }
+
+    fn view(&self, session: &Document, edit: Option<(Scope, &Document)>) -> Result<Resolved> {
+        let empty;
+        let project = match &self.project {
+            Some(layer) => &layer.document,
+            None => {
+                empty = Document::empty(Scope::Project);
+                &empty
+            }
+        };
+        let select = |scope, current| match edit {
+            Some((target, updated)) if target == scope => updated,
+            _ => current,
+        };
+        resolve(
+            select(Scope::Global, &self.global.document),
+            select(Scope::Project, project),
+            session,
+            select(Scope::Host, &self.host.document),
+            self.project.is_some(),
+        )
+    }
+
+    /// `None` resets only this override. Show the effective result as well as
+    /// the explicit values before accepting confirmation.
+    pub fn preview<'a>(
+        &'a self,
+        session: &'a Document,
+        scope: Scope,
+        key: &'a str,
+        value: Option<Value>,
+    ) -> Result<Preview<'a>> {
+        let target = self.layer(scope)?;
+        let mut after = target.document.clone();
         after.change(key, value)?;
+        let effective = self.view(session, Some((scope, &after)))?;
         Ok(Preview {
-            before: self,
+            snapshot: self,
+            session,
+            scope,
+            target,
             key,
             after,
+            effective,
         })
     }
 }
@@ -95,21 +167,28 @@ pub struct WriteAccess {
     pub reviewer: bool,
     pub trusted_target: bool,
     pub confirmed: bool,
+    /// True only while the host excludes all non-protocol writers, including
+    /// editors and session changes. User confirmation alone is not exclusion.
+    pub coordinated_writers: bool,
 }
 
 pub struct Preview<'a> {
-    before: &'a Snapshot,
+    snapshot: &'a Snapshot,
+    session: &'a Document,
+    scope: Scope,
+    target: &'a Layer,
     key: &'a str,
     after: Document,
+    effective: Resolved,
 }
 
 impl Preview<'_> {
     pub fn scope(&self) -> Scope {
-        self.before.scope
+        self.scope
     }
 
     pub fn path(&self) -> &Path {
-        &self.before.path
+        &self.target.path
     }
 
     pub fn key(&self) -> &str {
@@ -117,19 +196,19 @@ impl Preview<'_> {
     }
 
     pub fn old(&self) -> Option<&Value> {
-        self.before.document.get(self.key)
+        self.target.document.get(self.key)
     }
 
     pub fn new_value(&self) -> Option<&Value> {
         self.after.get(self.key)
     }
 
-    pub fn after(&self) -> &Document {
-        &self.after
+    pub fn effective(&self) -> &Resolved {
+        &self.effective
     }
 
     /// Apply exactly the previewed change. Returns false for an unchanged value.
-    pub fn save(self, access: WriteAccess) -> Result<bool> {
+    pub fn save(self, access: WriteAccess, current_session: &Document) -> Result<bool> {
         ensure!(!access.reviewer, "reviewers cannot save settings");
         ensure!(
             access.authorized_control,
@@ -137,15 +216,26 @@ impl Preview<'_> {
         );
         ensure!(access.trusted_target, "untrusted settings target");
         ensure!(access.confirmed, "confirm the settings preview first");
-        let expected = self.before.original.as_deref();
-        if self.old() == self.new_value() {
+        ensure!(access.coordinated_writers, "writer isolation required");
+        ensure!(self.session == current_session, "stale session preview");
+        let changed = self.old() != self.new_value();
+        let mut locks = Vec::new();
+        if changed {
+            for (_, layer) in self.snapshot.layers() {
+                locks.push(storage::lock(&layer.path)?);
+            }
+        }
+        for (_, layer) in self.snapshot.layers() {
             ensure!(
-                storage::read(self.path())?.as_deref() == expected,
+                storage::read(&layer.path)? == layer.original,
                 "stale settings preview"
             );
+        }
+        if !changed {
             return Ok(false);
         }
-        storage::replace(self.path(), expected, &self.after.bytes()?)?;
+        let lock = locks.iter().find(|l| l.path == self.path()).unwrap();
+        lock.replace(self.target.original.as_deref(), &self.after.bytes()?)?;
         Ok(true)
     }
 }

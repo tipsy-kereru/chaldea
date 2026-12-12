@@ -20,34 +20,53 @@ theorem bounds (host project rounds floor requested : Nat) :
     min host project ≤ host ∧ min host project ≤ project ∧ min 3 rounds ≤ 3 ∧
     floor ≤ max floor requested ∧ requested ≤ max floor requested := by omega
 
+-- A revision covers every contributing scope, not only the selected file.
+structure View where
+  personal : Nat
+  project : Nat
+  session : Nat
+  host : Nat
+  deriving DecidableEq
+
 structure Request where
   authorized : Bool
   reviewer : Bool
   confirmed : Bool
   trusted : Bool
   safe : Bool
-  expected : Nat
-  next : Nat
+  coordinated : Bool
+  expected : View
+  next : View
 
-def save (r : Request) (current : Nat) : Nat :=
-  if r.authorized ∧ ¬r.reviewer ∧ r.confirmed ∧ r.trusted ∧ r.safe ∧ r.expected = current
+def save (r : Request) (current : View) : View :=
+  if r.authorized ∧ ¬r.reviewer ∧ r.confirmed ∧ r.trusted ∧ r.safe ∧
+      r.coordinated ∧ r.expected = current
     then r.next else current
 
-theorem changed_only_if (r : Request) (current : Nat) (h : save r current ≠ current) :
-    r.authorized ∧ ¬r.reviewer ∧ r.confirmed ∧ r.trusted ∧ r.safe ∧ r.expected = current := by
+theorem changed_only_if (r : Request) (current : View) (h : save r current ≠ current) :
+    r.authorized ∧ ¬r.reviewer ∧ r.confirmed ∧ r.trusted ∧ r.safe ∧
+      r.coordinated ∧ r.expected = current := by
   unfold save at h
   split at h
   · assumption
   · contradiction
 
-theorem stale_after_write (a b : Request) (current : Nat)
+theorem stale_after_write (a b : Request) (current : View)
     (same : b.expected = current) (changed : save a current ≠ current) :
     save b (save a current) = save a current := by
   apply Classical.byContradiction
   intro h
-  exact changed ((changed_only_if b _ h).2.2.2.2.2.symm.trans same)
+  exact changed ((changed_only_if b _ h).2.2.2.2.2.2.symm.trans same)
 
-example : save ⟨true, false, true, true, true, 1, 2⟩ 1 = 2 := by decide
+theorem uncoordinated_refused (r : Request) (v : View) (h : r.coordinated = false) :
+    save r v = v := by simp [save, h]
+
+private def initial : View := ⟨1, 1, 0, 0⟩
+private def resetProject : Request :=
+  ⟨true, false, true, true, true, true, initial, {initial with project := 0}⟩
+
+example : (save resetProject initial).project = 0 := by decide
+example : (save resetProject {initial with personal := 0}).project = 1 := by decide
 example : resolve none (some .supervised) (some .auto) true = .supervised := by decide
 
 end Chaldea.Settings

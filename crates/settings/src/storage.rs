@@ -18,35 +18,57 @@ pub(crate) fn read(path: &Path) -> Result<Option<Vec<u8>>> {
     dir.read(name)
 }
 
-pub(crate) fn replace(path: &Path, expected: Option<&[u8]>, next: &[u8]) -> Result<()> {
-    ensure!(next.len() <= LIMIT, "settings exceed 64 KiB");
+pub(crate) struct Locked<'a> {
+    pub path: &'a Path,
+    dir: Directory<'a>,
+    name: &'a str,
+    #[cfg(windows)]
+    _lock: File,
+}
+
+// Never wait while holding another scope: overlapping or aliased roots
+// must fail closed rather than deadlock.
+pub(crate) fn lock(path: &Path) -> Result<Locked<'_>> {
     let (parent, name) = split(path)?;
     let dir = Directory::pin(parent)?;
     #[cfg(unix)]
-    dir.fd.lock()?;
-    #[cfg(windows)]
-    let _lock = dir.lock(name)?;
-    ensure!(
-        dir.read(name)?.as_deref() == expected,
-        "stale settings preview"
-    );
-    if expected == Some(next) {
-        return Ok(());
-    }
+    dir.fd.try_lock()?;
+    Ok(Locked {
+        path,
+        name,
+        #[cfg(windows)]
+        _lock: dir.lock(name)?,
+        dir,
+    })
+}
 
-    let staged = dir.stage(next)?;
-    if let Some(old) = expected {
-        let backup = dir.stage(old)?;
-        let suffix = backup.path.file_name().unwrap().to_str().unwrap();
-        let destination = format!("{name}.bak-{}", suffix.trim_start_matches('.'));
-        backup.publish(&destination, false)?;
-        // An editor may have saved during staging. Preserve its version too.
+impl Locked<'_> {
+    pub fn replace(&self, expected: Option<&[u8]>, next: &[u8]) -> Result<()> {
+        ensure!(next.len() <= LIMIT, "settings exceed 64 KiB");
+        let dir = &self.dir;
+        let name = self.name;
         ensure!(
             dir.read(name)?.as_deref() == expected,
             "stale settings preview"
         );
+        if expected == Some(next) {
+            return Ok(());
+        }
+
+        let staged = dir.stage(next)?;
+        if let Some(old) = expected {
+            let backup = dir.stage(old)?;
+            let suffix = backup.path.file_name().unwrap().to_str().unwrap();
+            let destination = format!("{name}.bak-{}", suffix.trim_start_matches('.'));
+            backup.publish(&destination, false)?;
+            // An editor may have saved during staging. Preserve its version too.
+            ensure!(
+                dir.read(name)?.as_deref() == expected,
+                "stale settings preview"
+            );
+        }
+        staged.publish(name, expected.is_some())
     }
-    staged.publish(name, expected.is_some())
 }
 
 fn optional<T>(result: io::Result<T>) -> io::Result<Option<T>> {
@@ -351,7 +373,7 @@ mod windows {
                 .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
                 .open(self.path.join(format!("{name}.lock")))?;
             ensure!(checked_len(&lock)? == 0, "occupied settings lock");
-            lock.lock()?;
+            lock.try_lock()?;
             Ok(lock)
         }
 
@@ -447,6 +469,10 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
     use std::sync::Barrier;
+
+    fn replace(path: &Path, expected: Option<&[u8]>, next: &[u8]) -> Result<()> {
+        lock(path)?.replace(expected, next)
+    }
 
     fn backups(dir: &Path) -> Vec<Vec<u8>> {
         fs::read_dir(dir)
@@ -645,6 +671,48 @@ mod tests {
         assert!(staged.publish("occupied", false).is_err());
         assert_eq!(fs::read(path).unwrap(), b"original");
         assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn held_contributor_lock_blocks_another_scope_and_late_edit_is_preserved() {
+        use crate::{Document, Roots, Scope, Snapshot, WriteAccess};
+        let (_g, global) = fixture();
+        let (_p, project) = fixture();
+        let (_h, host) = fixture();
+        let path = global.join("config.json");
+        fs::write(&path, br#"{"version":1,"mode":"auto"}"#).unwrap();
+        let target = project.join(".chaldea-settings.json");
+        let old = br#"{"version":1,"mode":"off"}"#;
+        fs::write(&target, old).unwrap();
+        let snapshot = Snapshot::load(Roots {
+            global: &global,
+            project: Some(&project),
+            host: &host,
+        })
+        .unwrap();
+        let session = Document::empty(Scope::Session);
+        let reset = || {
+            snapshot
+                .preview(&session, Scope::Project, "mode", None)
+                .unwrap()
+        };
+        let access = WriteAccess {
+            authorized_control: true,
+            reviewer: false,
+            trusted_target: true,
+            confirmed: true,
+            coordinated_writers: true,
+        };
+        let writer = lock(&path).unwrap();
+        assert!(reset().save(access, &session).is_err());
+        let late = br#"{"version":1,"mode":"manual"}"#;
+        writer
+            .replace(Some(br#"{"version":1,"mode":"auto"}"#), late)
+            .unwrap();
+        drop(writer);
+        assert!(reset().save(access, &session).is_err());
+        assert_eq!(fs::read(path).unwrap(), late);
+        assert_eq!(fs::read(target).unwrap(), old);
     }
 
     #[test]
