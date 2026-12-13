@@ -197,6 +197,51 @@ fn changing_either_contributor_invalidates_the_other_reset() {
 }
 
 #[test]
+fn competing_confirmations_commit_once_and_rollback_needs_a_fresh_preview() {
+    let files = Files::new();
+    let path = files.project.path().join(".chaldea-settings.json");
+    let old = br#"{"version":1,"mode":"manual","max_rounds":2}"#;
+    fs::write(&path, old).unwrap();
+    let session = &files.session;
+    let initial = Snapshot::load(files.roots()).unwrap();
+    let edit = |mode| {
+        initial
+            .preview(session, Scope::Project, "mode", Some(json!(mode)))
+            .unwrap()
+    };
+    let rollback = edit("manual");
+    let edits = [edit("off"), edit("supervised")];
+    let ready = std::sync::Barrier::new(2);
+    let results = std::thread::scope(|scope| {
+        let threads = edits.map(|preview| {
+            let ready = &ready;
+            scope.spawn(move || {
+                ready.wait();
+                preview.save(CONFIRMED, session)
+            })
+        });
+        threads.map(|t| t.join().unwrap())
+    });
+    let winner = match results {
+        [Ok(true), Err(_)] => "off",
+        [Err(_), Ok(true)] => "supervised",
+        other => panic!("expected exactly one committed preview: {other:?}"),
+    };
+    assert!(rollback.save(CONFIRMED, session).is_err());
+    let fresh = Snapshot::load(files.roots()).unwrap();
+    let restore = fresh
+        .preview(session, Scope::Project, "mode", Some(json!("manual")))
+        .unwrap();
+    assert_eq!(restore.old(), Some(&json!(winner)));
+    assert!(restore.save(CONFIRMED, session).unwrap());
+    let restored: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(
+        restored,
+        serde_json::from_slice::<serde_json::Value>(old).unwrap()
+    );
+}
+
+#[test]
 fn independent_editor_prevents_overwrite_even_when_bytes_still_match() {
     let files = Files::new();
     let path = files.project.path().join(".chaldea-settings.json");

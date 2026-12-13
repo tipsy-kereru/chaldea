@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -19,17 +20,17 @@ test('a managed child registers neither controls nor standalone guidance', t => 
   assert.deepEqual(registered, []);
 });
 
-const binary = fileURLToPath(new URL('../target/release/chaldea-interactive' +
+const tool = name => fileURLToPath(new URL(`../target/release/chaldea-${name}` +
   (process.platform === 'win32' ? '.exe' : ''), import.meta.url));
 function fixture(t) {
-  const root = mkdtempSync(join(tmpdir(), 'chaldea-'));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'chaldea-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const dir = name => { const path = join(root, name); mkdirSync(path); return path; };
-  const options = { binary, project: 'test', profile: 'personal',
+  const options = { binary: tool('interactive'), project: 'test', profile: 'personal',
     worktree: dir('project'), global: dir('user'), host: dir('machine') };
   const file = join(options.worktree, '.chaldea-settings.json');
   writeFileSync(file, '{"version":1,"mode":"auto"}');
-  return { file, open(harness, sessionControls = true, branch = []) {
+  return { file, options, dir, open(harness, sessionControls = true, branch = []) {
     const handlers = new Map();
     const notices = [];
     let id = 'original';
@@ -49,6 +50,47 @@ function fixture(t) {
       prepare: event => call('before_agent_start', event) };
   } };
 }
+
+test('OMP, Claude Code and Codex share policy, not overrides or hook receipts', async t => {
+  const { file, open, dir, options } = fixture(t);
+  const state = dir('journals');
+  function hook(name, event, cwd = options.worktree) {
+    const project = cwd === options.worktree ? options.project : 'other';
+    const output = execFileSync(tool(name), [cwd, options.global, options.host, state,
+      project, options.profile], { cwd, encoding: 'utf8',
+      input: JSON.stringify({ cwd, session_id: 'original', ...event }) });
+    return output ? JSON.parse(output) : null;
+  }
+  const startup = { hook_event_name: 'SessionStart', source: 'startup' };
+  const submit = { hook_event_name: 'UserPromptSubmit', prompt: 'chal:mode project auto' };
+  const hooks = ['claude', 'codex'];
+  const omp = open('omp');
+  const event = { systemPrompt: ['base'], prompt: 'hello' };
+  const turn = name => hook(name, name === 'codex' ? { ...submit, turn_id: 'turn' } : submit);
+  writeFileSync(join(options.global, 'config.json'), '{"version":1,"mode":"off"}');
+  assert.match(omp.prepare(event).systemPrompt.at(-1), /Chaldea auto/);
+  const other = dir('other');
+  for (const name of hooks) {
+    assert.match(hook(name, startup).hookSpecificOutput.additionalContext, /Chaldea auto/);
+    assert.equal(hook(name, startup, other), null);
+  }
+  await omp.call('chal-mode', 'supervised');
+  for (const name of hooks) assert.equal(turn(name), null);
+  writeFileSync(file, '{');
+  assert.equal(omp.prepare(event), undefined);
+  assert.match(omp.notices.at(-1), /unavailable/);
+  for (const name of hooks) assert.match(turn(name).systemMessage, /unavailable/);
+  assert.equal(readFileSync(file, 'utf8'), '{');
+  writeFileSync(file, '{"version":1,"mode":"off"}');
+  for (const name of hooks) {
+    assert.match(turn(name).hookSpecificOutput.additionalContext, /^Retire/);
+    assert.equal(turn(name), null);
+  }
+  assert.match(omp.prepare(event).systemPrompt.at(-1), /Chaldea supervised/);
+  omp.switchTo('new');
+  assert.equal(omp.prepare(event), undefined);
+  assert.equal(readFileSync(file, 'utf8'), '{"version":1,"mode":"off"}');
+});
 
 test('fresh native prompts preserve other extensions and isolate active branches', async t => {
   const { open, file } = fixture(t);

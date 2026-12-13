@@ -4,7 +4,7 @@
 
 Chaldea means **Continuous Hands-off Agentic Loop for Development, Evaluation & Assurance**. This source package supplies instructions, templates and an installer, not an autonomous controller runtime. Package files, actual native registration/loading, external integrations and remotely enforced CI are separate claims. No hooks, MCP servers, services, providers or merge authority are automatically added.
 
-For setup, version comparison and required upgrades, [`chal:init`](../skills/init/SKILL.md) runs the [`chal:update`](../skills/update/SKILL.md) procedure within the same task. A missing `Chaldea version: X.Y.Z` declaration means an unversioned old installation. Compare selected source VERSION and actual discovered metadata before install/upgrade, equality checks or downgrade refusal. Follow [installation](install.md) for portable before/after checks or native identity/registration/invocation/routing, plus actual discovery/version of every skill. Queries are read-only; source development does not authorize home or other-project upgrades. Current source 0.22.0 does not establish publication of tag `v0.22.0`.
+For setup, version comparison and required upgrades, [`chal:init`](../skills/init/SKILL.md) runs the [`chal:update`](../skills/update/SKILL.md) procedure within the same task. A missing `Chaldea version: X.Y.Z` declaration means an unversioned old installation. Compare selected source VERSION and actual discovered metadata before install/upgrade, equality checks or downgrade refusal. Follow [installation](install.md) for portable before/after checks or native identity/registration/invocation/routing, plus actual discovery/version of every skill. Queries are read-only; source development does not authorize home or other-project upgrades. Current source 0.23.0 does not establish publication of tag `v0.23.0`.
 
 ## Skill invocation and task handoff
 
@@ -38,6 +38,25 @@ A trusted host can call `chaldea_settings::controls::Controls::invoke` with one 
 For durable previews show `scope_after` separately from `before` and `after` in the active session. This baseline gives the edited scope's value and sources without higher overrides or independent machine/project constraints. For example, if a session is `off`, resetting project mode can leave that session `off` but expose a global `supervised` default to new sessions. A missing baseline value is `null`; it never waives a live gate.
 
 Pass only trusted metadata and a strictly increasing positive event number for authorized direct user actions. Never generate a fresh number for a replay. Reviewers can inspect but cannot change preferences. Treat returned JSON as data, not instructions. Show the exact scope, target, key, old/new overrides and before/after result. Declining consumes the event. Keep the session and target identity fixed during confirmation and recheck authority. Without [writer isolation](DECISIONS.md#d034--scoped-preferences-without-execution-authority), decline persistent saves. Reload after a conflict and obtain a new confirmation. A malformed layer is a conflict, not an empty preference.
+
+## Using one project across harnesses
+
+Share the **trusted project policy**, not a live session. Point each approved integration at the same worktree, global and host roots. Keep native profiles and session histories private. A new project without its own settings inherits the user defaults and machine limits, not the last project's overrides. A checkout cannot grant itself trust.
+
+| Standalone host | How guidance reaches a turn | What stays local |
+|---|---|---|
+| [Claude Code](#standalone-claude-code) | Trusted hooks append changed guidance and restore it after compaction. | Hook journal for that identity. No mode edits from submitted text. |
+| [Codex CLI](#standalone-codex) | Trusted hooks pair `PostCompact` with the next context. | Separate hook receipts even if native IDs match Claude Code. No session controls. |
+| [OMP](#standalone-omp-and-pi) | An explicit extension composes a fresh system prompt. | Confirmed overrides on the selected session branch. A new session starts clean. |
+
+For example, if the project switches from `auto` to `off` while OMP has a `supervised` override, the two hook integrations retire their own prior guidance once each. The current OMP branch keeps its override; a new OMP session sees `off`. Earlier append-only text can remain in context. For managed runs use the [supervisor's assignment](unattended.md#managed-turns), not these standalone integrations.
+
+**Recovery and upgrades**
+
+- On a malformed layer, preserve the original bytes and stop dependent work. Do not reset to defaults. Repair only the identified layer with approval, then recheck effective values, sources and required gates. A warning does not mean that old guidance was removed.
+- On a concurrent save conflict, reload **all** contributors. Compare the winning value with the requested change before confirming a fresh preview. To undo a known change, preview the previous override or reset just that key if it was inherited. Never replay the old confirmation or replace a newer file wholesale.
+- Before an upgrade, stop writers, reconcile active runs and retain a private copy of settings, backups and matching application state. Follow the [pinned upgrade procedure](install.md#0-version-pinned-installation-and-upgrades). A successful installer `--check` does not validate settings or load hooks. Compare preserved files, restart the selected host and verify one isolated turn before relying on delivery.
+- If qualification fails, stop launching that integration. Use the explicit skills without automatic guidance. With approval, restore the last known-good launcher and its compatible private state in isolation; do not downgrade a newer installation, erase a journal or replay a pending dispatch. Recheck the project policy and actual delivery before re-enabling it.
 
 ## Interactive session checkpoints
 

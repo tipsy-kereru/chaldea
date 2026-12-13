@@ -114,6 +114,30 @@ fn missing_elan_prints_lean_notice_without_installing() {
 }
 
 #[test]
+fn installation_and_repair_preserve_broken_settings_and_backups() {
+    let (_temp, cwd) = project();
+    let active = cwd.join(".chaldea-settings.json");
+    let backup = cwd.join(".chaldea-settings.json.bak-existing");
+    let good = br#"{"version":1,"mode":"off"}"#;
+    fs::write(&active, b"{broken").unwrap();
+    fs::write(&backup, good).unwrap();
+    let install = || {
+        let mut cmd = command(&cwd);
+        cmd.args(["--skills-dir", "private skills"]);
+        cmd
+    };
+    run(&mut install(), 0);
+    let skill = cwd.join("private skills/chal-run/SKILL.md");
+    fs::remove_file(&skill).unwrap();
+    run(install().arg("--check"), 1);
+    run(&mut install(), 0);
+    run(install().arg("--check"), 0);
+    assert!(skill.is_file());
+    assert_eq!(fs::read(active).unwrap(), b"{broken");
+    assert_eq!(fs::read(backup).unwrap(), good);
+}
+
+#[test]
 fn cwd_home_target_and_literal_shell_metacharacters() {
     let (_temp, cwd) = project();
     let project = cwd.join("project $(touch EXPLOIT) `touch EXPLOIT2`");

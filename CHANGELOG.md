@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.23.0 - 2026-12-13
+
+- Document shared project settings and recovery across Claude Code, Codex and OMP. Cover session isolation, damaged settings, competing saves and installer repair without enabling integrations or changing defaults.
+
 ## 0.22.0 - 2026-12-13
 
 - Enforce shared host and project resource limits for opted-in unattended turns and DoD commands. Unconfirmed exits retain their reservations until reconciled.
