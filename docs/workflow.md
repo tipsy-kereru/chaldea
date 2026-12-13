@@ -82,7 +82,14 @@ export default pi => interactive(pi, {
 });
 ```
 
-From the selected worktree use `omp --trusted-extension /absolute/standalone.mjs` or, with `harness: 'pi'`, `pi --no-extensions --no-approve -e /absolute/standalone.mjs`. Load once. Neither installer enables this. Remove the launch argument to disable it; prior native history remains. To check the adapter from source after the release build, run `node --test adapters/interactive.test.mjs`.
+From the selected worktree use `omp --trusted-extension /absolute/standalone.mjs` or, with `harness: 'pi'`, `pi --no-extensions --no-approve -e /absolute/standalone.mjs`. Load once. Neither installer enables this. Remove the launch argument to disable it; prior native history remains.
+
+The integration test runs **three** local binaries, not just the OMP bridge. In a clean, trusted Chaldea source checkout, build all three from the same reviewed revision before running the test. Use a native build, not a cross-compilation target. This does not register any hooks.
+
+```sh
+cargo build --release --locked --target-dir target -p chaldea-settings --bin chaldea-interactive --bin chaldea-claude --bin chaldea-codex
+node --test adapters/interactive.test.mjs
+```
 
 - `/chal-settings`, `/chal-status` and `/chal-mode` take the logical arguments above. Only a confirmed session change appends a private native entry. `/chal-mode project auto` and other file changes are previews only: the extension cannot exclude external writers. A native entry is resumable only once the harness saves the session. No provider delivery or enforcement receipt is inferred from preparation.
 - Every request reads the selected native path again, including after compaction and tree navigation. A new session ID starts clean even on a copied fork. OMP takes a fresh prompt base; Pi uses the `chaldea_interactive` section. A forced prompt or another extension overriding the result can prevent delivery. Manual guidance recognizes explicit `chal:` and `chal-` invocations, not natural-language assignments. No role restoration or automatic execution.
