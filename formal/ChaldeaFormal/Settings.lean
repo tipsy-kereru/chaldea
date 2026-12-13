@@ -488,4 +488,13 @@ theorem stable_failure_counts (prior : Nat) :
 example : diskFailures true false 2 = 3 := by decide
 example : diskFailures false false 2 = 2 := by decide
 
+-- Failure settlement is part of the worker receipt, not a new budgeted turn.
+def settleDisk (turns prior : Nat) (passed : Bool) : Nat × Nat :=
+  (turns, diskFailures true passed prior)
+
+theorem settle_at_cap (cap : Nat) :
+    settleDisk cap 2 false = (cap, 3) := rfl
+
+example : settleDisk 3 2 false = (3, 3) := by decide
+
 end Chaldea.Settings

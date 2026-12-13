@@ -1465,6 +1465,39 @@ impl StateStore {
         })
     }
 
+    pub(crate) fn receive_worker_exit(
+        &self,
+        run_id: &str,
+        epoch: i64,
+        task_id: i64,
+        options: DeliveryOptions<'_>,
+        failure: Option<&str>,
+    ) -> Result<Option<(i64, bool)>> {
+        // No recovery step is guaranteed after the last budgeted turn. Commit any
+        // observed disk failure and its escalation before acknowledging the worker.
+        let (delivery, receipt) = self.mutate(run_id, Some(epoch), |conn, run| {
+            let delivery = conn.query_row(
+                "SELECT COALESCE(MAX(delivery_id),0)+1 FROM processed_deliveries WHERE run_id=?",
+                [run_id],
+                |row| row.get(0),
+            )?;
+            Self::receive(
+                conn,
+                run.clone(),
+                delivery,
+                task_id,
+                DeliveryOutcome::WorkerExited,
+                options,
+            )?;
+            let receipt = failure
+                .map(|sig| Self::check_failure(conn, &run, task_id, sig))
+                .transpose()?;
+            Ok((delivery, receipt))
+        })?;
+        self.mark_delivery_acked(run_id, epoch, delivery)?;
+        Ok(receipt)
+    }
+
     pub fn record_check_failure(
         &self,
         run_id: &str,
@@ -1473,21 +1506,50 @@ impl StateStore {
         failure_sig: &str,
     ) -> Result<(i64, bool)> {
         self.mutate(run_id, Some(epoch), |conn, run| {
-            let t = task(conn, run_id, task_id)?;
-            ensure!(!matches!(t.status, TaskStatus::Done | TaskStatus::Rejected),
-                InvariantViolationError(format!("Cannot record check failure on terminal task {task_id}")));
-            let count = if t.last_failure_sig.as_deref() == Some(failure_sig) { t.consecutive_failures + 1 } else { 1 };
-            let escalated = count >= MAX_CONSECUTIVE_FAILURES;
-            let status = if escalated { TaskStatus::BlockedDecision } else { TaskStatus::Ready };
-            conn.execute("UPDATE tasks SET consecutive_failures=?,last_failure_sig=?,status=?,verified_rev=NULL,pass_rev=NULL,pre_block_status=?
-                WHERE run_id=? AND task_id=?", (count,failure_sig,status,escalated.then_some(TaskStatus::Ready),run_id,task_id))?;
-            if escalated {
-                open_decision(conn,run_id,task_id,"coordinator","new_scope_decision",&format!("task:{task_id}"),
-                    &format!("Required check failed {count} times consecutively with signature {failure_sig}"))?;
-            }
-            trace(conn, &run, "manager", "checkFailed", json!({"epoch":epoch,"taskId":task_id,"escalate":escalated}))?;
-            Ok((count, escalated))
+            Self::check_failure(conn, &run, task_id, failure_sig)
         })
+    }
+
+    fn check_failure(
+        conn: &Connection,
+        run: &RunRecord,
+        task_id: i64,
+        failure_sig: &str,
+    ) -> Result<(i64, bool)> {
+        let run_id = &run.run_id;
+        let epoch = run.owner_epoch;
+        let t = task(conn, run_id, task_id)?;
+        ensure!(
+            !matches!(t.status, TaskStatus::Done | TaskStatus::Rejected),
+            InvariantViolationError(format!(
+                "Cannot record check failure on terminal task {task_id}"
+            ))
+        );
+        let count = if t.last_failure_sig.as_deref() == Some(failure_sig) {
+            t.consecutive_failures + 1
+        } else {
+            1
+        };
+        let escalated = count >= MAX_CONSECUTIVE_FAILURES;
+        let status = if escalated {
+            TaskStatus::BlockedDecision
+        } else {
+            TaskStatus::Ready
+        };
+        conn.execute("UPDATE tasks SET consecutive_failures=?,last_failure_sig=?,status=?,verified_rev=NULL,pass_rev=NULL,pre_block_status=?
+                WHERE run_id=? AND task_id=?", (count,failure_sig,status,escalated.then_some(TaskStatus::Ready),run_id,task_id))?;
+        if escalated {
+            open_decision(conn,run_id,task_id,"coordinator","new_scope_decision",&format!("task:{task_id}"),
+                    &format!("Required check failed {count} times consecutively with signature {failure_sig}"))?;
+        }
+        trace(
+            conn,
+            run,
+            "manager",
+            "checkFailed",
+            json!({"epoch":epoch,"taskId":task_id,"escalate":escalated}),
+        )?;
+        Ok((count, escalated))
     }
 
     pub fn record_review_changes_requested(

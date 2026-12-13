@@ -79,7 +79,7 @@ Each supervised DoD command owns an empty `dod-<worktree hash>` directory in the
 
 A worktree mutation or unreadable disk audit after a command stops subsequent commands and counts as a failed check. Admission failures, including inability to create the marker, do not count as command failures. Another writer's edits during a denial are not attributed to DoD. After a successful worker receipt, recovery resumes verification of the reported revision, not a new worker. A failed final resource check leaves an already charged action prepared for retry.
 
-If retry observations are unstable, `verification_unstable` retains the report. Stop competing edits before approving another observation. Only a stable revision mismatch invalidates the report. A repeatable `git diff --check` failure on the reported revision counts towards the three-failure limit, including after manager takeover.
+If retry observations are unstable, `verification_unstable` retains the report. Stop competing edits before approving another observation. Only a stable revision mismatch invalidates the report. A repeatable `git diff --check` failure counts towards the three-failure limit. The supervisor records it with the worker receipt, even on the last budgeted turn, before another manager can take over.
 
 `status --json` exposes the worktree marker as `verification_hold` independently of `waiting_reason` and task-specific `held_actions`. Plain status also shows the marker when another reason takes precedence.
 

@@ -239,11 +239,13 @@ impl<'a> UnattendedSupervisor<'a> {
                     if let Some(note) = gate.audit_paths(root, &before, &after, true)? {
                         notes.push(note);
                     } else {
-                        gate.worker_exited(&after.rev_id, reported)?;
+                        let failure = gate.worker_exited(&after, reported, stable)?;
                         notes.push(format!("Confirmed prior writer attempt {id} exited ({}, report_matched={}); cleared writer lock", exit.reason, flag(reported)));
                         gate.attempt_id = 0;
-                        if reported && !scheduler.held_task_ids(run_id)?.contains(&tid) {
-                            notes.push(gate.verify_and_enqueue_review(root, &after, stable)?);
+                        if let Some(note) = failure {
+                            notes.push(note);
+                        } else if reported && !scheduler.held_task_ids(run_id)?.contains(&tid) {
+                            notes.push(gate.verify_and_enqueue_review(root, &after)?);
                         }
                     }
                 } else {
@@ -928,16 +930,38 @@ impl<'a> TaskGate<'a> {
         Ok(format!("Task {tid} {role} hit rate limit (reset={reset})"))
     }
 
-    fn worker_exited(&self, rev: &str, reported: bool) -> Result<()> {
-        self.delivery(
-            DeliveryOutcome::WorkerExited,
+    fn worker_exited(
+        &self,
+        after: &WorktreeSnapshot,
+        reported: bool,
+        stable: bool,
+    ) -> Result<Option<String>> {
+        let failure = if !reported {
+            None
+        } else if !stable {
+            Some("unstable-disk-observation")
+        } else if !after.diff_check_ok {
+            Some("git-diff-check")
+        } else {
+            None
+        };
+        let receipt = self.store.receive_worker_exit(
+            &self.task.run_id,
+            self.epoch,
+            self.task.task_id,
             DeliveryOptions {
-                rev: Some(rev),
+                rev: Some(&after.rev_id),
                 reported,
                 ..self.receipt()
             },
+            failure,
         )?;
-        Ok(())
+        Ok(receipt.zip(failure).map(|((count, escalated), sig)| {
+            format!(
+                "Disk gate failed ({sig}); count={count}, escalated={}",
+                flag(escalated)
+            )
+        }))
     }
 
     fn finish_worker(
@@ -981,7 +1005,9 @@ impl<'a> TaskGate<'a> {
             )?;
             tmp.persist(path)?;
         }
-        self.worker_exited(&after.rev_id, reported)?;
+        if let Some(note) = self.worker_exited(&after, reported, stable)? {
+            return Ok(note);
+        }
         if !reported {
             let rc = optional_number(result.exit_code);
             let (count, escalated) = self.failure(&format!("worker-failed-rc{rc}"))?;
@@ -989,7 +1015,7 @@ impl<'a> TaskGate<'a> {
         }
         let task = self.store.get_task(&self.task.run_id, tid)?;
         let gate = TaskGate::new(self.store, self.epoch, &task, "worker");
-        gate.verify_and_enqueue_review(root, &after, stable)
+        gate.verify_and_enqueue_review(root, &after)
     }
 
     fn failure(&self, signature: &str) -> Result<(i64, bool)> {
@@ -1037,7 +1063,7 @@ impl<'a> TaskGate<'a> {
             )?;
             return Ok("Blocked stale verification retry".into());
         }
-        self.verify_and_enqueue_review(root, disk, true)
+        self.verify_and_enqueue_review(root, disk)
     }
 
     fn record_dod_failure(
@@ -1054,21 +1080,11 @@ impl<'a> TaskGate<'a> {
         receipt
     }
 
-    fn verify_and_enqueue_review(
-        &self,
-        root: &Path,
-        after: &WorktreeSnapshot,
-        stable: bool,
-    ) -> Result<String> {
-        if !stable || !after.diff_check_ok {
-            let signature = if stable {
-                "git-diff-check"
-            } else {
-                "unstable-disk-observation"
-            };
-            let (count, escalated) = self.failure(signature)?;
+    fn verify_and_enqueue_review(&self, root: &Path, after: &WorktreeSnapshot) -> Result<String> {
+        if !after.diff_check_ok {
+            let (count, escalated) = self.failure("git-diff-check")?;
             return Ok(format!(
-                "Disk gate failed ({signature}); count={count}, escalated={}",
+                "Disk gate failed (git-diff-check); count={count}, escalated={}",
                 flag(escalated)
             ));
         }
@@ -1674,7 +1690,7 @@ mod tests {
                 }
                 let mut gate = TaskGate::new(&store, 1, &task, "worker");
                 gate.attempt_id = attempt.attempt_id;
-                gate.worker_exited(&disk.rev_id, true)?;
+                gate.worker_exited(&disk, true, true)?;
                 gate.attempt_id = 0;
                 if scenario == "concurrent" {
                     f.start("writer", &[calc_task()], 2, 2.0)?;
@@ -1682,16 +1698,16 @@ mod tests {
                     let path = f.repo.join("calc.rs");
                     let saved = fs::read(&path)?;
                     fs::write(&path, "temporary peer edit")?;
-                    gate.verify_and_enqueue_review(&f.repo, &disk, true)?;
+                    gate.verify_and_enqueue_review(&f.repo, &disk)?;
                     fs::write(path, saved)?;
                     f.store
                         .reconcile_action("writer", 1, writer.action_id, Some(true), 0.0)?;
                     let task = f.store.get_task("writer", 1)?;
                     let mut peer = TaskGate::new(&f.store, 1, &task, "worker");
                     peer.attempt_id = writer.attempt_id;
-                    peer.worker_exited(&disk.rev_id, false)?;
+                    peer.worker_exited(&disk, false, true)?;
                 } else {
-                    gate.verify_and_enqueue_review(&f.repo, &disk, true)?;
+                    gate.verify_and_enqueue_review(&f.repo, &disk)?;
                 }
                 1
             } else {
@@ -1747,37 +1763,41 @@ mod tests {
 
     #[test]
     fn stable_diff_failure_escalates_after_third_worker_receipt_takeover() -> Result<()> {
-        let f = Fixture::new()?;
-        let id = "diff-check";
-        f.start(id, &[calc_task()], 5, 2.0)?;
-        let worker = script("claude", |req| {
-            let path = Path::new(&req.run.worktree_path).join("calc.rs");
-            let result = fix(req)?;
-            fs::write(path, "pub const fn add(a:i32,b:i32)->i32 {a+b}  \n")?;
-            Ok(result)
-        });
-        let mut sup = f.supervisor(policy(), [worker]);
-        for _ in 0..2 {
-            sup.step_once(id, 1)?;
+        for budget in [3, 5] {
+            let f = Fixture::new()?;
+            let id = "diff-check";
+            f.start(id, &[calc_task()], budget, 2.0)?;
+            let worker = script("claude", |req| {
+                let path = Path::new(&req.run.worktree_path).join("calc.rs");
+                let result = fix(req)?;
+                fs::write(path, "pub const fn add(a:i32,b:i32)->i32 {a+b}  \n")?;
+                Ok(result)
+            });
+            let mut sup = f.supervisor(policy(), [worker]);
+            for _ in 0..2 {
+                sup.step_once(id, 1)?;
+            }
+            let attempt = f.interrupted_worker(id, None)?;
+            f.store
+                .reconcile_action(id, 1, attempt.action_id, Some(true), 0.0)?;
+            let task = f.store.get_task(id, 1)?;
+            assert_eq!(task.consecutive_failures, 2);
+            let mut gate = TaskGate::new(&f.store, 1, &task, "worker");
+            gate.attempt_id = attempt.attempt_id;
+            let (stable, _, disk) = observe_pair(&f.repo, Duration::ZERO)?;
+            assert!(stable && !disk.diff_check_ok);
+            gate.worker_exited(&disk, true, stable)?;
+            let epoch = sup.resume_and_reconcile(id, "new-manager")?.epoch;
+            sup.step_once(id, epoch)?;
+            f.decision(id, "new_scope_decision")?;
+            let task = f.store.get_task(id, 1)?;
+            assert_eq!(task.last_failure_sig.as_deref(), Some("git-diff-check"));
+            assert_eq!(task.consecutive_failures, 3);
+            assert_eq!(f.store.get_run(id)?.turns_used, 3);
+            assert!(!f._dir.path().join("calc.rmeta").exists());
+            f.review(id)?;
         }
-        let attempt = f.interrupted_worker(id, None)?;
-        f.store
-            .reconcile_action(id, 1, attempt.action_id, Some(true), 0.0)?;
-        let task = f.store.get_task(id, 1)?;
-        assert_eq!(task.consecutive_failures, 2);
-        let mut gate = TaskGate::new(&f.store, 1, &task, "worker");
-        gate.attempt_id = attempt.attempt_id;
-        let rev = snapshot_worktree(&f.repo)?.rev_id;
-        gate.worker_exited(&rev, true)?;
-        let epoch = sup.resume_and_reconcile(id, "new-manager")?.epoch;
-        sup.step_once(id, epoch)?;
-        f.decision(id, "new_scope_decision")?;
-        let task = f.store.get_task(id, 1)?;
-        assert_eq!(task.last_failure_sig.as_deref(), Some("git-diff-check"));
-        assert_eq!(task.consecutive_failures, 3);
-        assert_eq!(f.store.get_run(id)?.turns_used, 3);
-        assert!(!f._dir.path().join("calc.rmeta").exists());
-        f.review(id)
+        Ok(())
     }
 
     #[test]
@@ -1844,7 +1864,7 @@ mod tests {
         )?;
         let after = snapshot_worktree(&f.repo)?;
         assert!(gate.audit_paths(&f.repo, &before, &after, false)?.is_none());
-        gate.worker_exited(&after.rev_id, true)?;
+        gate.worker_exited(&after, true, true)?;
         let mut sup = f.supervisor(
             policy(),
             [
@@ -1903,8 +1923,9 @@ mod tests {
         assert_eq!(task.consecutive_failures, 2);
         let mut gate = TaskGate::new(&f.store, 1, &task, "worker");
         gate.attempt_id = attempt.attempt_id;
-        let rev = snapshot_worktree(&f.repo)?.rev_id;
-        gate.worker_exited(&rev, true)?;
+        let disk = snapshot_worktree(&f.repo)?;
+        gate.worker_exited(&disk, true, true)?;
+        let rev = disk.rev_id;
         let (result, permit) = run_guarded_dod(
             &f.repo,
             &task.dod_commands,
@@ -1938,8 +1959,9 @@ mod tests {
             let task = f.store.get_task(stop, 1)?;
             let mut gate = TaskGate::new(&f.store, 1, &task, "worker");
             gate.attempt_id = attempt.attempt_id;
-            let rev = snapshot_worktree(&f.repo)?.rev_id;
-            gate.worker_exited(&rev, true)?;
+            let disk = snapshot_worktree(&f.repo)?;
+            gate.worker_exited(&disk, true, true)?;
+            let rev = disk.rev_id;
             let commands = [vec!["git".into(), "init".into(), "../unauthorized".into()]];
             let result = run_guarded_dod(
                 &f.repo,
@@ -1993,11 +2015,12 @@ mod tests {
             f.repo.join("calc.rs"),
             "pub const fn add(a:i32,b:i32)->i32 {a+b}\n",
         )?;
-        let rev = snapshot_worktree(&f.repo)?.rev_id;
+        let disk = snapshot_worktree(&f.repo)?;
         let task = f.store.get_task(id, 1)?;
         let mut gate = TaskGate::new(&f.store, 1, &task, "worker");
         gate.attempt_id = attempt.attempt_id;
-        gate.worker_exited(&rev, true)?;
+        gate.worker_exited(&disk, true, true)?;
+        let rev = disk.rev_id;
         let (_, limits) = preferences(&f.store, &run)?;
         let mut permit = Permit::reserve(limits.as_ref(), "dod")?;
         let mut command = git_command();
