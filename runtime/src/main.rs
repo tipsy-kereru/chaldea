@@ -288,6 +288,9 @@ fn print_status(store: &StateStore, run_id: &str, snap: &Value) -> Result<()> {
         snap["budget_max_turns"],
         snap["waiting_reason"].as_str().unwrap()
     );
+    if snap["verification_hold"] == true && snap["waiting_reason"] != "verification_hold" {
+        println!("  worktree: verification_hold");
+    }
     for task in snap["tasks"].as_array().unwrap() {
         println!(
             "  task {} ({}): {} round={}",

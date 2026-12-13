@@ -1,8 +1,7 @@
 //! Single-host unattended turns, restart reconciliation and independent review.
 use crate::adapters::{HarnessAdapter, RoleBinding, RuntimePolicy, TurnRequest, TurnResult};
 use crate::disk_gate::{
-    check_allowed_paths, run_guarded_dod, snapshot_worktree, verify_two_stable_observations,
-    WorktreeSnapshot,
+    check_allowed_paths, observe_pair, run_guarded_dod, snapshot_worktree, WorktreeSnapshot,
 };
 use crate::models::*;
 use crate::process_fence::verify_process_exited;
@@ -217,8 +216,7 @@ impl<'a> UnattendedSupervisor<'a> {
                 let exit = verify_process_exited(attempt.pid, attempt.pid_start_time.as_deref());
                 if exit.confirmed_exited {
                     let root = Path::new(&run.worktree_path);
-                    let (stable, _, after) =
-                        verify_two_stable_observations(root, self.stability_interval)?;
+                    let (stable, _, after) = observe_pair(root, self.stability_interval)?;
                     let reported =
                         matching_report(attempt.report_path.as_deref(), tid, &after.rev_id);
                     let task = self.store.get_task(run_id, tid)?;
@@ -353,7 +351,7 @@ impl<'a> UnattendedSupervisor<'a> {
         };
         let gate = TaskGate::new(store, epoch, &task, role);
         if role == "worker" && task.pre_block_status.as_deref() == Some("verification") {
-            let (stable, _, disk) = verify_two_stable_observations(root, self.stability_interval)?;
+            let (stable, _, disk) = observe_pair(root, self.stability_interval)?;
             notes.push(gate.retry_verification(root, &disk, stable)?);
             return Ok(true);
         }
@@ -950,7 +948,7 @@ impl<'a> TaskGate<'a> {
         result: &TurnResult,
         interval: Duration,
     ) -> Result<String> {
-        let (stable, _, after) = verify_two_stable_observations(root, interval)?;
+        let (stable, _, after) = observe_pair(root, interval)?;
         if let Some(note) = self.audit_paths(root, before, &after, false)? {
             return Ok(note);
         }
@@ -1062,10 +1060,15 @@ impl<'a> TaskGate<'a> {
         after: &WorktreeSnapshot,
         stable: bool,
     ) -> Result<String> {
-        if !stable {
-            let (count, escalated) = self.failure("unstable-disk-observation")?;
+        if !stable || !after.diff_check_ok {
+            let signature = if stable {
+                "git-diff-check"
+            } else {
+                "unstable-disk-observation"
+            };
+            let (count, escalated) = self.failure(signature)?;
             return Ok(format!(
-                "Disk observations unstable; count={count}, escalated={}",
+                "Disk gate failed ({signature}); count={count}, escalated={}",
                 flag(escalated)
             ));
         }
@@ -1729,6 +1732,87 @@ mod tests {
             }
             f.review(scenario)?;
         }
+        Ok(())
+    }
+
+    #[test]
+    fn stable_diff_failure_escalates_after_third_worker_receipt_takeover() -> Result<()> {
+        let f = Fixture::new()?;
+        let id = "diff-check";
+        f.start(id, &[calc_task()], 5, 2.0)?;
+        let worker = script("claude", |req| {
+            let path = Path::new(&req.run.worktree_path).join("calc.rs");
+            let result = fix(req)?;
+            fs::write(path, "pub const fn add(a:i32,b:i32)->i32 {a+b}  \n")?;
+            Ok(result)
+        });
+        let mut sup = f.supervisor(policy(), [worker]);
+        for _ in 0..2 {
+            sup.step_once(id, 1)?;
+        }
+        let attempt = f.interrupted_worker(id, None)?;
+        f.store
+            .reconcile_action(id, 1, attempt.action_id, Some(true), 0.0)?;
+        let task = f.store.get_task(id, 1)?;
+        assert_eq!(task.consecutive_failures, 2);
+        let mut gate = TaskGate::new(&f.store, 1, &task, "worker");
+        gate.attempt_id = attempt.attempt_id;
+        let rev = snapshot_worktree(&f.repo)?.rev_id;
+        gate.worker_exited(&rev, true)?;
+        let epoch = sup.resume_and_reconcile(id, "new-manager")?.epoch;
+        sup.step_once(id, epoch)?;
+        f.decision(id, "new_scope_decision")?;
+        let task = f.store.get_task(id, 1)?;
+        assert_eq!(task.last_failure_sig.as_deref(), Some("git-diff-check"));
+        assert_eq!(task.consecutive_failures, 3);
+        assert_eq!(f.store.get_run(id)?.turns_used, 3);
+        assert!(!f._dir.path().join("calc.rmeta").exists());
+        f.review(id)
+    }
+
+    #[test]
+    fn task_reconciliation_and_worktree_hold_are_independently_visible() -> Result<()> {
+        let f = Fixture::new()?;
+        let id = "mixed";
+        f.start(id, &[task(1, "calc.rs"), task(2, "other.rs")], 5, 2.0)?;
+        let mut sup = f.supervisor(policy(), [script("claude", fix)]);
+        sup.step_once(id, 1)?;
+        let review = f.store.list_outbox(id)?.pop().unwrap();
+        let (_, attempt) = f.store.dispatch_action(
+            id,
+            1,
+            review.action_id,
+            "reviewer",
+            "codex",
+            "s",
+            "m",
+            None,
+        )?;
+        f.store
+            .reconcile_action(id, 1, review.action_id, None, 0.0)?;
+        let task = f.store.get_task(id, 1)?;
+        let mut gate = TaskGate::new(&f.store, 1, &task, "reviewer");
+        gate.attempt_id = attempt.attempt_id;
+        gate.recover_review(&f.repo, task.verified_rev.as_deref())?;
+        assert_eq!(
+            Scheduler::new(&f.store)
+                .pick_next_ready_task(id)?
+                .unwrap()
+                .task_id,
+            2
+        );
+        let marker = crate::store::verification_marker(&f.store.state_dir, &f.store.get_run(id)?);
+        fs::create_dir(&marker)?;
+        let status = || crate::orca_bridge::observe_run_snapshot(&f.store, id, false, None);
+        let both = status()?;
+        assert_eq!(both["held_actions"][0]["action_id"], review.action_id);
+        assert_eq!(both["verification_hold"], true);
+        assert!(!sup.step_once(id, 1)?.progressed);
+        fs::remove_dir(marker)?;
+        let remaining = status()?;
+        assert_eq!(remaining["verification_hold"], false);
+        assert_eq!(remaining["held_actions"], both["held_actions"]);
+        assert_eq!(remaining["waiting_reason"], both["waiting_reason"]);
         Ok(())
     }
 

@@ -271,6 +271,14 @@ pub fn verify_two_stable_observations(
     root: &Path,
     interval: Duration,
 ) -> Result<(bool, WorktreeSnapshot, WorktreeSnapshot)> {
+    let (stable, first, second) = observe_pair(root, interval)?;
+    Ok((stable && second.diff_check_ok, first, second))
+}
+
+pub(crate) fn observe_pair(
+    root: &Path,
+    interval: Duration,
+) -> Result<(bool, WorktreeSnapshot, WorktreeSnapshot)> {
     observe(root, || std::thread::sleep(interval))
 }
 
@@ -281,8 +289,10 @@ pub(crate) fn observe(
     let first = snapshot_worktree(root)?;
     wait();
     let second = snapshot_worktree(root)?;
+    // A reproducible diff --check failure is still a stable observation.
     let stable = first.git_ok
-        && second.diff_check_ok
+        && second.git_ok
+        && first.diff_check_ok == second.diff_check_ok
         && first.dirty_hash == second.dirty_hash
         && first.file_stats == second.file_stats
         && first.changed_paths == second.changed_paths;

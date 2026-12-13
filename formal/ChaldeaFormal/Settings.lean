@@ -478,4 +478,14 @@ example : releaseAudit true false = false := by decide
 example : releaseAudit true true = true := by decide
 example : invalidateReport true 3 4 = true := by decide
 
+-- Only real observation drift defers a same-candidate check across takeover.
+def diskFailures (sameObservations checkPassed : Bool) (prior : Nat) : Nat :=
+  if sameObservations && !checkPassed then prior + 1 else prior
+
+theorem stable_failure_counts (prior : Nat) :
+    diskFailures true false prior = prior + 1 := rfl
+
+example : diskFailures true false 2 = 3 := by decide
+example : diskFailures false false 2 = 2 := by decide
+
 end Chaldea.Settings

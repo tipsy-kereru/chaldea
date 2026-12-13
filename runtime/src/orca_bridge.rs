@@ -164,12 +164,14 @@ pub fn observe_run_snapshot(
             _ => {}
         }
     }
+    let verification_hold =
+        crate::store::verification_marker(&store.state_dir, &run).try_exists()?;
     let waiting_reason = match run.status {
         RunStatus::Completed => "completed".into(),
         RunStatus::Cancelled => "cancelled".into(),
         RunStatus::BudgetExhausted
             if crate::store::launch_allowed(&run)
-                && crate::store::verification_marker(&store.state_dir, &run).try_exists()?
+                && verification_hold
                 && !Scheduler::new(store)
                     .list_prepared_actions(run_id)?
                     .is_empty() =>
@@ -185,11 +187,7 @@ pub fn observe_run_snapshot(
             let ids: Vec<_> = held.iter().map(|a| a.action_id).collect();
             format!("reconcile_hold:{ids:?}")
         }
-        RunStatus::Active
-            if crate::store::verification_marker(&store.state_dir, &run).try_exists()? =>
-        {
-            "verification_hold".into()
-        }
+        RunStatus::Active if verification_hold => "verification_hold".into(),
         RunStatus::Active => {
             if let Some(a) = &worker {
                 format!("worker_running:task={},attempt={}", a.task_id, a.attempt_id)
@@ -223,6 +221,7 @@ pub fn observe_run_snapshot(
         "turns_used": run.turns_used, "budget_max_turns": run.budget_max_turns,
         "cost_usd": run.cost_usd, "budget_max_usd": run.budget_max_usd,
         "completions": run.completions, "waiting_reason": waiting_reason,
+        "verification_hold": verification_hold,
     });
     snapshot["active_worker"] = worker.map_or(Value::Null, |a| {
         json!({
