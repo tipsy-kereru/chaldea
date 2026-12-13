@@ -1472,14 +1472,24 @@ mod tests {
                 "m",
                 report,
             )?;
+            // A waited PID can be reused by another parallel test before reconciliation.
             let mut child = git_command()
-                .arg("--version")
+                .args(["hash-object", "--stdin"])
+                .stdin(Stdio::piped())
                 .stdout(Stdio::null())
                 .spawn()?;
             let pid = child.id();
+            let marker = crate::process_fence::get_process_start_marker(pid);
             assert!(child.wait()?.success());
-            self.store
-                .record_attempt_process(id, 1, attempt.attempt_id, Some(pid), None, None)?;
+            let marker = marker.context("Missing fixture process creation marker")?;
+            self.store.record_attempt_process(
+                id,
+                1,
+                attempt.attempt_id,
+                Some(pid),
+                Some(&marker),
+                None,
+            )?;
             Ok(attempt)
         }
     }
