@@ -75,9 +75,11 @@ Initial admission precedes scheduling a fresh worker. Already prepared actions, 
 
 An interrupted supervisor or uncertain child exit can leave a reservation (`role.roleCap.heavyCap.supervisorPID.nonce`). Never infer exit from age or a PID alone. Stop admissions, reconcile the owning run, confirm all associated processes exited and obtain operator approval before removing **only** the identified empty slot directory. If ownership is unclear, keep it and investigate. Never remove the shared lock, clear the ledger or override a pending decision to force progress.
 
-Each supervised DoD command owns an empty `dod-<worktree hash>` directory in the external state directory through confirmed exit and the disk check. `status` reports `verification_hold` while this marker blocks an otherwise ready run. A replacement manager waits even if the host has spare capacity. A crash may leave this marker without a live manager; apply the same exit confirmation and explicit cleanup approval as for a host reservation. Retry only after reconciling side effects.
+Each supervised DoD command owns an empty `dod-<worktree hash>` directory in the external state directory through confirmed exit, disk audit and recording any failure. `status` reports `verification_hold` if this marker blocks an otherwise ready run, including a paid turn at the turn limit. A replacement manager waits even if the host has spare capacity. If a crash or takeover interrupts a failure receipt, exit alone is not clearance: keep the hold, reconcile the result and require a new scope decision if the failure count cannot be established or reached three. Apply the same explicit cleanup approval as for a host reservation. Never clear an unresolved hold to rerun the command.
 
 A worktree mutation or unreadable disk audit after a command stops subsequent commands and counts as a failed check. Admission failures, including inability to create the marker, do not count as command failures. Another writer's edits during a denial are not attributed to DoD. After a successful worker receipt, recovery resumes verification of the reported revision, not a new worker. A failed final resource check leaves an already charged action prepared for retry.
+
+If retry observations are unstable, `verification_unstable` retains the report. Stop competing edits before approving another observation. Only a stable revision mismatch invalidates the report.
 
 ## Host restart and OS service note
 

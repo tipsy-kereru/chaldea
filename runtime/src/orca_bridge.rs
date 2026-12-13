@@ -167,6 +167,15 @@ pub fn observe_run_snapshot(
     let waiting_reason = match run.status {
         RunStatus::Completed => "completed".into(),
         RunStatus::Cancelled => "cancelled".into(),
+        RunStatus::BudgetExhausted
+            if crate::store::launch_allowed(&run)
+                && crate::store::verification_marker(&store.state_dir, &run).try_exists()?
+                && !Scheduler::new(store)
+                    .list_prepared_actions(run_id)?
+                    .is_empty() =>
+        {
+            "verification_hold".into()
+        }
         RunStatus::BudgetExhausted => "budget_exhausted".into(),
         RunStatus::Escalated => "escalated".into(),
         RunStatus::Active if !unknown.is_empty() => {

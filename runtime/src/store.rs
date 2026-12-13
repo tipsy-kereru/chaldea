@@ -1572,7 +1572,7 @@ impl StateStore {
                         conn.execute("UPDATE tasks SET status='ready',review_round=0,consecutive_failures=0,last_failure_sig=NULL,
                             reported_rev=NULL,verified_rev=NULL,pass_rev=NULL,pre_block_status=NULL WHERE run_id=? AND task_id=?", (run_id,task_id))?;
                     }
-                    (true,"verification_resources" | "settings_requirements") if t.pre_block_status.as_deref()==Some("verification")
+                    (true,"verification_resources" | "verification_unstable" | "settings_requirements") if t.pre_block_status.as_deref()==Some("verification")
                         && t.reported_rev.as_deref()==Some(dec.target.as_str()) => {
                         // Keep the interrupted stage until verification succeeds or fails.
                         conn.execute("UPDATE tasks SET status='ready',pre_block_status='verification' WHERE run_id=? AND task_id=?", (run_id,task_id))?;

@@ -461,4 +461,21 @@ theorem retry_requires_audit (a r : Bool) :
 example : afterReceipt true true ≠ .worker := by decide
 example : reserveTurn true 2 = (.reserved, 2) := by decide
 
+-- Neither an epoch change nor a retry can erase an unsettled failure.
+def releaseAudit (failed recorded : Bool) : Bool := !failed || recorded
+
+theorem failed_requires_receipt (recorded : Bool)
+    (released : releaseAudit true recorded) : recorded := by
+  simpa [releaseAudit] using released
+
+def invalidateReport (stable : Bool) (candidate disk : Nat) : Bool :=
+  stable && candidate != disk
+
+theorem preserve_unstable (candidate disk : Nat) :
+    invalidateReport false candidate disk = false := rfl
+
+example : releaseAudit true false = false := by decide
+example : releaseAudit true true = true := by decide
+example : invalidateReport true 3 4 = true := by decide
+
 end Chaldea.Settings

@@ -129,7 +129,7 @@ impl Drop for Guard {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Permit {
     slot: Option<PathBuf>,
     verification: Option<PathBuf>,
@@ -212,6 +212,11 @@ impl Permit {
         fs::create_dir(&path).context("Cannot reserve worktree for verification")?;
         self.verification = Some(path);
         Ok(())
+    }
+
+    pub fn retain_verification(&mut self) {
+        // Never clear an unsettled failure on behalf of a new manager.
+        self.verification = None;
     }
 
     pub fn started(&mut self) {

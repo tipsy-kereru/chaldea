@@ -354,16 +354,7 @@ impl<'a> UnattendedSupervisor<'a> {
         let gate = TaskGate::new(store, epoch, &task, role);
         if role == "worker" && task.pre_block_status.as_deref() == Some("verification") {
             let (stable, _, disk) = verify_two_stable_observations(root, self.stability_interval)?;
-            if !stable || task.reported_rev.as_ref() != Some(&disk.rev_id) {
-                gate.block(
-                    "candidate_changed",
-                    &format!("task:{tid}"),
-                    "Reported candidate changed before verification retry",
-                )?;
-                notes.push("Blocked stale verification retry".into());
-            } else {
-                notes.push(gate.verify_and_enqueue_review(root, &disk, stable)?);
-            }
+            notes.push(gate.retry_verification(root, &disk, stable)?);
             return Ok(true);
         }
         let (prefs, limits) = preferences(store, run)?;
@@ -1021,6 +1012,50 @@ impl<'a> TaskGate<'a> {
         Ok(true)
     }
 
+    fn retry_verification(
+        &self,
+        root: &Path,
+        disk: &WorktreeSnapshot,
+        stable: bool,
+    ) -> Result<String> {
+        let reported = self
+            .task
+            .reported_rev
+            .as_deref()
+            .context("Missing pending worker report")?;
+        if !stable {
+            self.block(
+                "verification_unstable",
+                reported,
+                "Wait for stable observations before retrying verification",
+            )?;
+            return Ok("Blocked unstable verification retry".into());
+        }
+        if reported != disk.rev_id {
+            self.block(
+                "candidate_changed",
+                reported,
+                "Reported candidate changed before verification retry",
+            )?;
+            return Ok("Blocked stale verification retry".into());
+        }
+        self.verify_and_enqueue_review(root, disk, true)
+    }
+
+    fn record_dod_failure(
+        &self,
+        signature: &str,
+        mut permit: Option<Permit>,
+    ) -> Result<(i64, bool)> {
+        let receipt = self.failure(signature);
+        if receipt.is_err() {
+            if let Some(permit) = &mut permit {
+                permit.retain_verification();
+            }
+        }
+        receipt
+    }
+
     fn verify_and_enqueue_review(
         &self,
         root: &Path,
@@ -1062,8 +1097,8 @@ impl<'a> TaskGate<'a> {
                 )
             },
         );
-        let dod = match dod {
-            Ok(dod) => dod,
+        let (dod, failed_permit) = match dod {
+            Ok(result) => result,
             Err(error) => {
                 let current = self.store.get_run(&run.run_id)?;
                 if current.owner_epoch != self.epoch || !crate::store::launch_allowed(&current) {
@@ -1075,8 +1110,10 @@ impl<'a> TaskGate<'a> {
         };
         if !dod.passed {
             let sig = dod.failure_sig.as_deref();
-            let (count, escalated) =
-                self.failure(sig.filter(|s| !s.is_empty()).unwrap_or("dod-failed"))?;
+            let (count, escalated) = self.record_dod_failure(
+                sig.filter(|s| !s.is_empty()).unwrap_or("dod-failed"),
+                failed_permit,
+            )?;
             return Ok(format!(
                 "DoD failed on task {} (sig={}, consecutive={count}, escalated={})",
                 self.task.task_id,
@@ -1662,6 +1699,23 @@ mod tests {
                 .resolve_decision(scenario, 1, true, "Capacity restored")?;
             if scenario == "changed" {
                 fs::write(f.repo.join("calc.rs"), "changed")?;
+            } else if scenario == "normal" {
+                let path = f.repo.join("calc.rs");
+                let (stable, a, b) = crate::disk_gate::observe(&f.repo, || {
+                    let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+                    let modified = file.metadata().unwrap().modified().unwrap();
+                    file.set_modified(modified + Duration::from_secs(10))
+                        .unwrap();
+                })?;
+                assert!(!stable);
+                assert_eq!(a.rev_id, b.rev_id);
+                let task = f.store.get_task(scenario, 1)?;
+                TaskGate::new(&f.store, epoch, &task, "worker")
+                    .retry_verification(&f.repo, &b, stable)?;
+                f.decision(scenario, "verification_unstable")?;
+                f.store
+                    .resolve_decision(scenario, 1, true, "Peer stopped")?;
+                assert_eq!(f.store.get_task(scenario, 1)?.reported_rev, Some(b.rev_id));
             }
             sup.run_until_idle(scenario, epoch, 4)?;
             if scenario == "changed" {
@@ -1719,10 +1773,63 @@ mod tests {
         assert_eq!(err.to_string(), "memory below floor");
         assert_eq!(f.store.list_attempts(id)?.len(), 1);
         assert_eq!(f.store.list_outbox(id)?[1].status, OutboxStatus::Prepared);
+        let run = f.store.get_run(id)?;
+        assert_eq!(
+            (run.status, run.turns_used),
+            (RunStatus::BudgetExhausted, 2)
+        );
+        let marker = crate::store::verification_marker(&f.store.state_dir, &run);
+        fs::create_dir(&marker)?;
+        let status = crate::orca_bridge::observe_run_snapshot(&f.store, id, false, None)?;
+        assert_eq!(status["waiting_reason"], "verification_hold");
+        assert!(!sup.step_once(id, epoch)?.progressed);
+        fs::remove_dir(marker)?;
         sup.run_until_idle(id, epoch, 3)?;
         let run = f.store.get_run(id)?;
         assert_eq!((run.status, run.turns_used), (RunStatus::Completed, 2));
         assert_eq!(f.store.get_task(id, 1)?.pass_rev, Some(after.rev_id));
+        f.review(id)
+    }
+
+    #[test]
+    fn takeover_between_third_failure_and_receipt_retains_hold() -> Result<()> {
+        let f = Fixture::new()?;
+        let id = "unsettled";
+        let mut spec = task(1, "calc.rs");
+        spec.dod_commands = vec![vec!["git".into(), "not-a-real-command".into()]];
+        f.start(id, &[spec], 5, 2.0)?;
+        let mut sup = f.supervisor(policy(), [script("claude", fix)]);
+        for _ in 0..2 {
+            sup.step_once(id, 1)?;
+        }
+        let attempt = f.interrupted_worker(id, None)?;
+        f.store
+            .reconcile_action(id, 1, attempt.action_id, Some(true), 0.0)?;
+        let task = f.store.get_task(id, 1)?;
+        assert_eq!(task.consecutive_failures, 2);
+        let mut gate = TaskGate::new(&f.store, 1, &task, "worker");
+        gate.attempt_id = attempt.attempt_id;
+        let rev = snapshot_worktree(&f.repo)?.rev_id;
+        gate.worker_exited(&rev, true)?;
+        let (result, permit) = run_guarded_dod(
+            &f.repo,
+            &task.dod_commands,
+            Duration::from_secs(5),
+            Some(&rev),
+            || Ok(Permit::default()),
+            |cmd, p| f.store.launch_dod(id, 1, 1, &rev, p, cmd),
+        )?;
+        assert_eq!(result.failure_sig, task.last_failure_sig);
+        let epoch = sup.resume_and_reconcile(id, "takeover")?.epoch;
+        assert!(!sup.step_once(id, epoch)?.progressed);
+        assert!(gate
+            .record_dod_failure(result.failure_sig.as_deref().unwrap(), permit)
+            .is_err());
+        assert!(!sup.step_once(id, epoch)?.progressed);
+        let status = crate::orca_bridge::observe_run_snapshot(&f.store, id, false, None)?;
+        assert_eq!(status["waiting_reason"], "verification_hold");
+        assert_eq!(f.store.get_task(id, 1)?.consecutive_failures, 2);
+        assert_eq!(f.store.get_run(id)?.turns_used, 3);
         f.review(id)
     }
 

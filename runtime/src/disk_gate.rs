@@ -274,7 +274,10 @@ pub fn verify_two_stable_observations(
     observe(root, || std::thread::sleep(interval))
 }
 
-fn observe(root: &Path, wait: impl FnOnce()) -> Result<(bool, WorktreeSnapshot, WorktreeSnapshot)> {
+pub(crate) fn observe(
+    root: &Path,
+    wait: impl FnOnce(),
+) -> Result<(bool, WorktreeSnapshot, WorktreeSnapshot)> {
     let first = snapshot_worktree(root)?;
     wait();
     let second = snapshot_worktree(root)?;
@@ -532,6 +535,7 @@ pub fn run_dod_commands(
         || Ok(crate::resources::Permit::default()),
         |cmd, _| Ok(cmd.spawn()),
     )
+    .map(|(result, _)| result)
 }
 
 pub(crate) fn run_guarded_dod(
@@ -541,15 +545,18 @@ pub(crate) fn run_guarded_dod(
     candidate: Option<&str>,
     mut reserve: impl FnMut() -> Result<crate::resources::Permit>,
     mut launch: impl FnMut(&mut Command, &mut crate::resources::Permit) -> Result<io::Result<Child>>,
-) -> Result<DodResult> {
+) -> Result<(DodResult, Option<crate::resources::Permit>)> {
     let mut results = Vec::new();
     for command in commands {
         if command.is_empty() {
-            return Ok(DodResult {
-                passed: false,
-                failure_sig: Some("empty-command".into()),
-                results,
-            });
+            return Ok((
+                DodResult {
+                    passed: false,
+                    failure_sig: Some("empty-command".into()),
+                    results,
+                },
+                None,
+            ));
         }
         let mut permit = reserve()?;
         let output = execute(root, command, timeout, &mut permit, &mut launch)?;
@@ -565,14 +572,16 @@ pub(crate) fn run_guarded_dod(
                 }
             };
             if let Some(reason) = failure {
-                return Ok(DodResult {
-                    passed: false,
-                    failure_sig: Some(reason.into()),
-                    results,
-                });
+                return Ok((
+                    DodResult {
+                        passed: false,
+                        failure_sig: Some(reason.into()),
+                        results,
+                    },
+                    Some(permit),
+                ));
             }
         }
-        drop(permit);
         let (exit_code, stdout, stderr) = match output {
             Ok(o) => (
                 exit_code(o.status),
@@ -599,18 +608,25 @@ pub(crate) fn run_guarded_dod(
         let failure_sig = (exit_code != 0).then(|| signature(&res));
         results.push(res);
         if failure_sig.is_some() {
-            return Ok(DodResult {
-                passed: false,
-                failure_sig,
-                results,
-            });
+            // The supervisor holds this command's marker until the failure receipt commits.
+            return Ok((
+                DodResult {
+                    passed: false,
+                    failure_sig,
+                    results,
+                },
+                Some(permit),
+            ));
         }
     }
-    Ok(DodResult {
-        passed: true,
-        failure_sig: None,
-        results,
-    })
+    Ok((
+        DodResult {
+            passed: true,
+            failure_sig: None,
+            results,
+        },
+        None,
+    ))
 }
 
 #[cfg(test)]
