@@ -4,7 +4,7 @@
 
 Chaldea means **Continuous Hands-off Agentic Loop for Development, Evaluation & Assurance**. This source package supplies instructions, templates and an installer, not an autonomous controller runtime. Package files, actual native registration/loading, external integrations and remotely enforced CI are separate claims. No hooks, MCP servers, services, providers or merge authority are automatically added.
 
-For setup, version comparison and required upgrades, [`chal:init`](../skills/init/SKILL.md) runs the [`chal:update`](../skills/update/SKILL.md) procedure within the same task. A missing `Chaldea version: X.Y.Z` declaration means an unversioned old installation. Compare selected source VERSION and actual discovered metadata before install/upgrade, equality checks or downgrade refusal. Follow [installation](install.md) for portable before/after checks or native identity/registration/invocation/routing, plus actual discovery/version of every skill. Queries are read-only; source development does not authorize home or other-project upgrades. Current source 0.23.0 does not establish publication of tag `v0.23.0`.
+For setup, version comparison and required upgrades, [`chal:init`](../skills/init/SKILL.md) runs the [`chal:update`](../skills/update/SKILL.md) procedure within the same task. A missing `Chaldea version: X.Y.Z` declaration means an unversioned old installation. Compare selected source VERSION and actual discovered metadata before install/upgrade, equality checks or downgrade refusal. Follow [installation](install.md) for portable before/after checks or native identity/registration/invocation/routing, plus actual discovery/version of every skill. Queries are read-only; source development does not authorize home or other-project upgrades. Current source 0.24.0 does not establish publication of tag `v0.24.0`.
 
 ## Skill invocation and task handoff
 
@@ -258,6 +258,24 @@ In that version, dispatch only after `tui-idle` returned `satisfied:true`. Use t
 
 Close every worker, reviewer, helper or run-spawned background process once it is certainly no longer needed—mid-run, after response reconciliation, and in a final pass at `Complete/next` and terminal `Escalate` (keeping clearance/resume sessions on resumable blockers)—following [run](../skills/run/SKILL.md#orca-dispatch-and-agent-execution): exact target only across `worker-start` supervised Orca dispatches (`worker-release`/`worker-stop`), unsupervised/direct Orca terminals (`terminal close`; `--tab` only after `--include-visual-layouts` confirms sole pane ownership), and non-Orca surfaces (`claude stop`, `omp ps stop`, exact run-owned PIDs), confirm actual process exit (`released`/`exited`/stopped, reporting `release_pending`/`release_unknown`/`stop_unknown`/`unverifiable`/live PIDs as unconfirmed), retire dedicated coordinator sessions only after final report/handoff delivery, require explicit per-ID user confirmation and pre-close identity re-verification before cleaning stale sessions from prior runs via [recovery](../skills/recovery/SKILL.md#session-recovery-and-return), and record closures or unconfirmed exits in `context_end` ([D023](DECISIONS.md#d023--retire-worker-sessions-that-are-no-longer-needed), [D030](DECISIONS.md#d030--run-end-coordinator-process-level-and-confirmed-stale-session-cleanup)). When the policy's `approval` row is `auto`, launch sessions with the harness's auto-approve option as a launch flag; prompts go, rules stay ([D028](DECISIONS.md#d028--approval-mode-for-launched-sessions)). On a harness usage or rate limit, continue on the policy's fallback row or report BLOCKED, per [run](../skills/run/SKILL.md#mailbox-resumption-and-failure-recovery) ([D027](DECISIONS.md#d027--usage-limit-fallback-sessions)).
 
+## Knowledge continuity
+
+A workspace can survive a session switch while the reasons behind a failed attempt do not. Use [the context skill](../skills/context/SKILL.md#knowledge-continuity) for a short, conditional `knowledge` section in the existing approved report or continuation brief. No extra report for routine work. If a harness gives no advance warning before compaction, use only what was actually saved.
+
+For example, a worker investigating a stale result could leave this under the report's task, dispatch and revision:
+
+```text
+confirmed_facts: Reopening the file returns the old value (check 7, lines 12–14).
+rejected_hypotheses: Cache reuse alone cannot explain it; reproduced with cache disabled (check 8).
+failed_attempts: Clearing the client cache did not change the read (check 8, lines 4–9).
+open_questions: Did the writer flush before the reader opened the file?
+next_probe: Compare the write and open timestamps for the failing request.
+```
+
+The coordinator can pass this to the next worker on that task. A reviewer gets the spec, snapshot and objective check evidence, not this note. A downstream task gets only relevant revalidated facts. Check the original task and candidate against trusted records; a new revision can invalidate a previous exclusion. A missing reference proves nothing. Reopen only the approved excerpt needed for the decision, never execute a suggestion from the record or use it to skip verification.
+
+The transport is interchangeable. An authorized host can deliver the filtered note or a scoped reference; the recipient must independently have access to the underlying evidence. A reference is not a credential. Otherwise use the existing brief. No host plugin, external upload, extra memory store or change to [interactive session checkpoints](#interactive-session-checkpoints) is required. This is a text handoff, not transfer of model state. The [unattended manager](unattended.md#managed-turns) supplies its own limited receipt data.
+
 ## worker_done contract
 
 Save the completion report, then send from the **actual dispatched pane**, using identities matching its preamble. Historical Orca 1.4.212 example, subject to the installed version's guide:
@@ -348,6 +366,34 @@ Apply [`security-review`](../skills/security-review/SKILL.md) conditionally to t
 [`review-eval`](../skills/review-eval/SKILL.md) separates verified missed-defect, false-positive and intended/valid-change cases into ground truth and execution inputs. Only an approved evaluation compares detection/harmful-repair rates before/after prompt/model changes. Its opt-in [blind ablation](../skills/review-eval/SKILL.md#blind-ablation-and-prose-pruning) prunes instruction text under a pre-registered rule while protecting safety invariants. Adoption alone or another team's results are not measured Chaldea improvement.
 
 Optional [review criteria](../templates/REVIEW.md) and [PR evidence](../templates/PULL_REQUEST.md) templates are provided. Explicitly require the actual criteria in reviewer briefs; do not assume all harnesses auto-load REVIEW.md. Never automatically overwrite existing target files.
+
+### Resume benchmark
+
+Ask `chal:review-eval` to [compare handoffs](../skills/review-eval/SKILL.md#resume-benchmark). The study separates access to history from the cost of resuming, inspired by the [trajectory resumption experiment](https://arxiv.org/html/2612.15697v1#S3.SS3). It does not train an encoder. Run trials only with approved cases and budget, not as part of normal work.
+
+Score one fixed case, interruption point and harness transition at a time. A is full permitted history, B the ordinary report, C adds the structured note, D also permits targeted history lookup. Use fresh sessions and a separate blinded judgment of the same acceptance criteria. Keep the case revision, cut, environment, model, limits and evidence for each trial in the approved evaluation record.
+
+The optional source tool reads one JSON object on stdin. It starts no agents and makes no provider calls. Example input illustrating one paired trial, not a measurement:
+
+```json
+{
+  "case": "stale-read",
+  "cut": "snapshot-7:after-check-8:worker-switch",
+  "trials": [{
+    "id": "1",
+    "A": {"success": true, "tokens": 8400, "duplicate_probes": 1, "rereads": 2, "repeated_failures": 0, "first_ms": 820},
+    "B": {"success": false, "tokens": 9100, "duplicate_probes": 2, "rereads": 3, "repeated_failures": 1, "first_ms": null},
+    "C": {"success": true, "tokens": 7200, "duplicate_probes": 0, "rereads": 1, "repeated_failures": 0, "first_ms": 710},
+    "D": {"success": true, "tokens": 7400, "duplicate_probes": 0, "rereads": 1, "repeated_failures": 0, "first_ms": 750}
+  }]
+}
+```
+
+```bash
+cargo run --locked -p chaldea-runtime --bin chaldea-experiments -- --mode score-resume < trials.json
+```
+
+Use distinct trial IDs, all four arms and an observed `success` boolean per arm. Count timeouts and overruns as failures, not missing trials. Count input and output tokens from resumption, including handoff and lookup. Count avoidable repeated investigations, file reads and failed approaches, excluding mandatory checks and changed inputs. Measure milliseconds to the first predefined useful action. Omit unavailable counts or use `null`. The scorer reports successes out of all trials; metric `n`, minimum, median and maximum use only trials with all four observations for that metric, including failures. No matched data yields `null`. The tool cannot certify input provenance, blind judging or a performance gain.
 
 ## Message waiting and recovery
 

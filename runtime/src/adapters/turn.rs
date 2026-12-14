@@ -40,7 +40,8 @@ pub fn build_role_prompt(
         let revision = task.verified_rev.as_deref().unwrap_or("None");
         return format!("You are the independent READ-ONLY Chaldea reviewer for task {id}: {title}.\n\
             {guidance}\n\
-            Review the current worktree revision against spec: {spec}\n\
+            Review the current worktree revision independently. Use objective evidence, not worker notes.\n\
+            Spec: {spec}\n\
             Allowed paths: {allowed}\n\
             Deterministic DoD checks already verified at this revision: {dods}\n\
             Verified revision: {revision}\n\
@@ -52,7 +53,8 @@ pub fn build_role_prompt(
         Allowed paths ONLY (D025 — edits outside are rejected): {allowed}\n\
         Mandatory DoD commands: {dods}\n\
         Do NOT commit, push, merge, or modify files outside allowed paths.\n\
-        Save your edits, run verification, and report summary."
+        Save your edits, run verification, and report summary.\n\
+        For long investigations, repeated failures or handoff, keep concise knowledge in the approved report or response only: confirmed_facts, rejected_hypotheses with counterevidence, failed_attempts with evidence references, open_questions, next_probe. Omit empty fields, secrets, transcripts and private reasoning."
     )
 }
 

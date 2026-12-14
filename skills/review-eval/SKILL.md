@@ -1,7 +1,7 @@
 ---
 name: review-eval
-description: "Design review evaluations and blind instruction-ablation pruning studies from real defects, false positives, intended behavior, and clean changes; run only within approved budgets with blinded inputs separated from labels."
-metadata: {"version": "0.23.0"}
+description: "Evaluate reviews, instruction ablations and handoff quality or resume cost on matched cases. Separate labels from blinded inputs and run only within approved budgets."
+metadata: {"version": "0.24.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -23,6 +23,19 @@ Read [context](../context/SKILL.md), reuse a valid same-task record or establish
 Only when comparing review prompts/skills/models/tools before and after a change, run bounded evaluations on the same approved cases/context/budget/environment. Use actually available models/tools; no unapproved provider transfers, new service accounts, or hooks. Require an independent judge or actual code owner's judgment and record label-author/executor roles and information exposure.
 
 Match findings by stable ID, condition, impact, and source evidence. Separately retain true detection, misses, false positives, unnecessary/harmful fixes, and indeterminate results. Do not hide execution failures, latency, duplication, or budget overruns among successes. Preserve per-run inputs, model/prompt revision, tools, observed time/cost if available, outputs, and judge evidence. Do not directly compare metrics with different sample sizes or denominators.
+
+## Resume benchmark
+
+Separate opt-in study, never part of `run`. Without approved cases, transfer scope and budget, design only. Freeze one real interruption per case (task, revision, disk, cut point, harness transition, model, tools, cache policy, DoD and limits). Predefine success, a useful first action, repetitions and improvement margin. Vary only the handoff in randomized fresh sessions:
+
+- A: full approved observable history through the cut.
+- B: ordinary report without `knowledge`.
+- C: B plus [knowledge](../context/SKILL.md#knowledge-continuity).
+- D: C plus on-demand access to the referenced excerpts.
+
+Keep required evidence in all arms. Exclude private data and later outcomes; if an arm cannot run, report the comparison incomplete. Blind the judge. Record each trial ID and arm's `success` (DoD met), post-resume `tokens` (input including handoff plus output), `duplicate_probes`, file `rereads`, `repeated_failures` and `first_ms` to useful action. Count avoidable repeats against the prefix, not mandated checks or changed inputs. Use null for unobserved metrics, not zero.
+
+Keep failures and overruns in denominators. Compare success counts and report medians, ranges and coverage on complete quartets per metric. Separate different cuts and harness switches. Claim savings only on repeated matched evidence beyond noise with no quality or safety loss.
 
 ## Blind ablation and prose pruning
 

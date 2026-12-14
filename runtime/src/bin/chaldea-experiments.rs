@@ -15,14 +15,16 @@ use std::{collections::HashMap, env, path::Path, process::ExitCode, time::Durati
 
 #[path = "../../experiments/fixture.rs"]
 mod fixture;
+#[path = "../../experiments/resume.rs"]
+mod resume;
 #[path = "../../experiments/safety.rs"]
 mod safety;
 
 #[derive(Parser)]
-#[command(about = "Run four isolated Git/SQLite experiments with Lean runtime trace replay")]
+#[command(about = "Run isolated runtime experiments or score a paired resume benchmark")]
 struct Args {
-    /// Use local child processes by default. Live mode may incur provider charges.
-    #[arg(long, default_value = "subprocess-cli", value_parser = ["subprocess-cli", "live"])]
+    /// Local subprocesses by default. Live may incur charges. score-resume reads JSON from stdin only.
+    #[arg(long, default_value = "subprocess-cli", value_parser = ["subprocess-cli", "live", "score-resume"])]
     mode: String,
     #[arg(long, default_value = "claude-codex", value_parser = ["claude-codex", "agy"])]
     live_harness: String,
@@ -188,6 +190,11 @@ fn main() -> Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     let args = Args::parse();
+    if args.mode == "score-resume" {
+        let result = resume::score(std::io::stdin().lock())?;
+        println!("{}", serde_json::to_string_pretty(&result)?);
+        return Ok(ExitCode::SUCCESS);
+    }
     let interval = Duration::try_from_secs_f64(args.stability_seconds)
         .context("Invalid stability interval")?;
     ensure!(

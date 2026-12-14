@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.24.0 - 2026-12-14
+
+- Preserve findings, ruled-out causes and failed attempts when work risks being lost. Keep worker notes out of independent reviews. Managed retries and fallback workers get scoped attempt and check history without replaying transcripts.
+- Compare four handoff strategies with `chal:review-eval` and score existing paired observations offline with `chaldea-experiments --mode score-resume`.
+
 ## 0.23.0 - 2026-12-13
 
 - Document shared project settings and recovery across Claude Code, Codex and OMP. Cover session isolation, damaged settings, competing saves and installer repair without enabling integrations or changing defaults.

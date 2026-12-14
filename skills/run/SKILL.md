@@ -1,7 +1,7 @@
 ---
 name: run
 description: "Coordinate approved Chaldea work through context, planning, implementation, verification, authorized commit/PR, at most three independent-review rounds, CI/risk/recovery gates, and the next approved dependency node under one coordinator."
-metadata: {"version": "0.23.0"}
+metadata: {"version": "0.24.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -21,7 +21,7 @@ When installed pstack helpers fit a step, use [route's helper lookup](../route/S
 
 ## Task-level context checkpoints
 
-Read/execute [context](../context/SKILL.md): `context_start` once per new task/handoff/resume (reuse valid records, reread changed inputs only); save `context_end` and report before `worker_done`; reconcile before dependent transitions (missing/conflicting evidence blocks only that transition).
+Apply [context](../context/SKILL.md) at task start, handoff and resume. Use its [knowledge continuity](../context/SKILL.md#knowledge-continuity) rules before compaction or reassignment and filter every dispatch by recipient, including fallback reviews. Save `context_end` and report before `worker_done`; reconcile before dependent transitions (missing/conflicting evidence blocks only that transition).
 
 ai-memory is default memory; Mnemosyne is optional. Follow [init](../init/SKILL.md) for readiness and [context](../context/SKILL.md#recall-and-storage-points) for recall/storage with exact scope and read-only reviewer bounds (no per-task handoff/finalization; durable `memory_write_page` only on explicit request). Without ai-memory use brief/reports/source and block only required context/DoD; navigate via source/search/LSP. Never install memory/hooks/MCP or query all memory. Apply [respond](../respond/SKILL.md), honoring normal mode and requested formats.
 
@@ -111,7 +111,9 @@ On stale handles, locate the same pane/leafId via terminal list; never recreate 
 
 **Unattended run manager (opt-in, D032).** With optional `chaldea-runtime` (`docs/unattended.md`), keep SQLite state outside the worktree, run role preflight before dispatch (refuse harnesses lacking unattended permissions), commit delivery + next outbox turn before ACK, fence restarts by epoch, hold `reconcileHold` without blind retries, consolidate denials to one open decision per blocked task while independent tasks run, stop turns on cancel/budget cap, and decouple Orca close from cancel.
 
-**Usage-limit fallback.** When a worker/reviewer stops on a usage/rate limit shown in its own terminal output (never inferred from silence), tell the user which session stopped, on which task, and any shown reset time. If [harness policy](../harness/SKILL.md#the-recorded-policy) has a fallback row for that role, continue without waiting within recorded-row launch authority (BLOCKED if login, install or newly approved paid use is needed). First confirm idle and no self-retry (interrupt if waiting; BLOCKED if unconfirmed, so two writers never share a worktree). Record base/head/dirty and changed paths, read output and partial report, and write a continuation brief (original unchanged, disk state, unverified claims, remaining work). Supersede and retire the old dispatch per the [rule above](#orca-dispatch-and-agent-execution), then launch the fallback row in the same worktree (new workstream) under the same task, run and round. Conversation is evidence, not authority: new worker rechecks disk first (`worker_done` covers the node); partial reviewer notes are not a verdict and fallback judges the same revision/round. Scope, DoD, allowed paths, round count and reviewer independence stay unchanged; later dispatches keep fallback until changed. With no fallback, invalid/unusable row ([checks above](#orca-dispatch-and-agent-execution)), or stopped fallback, report BLOCKED (with reset time if shown) and ask; never substitute. Record switch and both rows in `context_end`.
+**Usage-limit fallback.** On a usage/rate limit shown in the stopped session's terminal (never inferred from silence), report session, task and any reset time. With a valid [harness fallback](../harness/SKILL.md#the-recorded-policy) for that role, continue without waiting within recorded-row authority. If absent, unusable, requiring login/install/new paid use, or already on fallback, report BLOCKED and ask; never substitute.
+
+Confirm idle and no self-retry first (interrupt if waiting; BLOCKED if uncertain). Keep the original brief intact. Record base/head/dirty, changed paths and remaining work. For worker continuation include relevant `knowledge`; if interrupted before capture, reconstruct only supported entries from approved output and partial reports. Mark gaps unknown. Do not forward the whole report to reviewers. Supersede and retire the old dispatch per the [rule above](#orca-dispatch-and-agent-execution) before launching a new workstream in the same worktree, task, run and round. New worker rechecks disk first and reports the whole node. Partial reviewer notes are not a verdict; fallback independently judges the same revision. Preserve scope, DoD, allowed paths and rounds. Keep that role on fallback until changed; record both rows and switch in `context_end`.
 
 ## Slack, completion, and subsequent nodes
 
