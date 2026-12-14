@@ -13,18 +13,22 @@ use clap::Parser;
 use serde_json::{json, Value};
 use std::{collections::HashMap, env, path::Path, process::ExitCode, time::Duration};
 
+#[path = "../../experiments/ablation.rs"]
+mod ablation;
 #[path = "../../experiments/fixture.rs"]
 mod fixture;
 #[path = "../../experiments/resume.rs"]
 mod resume;
 #[path = "../../experiments/safety.rs"]
 mod safety;
+#[path = "../../experiments/scoring.rs"]
+mod scoring;
 
 #[derive(Parser)]
-#[command(about = "Run isolated runtime experiments or score a paired resume benchmark")]
+#[command(about = "Run isolated runtime experiments or score paired observations offline")]
 struct Args {
-    /// Local subprocesses by default. Live may incur charges. score-resume reads JSON from stdin only.
-    #[arg(long, default_value = "subprocess-cli", value_parser = ["subprocess-cli", "live", "score-resume"])]
+    /// Local subprocesses by default. Live may incur charges. Scoring only reads JSON from stdin.
+    #[arg(long, default_value = "subprocess-cli", value_parser = ["subprocess-cli", "live", "score-resume", "score-ablation"])]
     mode: String,
     #[arg(long, default_value = "claude-codex", value_parser = ["claude-codex", "agy"])]
     live_harness: String,
@@ -190,8 +194,13 @@ fn main() -> Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     let args = Args::parse();
-    if args.mode == "score-resume" {
-        let result = resume::score(std::io::stdin().lock())?;
+    if matches!(args.mode.as_str(), "score-resume" | "score-ablation") {
+        let input = std::io::stdin().lock();
+        let result = if args.mode == "score-resume" {
+            resume::score(input)?
+        } else {
+            ablation::score(input)?
+        };
         println!("{}", serde_json::to_string_pretty(&result)?);
         return Ok(ExitCode::SUCCESS);
     }

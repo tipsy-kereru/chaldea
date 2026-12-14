@@ -1,32 +1,9 @@
 //! Score one fixed interruption point. No harness, transcript or worktree access.
+use super::scoring::{matched_metric, Object};
 use anyhow::{ensure, Result};
-use serde::de::{value::MapAccessDeserializer, Deserializer, MapAccess, Visitor};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{collections::HashSet, fmt, io::Read, marker::PhantomData};
-
-// Serde structs also accept arrays. Execution order must never stand in for arm labels.
-struct Object<T>(T);
-
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
-    fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
-        struct Fields<T>(PhantomData<T>);
-
-        impl<'de, T: Deserialize<'de>> Visitor<'de> for Fields<T> {
-            type Value = T;
-
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a JSON object with named fields")
-            }
-
-            fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<T, M::Error> {
-                T::deserialize(MapAccessDeserializer::new(map))
-            }
-        }
-
-        decoder.deserialize_map(Fields(PhantomData)).map(Self)
-    }
-}
+use std::{collections::HashSet, io::Read};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -64,16 +41,6 @@ struct Sample {
     first_ms: Option<u64>,
 }
 
-fn distribution(values: &mut [u64]) -> Value {
-    if values.is_empty() {
-        return Value::Null;
-    }
-    values.sort_unstable();
-    let n = values.len();
-    let median = (values[(n - 1) / 2] as f64 + values[n / 2] as f64) / 2.0;
-    json!({"n": n, "min": values[0], "median": median, "max": values[n - 1]})
-}
-
 pub fn score(input: impl Read) -> Result<Value> {
     let Object(data): Object<Benchmark> = serde_json::from_reader(input)?;
     ensure!(
@@ -99,17 +66,8 @@ pub fn score(input: impl Read) -> Result<Value> {
     }
     // Missing telemetry excludes the entire quartet for this metric, not the failed run.
     let mut metric = |name: &str, get: fn(&Sample) -> Option<u64>| {
-        let mut columns: [Vec<u64>; 4] = Default::default();
-        for Object(trial) in &data.trials {
-            if let [Some(a), Some(b), Some(c), Some(d)] = trial.arms().map(get) {
-                for (column, value) in columns.iter_mut().zip([a, b, c, d]) {
-                    column.push(value);
-                }
-            }
-        }
-        for (label, column) in labels.into_iter().zip(&mut columns) {
-            arms[label][name] = distribution(column);
-        }
+        let rows = data.trials.iter().map(|Object(t)| t.arms().map(get));
+        matched_metric(&mut arms, labels, name, rows);
     };
     metric("tokens", |s| s.tokens);
     metric("duplicate_probes", |s| s.duplicate_probes);

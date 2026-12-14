@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.25.0 - 2026-12-14
+
+- Distinguish examples from requirements, consider reuse or no change, and plan a representative case before scaling. Check simplification across callers, verify first use in isolation, and calibrate changed review scoring rules before ranking.
+- Separate twelve frozen evaluation tasks from judge rubrics and define the opt-in instruction pilot before merge automation.
+- Score matched A/B/C observations offline with `chaldea-experiments --mode score-ablation`. Report safety, false completions, paired measurements and spend per success without running models or changing the four-arm resume protocol.
+
 ## 0.24.0 - 2026-12-14
 
 - Preserve findings, ruled-out causes and failed attempts when work risks being lost. Keep worker notes out of independent reviews. Managed retries and fallback workers get scoped attempt and check history without replaying transcripts.

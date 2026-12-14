@@ -1,7 +1,7 @@
 ---
 name: review-eval
 description: "Evaluate reviews, instruction ablations and handoff quality or resume cost on matched cases. Separate labels from blinded inputs and run only within approved budgets."
-metadata: {"version": "0.24.0"}
+metadata: {"version": "0.25.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -20,7 +20,9 @@ Read [context](../context/SKILL.md), reuse a valid same-task record or establish
 
 ## Execution and comparison
 
-Only when comparing review prompts/skills/models/tools before and after a change, run bounded evaluations on the same approved cases/context/budget/environment. Use actually available models/tools; no unapproved provider transfers, new service accounts, or hooks. Require an independent judge or actual code owner's judgment and record label-author/executor roles and information exposure.
+Run bounded comparisons only for review prompt/skill/model/tool changes. Match approved cases/context/budget/environment. No unapproved provider transfers, accounts, or hooks. Require an independent judge or code owner. Record label-author/executor roles and exposure.
+
+Check new or changed scoring rules on separate controls within budget: credit a verified finding, reject a plausible false alarm, never pass missing evidence. Exclude controls from totals. If controls fail or are unavailable, explain and withhold rankings.
 
 Match findings by stable ID, condition, impact, and source evidence. Separately retain true detection, misses, false positives, unnecessary/harmful fixes, and indeterminate results. Do not hide execution failures, latency, duplication, or budget overruns among successes. Preserve per-run inputs, model/prompt revision, tools, observed time/cost if available, outputs, and judge evidence. Do not directly compare metrics with different sample sizes or denominators.
 
@@ -38,6 +40,8 @@ Keep required evidence in all arms. Exclude private data and later outcomes; if 
 Keep failures and overruns in denominators. Compare success counts and report medians, ranges and coverage on complete quartets per metric. Separate different cuts and harness switches. Claim savings only on repeated matched evidence beyond noise with no quality or safety loss.
 
 ## Blind ablation and prose pruning
+
+For the source package's fixed E01–E12 cases, `chaldea-experiments --mode score-ablation` scores previously judged A/B/C triples offline, not resume quartets. See the source workflow's “Instruction ablation” protocol. Scoring grants no execution authority.
 
 Use only on an explicit request with an approved budget, as a separate evaluation task; never run it automatically inside `chal:run`. It adds no runtime, hook, reviewer, round, or authority, and deletes text only through the normal reviewed change path.
 

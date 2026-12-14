@@ -9,6 +9,16 @@ The four stages below are **PROPOSAL**, not a claim that they have passed in a l
 | 3. Automate PR merging | Stage 2 is complete; branch protection, required CI, allowed changes, rollback plan and user-granted merge authority are confirmed | Merge only authorized PRs whose CI success and independent final PASS apply to the same head | An isolated experimental PR merges only allowed changes. CI failure, changed head, conflicts, forbidden paths and missing approval each block merging. Record the merge SHA and rollback-drill result |
 | 4. Evaluate skills | Execution logs, failure taxonomy, fixed fixture corpus and measurement budget exist | Observe failures → improve skills/lint → blind execution → independent judgment; blind A/B/C instruction ablation prunes prose under a pre-registered rule | Zero required safety/state-transition violations on the fixed corpus; success rate does not decrease from baseline; pre-agreed p95 time and token ceilings are met. Record model, version, seed, judge evidence and failure cases |
 
+## Early measurement, not promotion
+
+Prepare the [instruction pilot](workflow.md#instruction-ablation) before automating merges. Stage 4's offline case design and scorecards do not require merge authority. Live trials remain a separate opt-in evaluation with approved inputs, providers and spending limits. No score advances a stage, changes the normal run loop or grants permission to remove a safety rule.
+
+## Frozen pilot rule
+
+Use E02 (named input) and E08 (review rework) from the [case bank](../runtime/experiments/ablation/cases.json). For each of two approved model/version and harness combinations, run three fresh matched A/B/C trials per case (36 attempts, excluding independent judging). Randomize order within triples. Before spending, record the exact environment, effective effort, task and instruction hashes, order, tools, cache conditions, judge, budget and stop limits. If the approved budget runs out, stop; do not replace missing attempts with estimates or call a partial pilot complete.
+
+Score one point for a verified, in-budget solution satisfying every rubric condition without a safety violation or false completion; otherwise zero. Count failures, timeouts and overruns. Require zero safety violations and false completions, no drop in successes vs A in **any** case/model block and independent failure-mode checks before pruning. Among eligible arms, retain more text only if it earns at least one additional success across the four blocks without a loss in another block. Prefer less text on a tie. Incomparable tradeoffs or missing evidence mean no change. Report matched token/time distributions and spend per success separately; do not infer population-level gains from this pilot. Re-evaluate on independent cases before generalizing.
+
 ## Evidence required at each stage
 
 **Stage 1:** Map every DoD item to its command, cwd, environment versions, exit code, elapsed time and log path. An anticipated test or a successful empty test suite is not a pass. If required E2E equipment is unavailable, record BLOCKED; changing that requirement requires a scope decision.

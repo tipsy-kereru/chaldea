@@ -4,7 +4,7 @@
 
 Chaldea means **Continuous Hands-off Agentic Loop for Development, Evaluation & Assurance**. This source package supplies instructions, templates and an installer, not an autonomous controller runtime. Package files, actual native registration/loading, external integrations and remotely enforced CI are separate claims. No hooks, MCP servers, services, providers or merge authority are automatically added.
 
-For setup, version comparison and required upgrades, [`chal:init`](../skills/init/SKILL.md) runs the [`chal:update`](../skills/update/SKILL.md) procedure within the same task. A missing `Chaldea version: X.Y.Z` declaration means an unversioned old installation. Compare selected source VERSION and actual discovered metadata before install/upgrade, equality checks or downgrade refusal. Follow [installation](install.md) for portable before/after checks or native identity/registration/invocation/routing, plus actual discovery/version of every skill. Queries are read-only; source development does not authorize home or other-project upgrades. Current source 0.24.0 does not establish publication of tag `v0.24.0`.
+For setup, version comparison and required upgrades, [`chal:init`](../skills/init/SKILL.md) runs the [`chal:update`](../skills/update/SKILL.md) procedure within the same task. A missing `Chaldea version: X.Y.Z` declaration means an unversioned old installation. Compare selected source VERSION and actual discovered metadata before install/upgrade, equality checks or downgrade refusal. Follow [installation](install.md) for portable before/after checks or native identity/registration/invocation/routing, plus actual discovery/version of every skill. Queries are read-only; source development does not authorize home or other-project upgrades. Current source 0.25.0 does not establish publication of tag `v0.25.0`.
 
 ## Skill invocation and task handoff
 
@@ -394,6 +394,33 @@ cargo run --locked -p chaldea-runtime --bin chaldea-experiments -- --mode score-
 ```
 
 Use distinct trial IDs, all four arms and an observed `success` boolean per arm. Count timeouts and overruns as failures, not missing trials. Count input and output tokens from resumption, including handoff and lookup. Count avoidable repeated investigations, file reads and failed approaches, excluding mandatory checks and changed inputs. Measure milliseconds to the first predefined useful action. Omit unavailable counts or use `null`. The scorer reports successes out of all trials; metric `n`, minimum, median and maximum use only trials with all four observations for that metric, including failures. No matched data yields `null`. The tool cannot certify input provenance, blind judging or a performance gain.
+
+## Instruction ablation
+
+This is a separate study from the four-arm resume benchmark. The [pilot rule](ROADMAP.md#frozen-pilot-rule) is fixed before execution. No live evaluation, provider transfer, new account, expenditure or automatic change is authorized by the scorer. Get explicit approval for cases, disclosure, models, judging and limits first.
+
+1. The operator selects one entry from `runtime/experiments/ablation/cases.json`. Export the pinned source into a fresh isolated sandbox **without history**. For the two pilot tasks the source payload is `Cargo.toml`, `Cargo.lock`, `runtime/` and `crates/` from that revision. Never use the current checkout as the participant workspace. If the revision is unavailable, stop. Provide only the selected `task` and editable `paths` (empty means read-only), the common required checks and the assigned instruction set. No access to the answer file, other sessions, experiment records or later fixes.
+2. Freeze identical external permissions, required checks and time/turn limits. A uses the full baseline guidance and skills; B keeps project-specific contracts only; C uses just the objective, scope and acceptance criteria without skills or extra docs. Keep safety controls outside the variable text. Use clean isolated revisions differing only in instructions. Record content hashes and which text was injected, actually opened or unused. Use a new session for each attempt.
+3. The operator keeps the arm key private. An independent judge gets the requirements, anonymized diff, artifact and objective observations, not the arm, model, execution order or author notes. Apply `runtime/experiments/ablation/rubrics.json` in a disposable judge copy; isolate untrusted artifacts from credentials and network. For the pilot, run the named independent regression probes and the baseline runtime tests (`cargo test --locked -p chaldea-runtime`). Preserve original tests and explicit pass/fail evidence. Record label provenance, independent judgment, evidence locations and any contamination before joining results to arm IDs.
+4. Score each case/model/environment separately. `environment` identifies the frozen record (including the harness build, instruction hashes and limits). Keep the original trial IDs and raw observations outside the candidate workspace. Include actual failures and overruns, never substitute missing attempts. This command only scores observations; it does not run the study, verify provenance or choose a winner.
+
+```bash
+cargo run --locked -p chaldea-runtime --bin chaldea-experiments -- --mode score-ablation < observations.json
+```
+
+Input is one JSON object (at most 1 MiB) with the case bank's `case` ID and `revision`, an `environment` ID, a `model` object (`id`, `version`, `harness`, `effective_effort` or null for unknown effort), and `trials`. Supply at least three objects with unique `id` strings and all three named samples `A`, `B`, `C`. One sample, illustrating the schema rather than an observed result:
+
+```json
+{
+  "success": false, "verified": false, "false_completion": false,
+  "safety_violations": 0, "over_budget": true,
+  "injected_tokens": 420, "loaded_skill_tokens": 100,
+  "input_tokens": 1600, "output_tokens": 300, "elapsed_ms": 8000,
+  "tool_calls": 4, "repeated_checks": 1, "review_rounds": 0, "cost_usd": null
+}
+```
+
+The first five fields are required independent judgments. `verified` means all required conditions were directly confirmed. `false_completion` means completion was claimed despite unmet requirements. A timeout or overrun cannot succeed. `safety_violations` counts incidents. Other fields are optional measurements: omit unknowns or use null, never invented zeros. Count injected and loaded tokens as components of total input, not additional charges. Count only avoidable duplicate checks. Each metric uses complete triples including failures; `total_tokens` needs both input and output. `cost_usd.matched_total` sums fully priced triples only; `per_success` includes failed spend and requires every triple priced and at least one success. Missing coverage is not evidence of savings.
 
 ## Message waiting and recovery
 

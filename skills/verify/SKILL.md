@@ -1,7 +1,7 @@
 ---
 name: verify
 description: "Collect mandatory project DoD and actual functional, visual, security, and performance evidence at a fixed base/head/dirty identity; distinguish observed PASS from failures, non-execution, and environment limits."
-metadata: {"version": "0.24.0"}
+metadata: {"version": "0.25.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -16,7 +16,7 @@ Read [context](../context/SKILL.md), reusing a valid same-task record or establi
 1. Read mandatory project AGENTS/brief DoD, baseline-revision check configuration, and impact scope. Pin each command's cwd/expected exit/required environment/evidence location and base/head/relevant dirty hash. Do not reconfirm user-reported failures; collect post-fix regression evidence.
 2. The authorized verifier checks file existence, required changes, diff/stat, `git diff --check`, and key-file mtime/hash. The coordinator's independent disk gate requires two stable observations five seconds apart before assigning review. Do not mix logs from changing files or different heads.
 3. Actually execute required typecheck/test/build and affected regressions. Record command, cwd, start/end identity, exit, actual summary, and log path. Zero tests, success without logs, mandatory SKIP, or an unobserved exit is not PASS. Missing required environment/device/service means BLOCKED. Fixture success does not prove actual application/installation/service behavior.
-4. For applicable behavior/UI requirements, exercise the Feature Map's entry route, prerequisite state, related code, reproduction commands, and expected results. Visual requirements need actual rendered/screen evidence. Graphs, static code, and DOM text alone do not establish screen/layout/E2E completion.
+4. For behavior/UI, exercise the Feature Map's entry route, prerequisites, related code, reproduction commands, and expected results. For first-use claims, start in an isolated clean state with only documented prerequisites; never reset user data. Visual claims need rendered evidence. Graphs, code, or DOM text alone cannot prove layout or E2E behavior.
 5. Protect criteria for every change: compare baseline/current check configuration for lower thresholds, removed mandatory checks, skipped/deleted tests, weaker assertions, new `type: ignore`/`eslint-disable`/`istanbul ignore`/`nosemgrep`/`gitleaks:allow`, and empty catches/stubs. Explain legitimate requirements changes with approval and replacement evidence; block relaxation that conceals failure. Do not lower criteria after execution to obtain PASS for the same task.
 6. For trust-boundary changes, execute worker-prepared misuse/permissions/input-size/resource-limit regressions and attach [security-review](../security-review/SKILL.md). Only for performance requirements/regressions, measure baseline/after under the same environment/data/cache/repetition budget, retaining per-run results and variation. Different conditions or differences within variation do not prove improvement. Sacrificing functionality/security/mandatory DoD is not a pass.
 7. When content/head/base/relevant dirty state changes, rerun affected checks and mandatory project DoD at the new identity. Never attach old success to a new revision. After three repetitions of the same failure or the agreed time budget, investigate/escalate rather than retry forever.
