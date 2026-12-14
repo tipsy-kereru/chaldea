@@ -373,7 +373,7 @@ Ask `chal:review-eval` to [compare handoffs](../skills/review-eval/SKILL.md#resu
 
 Score one fixed case, interruption point and harness transition at a time. A is full permitted history, B the ordinary report, C adds the structured note, D also permits targeted history lookup. Use fresh sessions and a separate blinded judgment of the same acceptance criteria. Keep the case revision, cut, environment, model, limits and evidence for each trial in the approved evaluation record.
 
-The optional source tool reads one JSON object on stdin. It starts no agents and makes no provider calls. Example input illustrating one paired trial, not a measurement:
+The optional source tool reads one JSON object on stdin. Use named fields for each trial and sample. Arm labels `A`–`D` identify the strategies regardless of execution order; positional records are rejected. The tool starts no agents and makes no provider calls. Example input illustrating one paired trial, not a measurement:
 
 ```json
 {

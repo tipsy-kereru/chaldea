@@ -1,15 +1,39 @@
 //! Score one fixed interruption point. No harness, transcript or worktree access.
 use anyhow::{ensure, Result};
+use serde::de::{value::MapAccessDeserializer, Deserializer, MapAccess, Visitor};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{collections::HashSet, io::Read};
+use std::{collections::HashSet, fmt, io::Read, marker::PhantomData};
+
+// Serde structs also accept arrays. Execution order must never stand in for arm labels.
+struct Object<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
+    fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
+        struct Fields<T>(PhantomData<T>);
+
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for Fields<T> {
+            type Value = T;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a JSON object with named fields")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<T, M::Error> {
+                T::deserialize(MapAccessDeserializer::new(map))
+            }
+        }
+
+        decoder.deserialize_map(Fields(PhantomData)).map(Self)
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Benchmark {
     case: String,
     cut: String,
-    trials: Vec<Trial>,
+    trials: Vec<Object<Trial>>,
 }
 
 #[derive(Deserialize)]
@@ -17,15 +41,15 @@ struct Benchmark {
 struct Trial {
     #[serde(rename = "id")]
     id: String,
-    a: Sample,
-    b: Sample,
-    c: Sample,
-    d: Sample,
+    a: Object<Sample>,
+    b: Object<Sample>,
+    c: Object<Sample>,
+    d: Object<Sample>,
 }
 
 impl Trial {
     fn arms(&self) -> [&Sample; 4] {
-        [&self.a, &self.b, &self.c, &self.d]
+        [&self.a.0, &self.b.0, &self.c.0, &self.d.0]
     }
 }
 
@@ -51,14 +75,14 @@ fn distribution(values: &mut [u64]) -> Value {
 }
 
 pub fn score(input: impl Read) -> Result<Value> {
-    let data: Benchmark = serde_json::from_reader(input)?;
+    let Object(data): Object<Benchmark> = serde_json::from_reader(input)?;
     ensure!(
         !data.case.trim().is_empty() && !data.cut.trim().is_empty() && !data.trials.is_empty(),
         "Provide a case, cut and at least one paired trial"
     );
     let mut ids = HashSet::new();
     let mut successes = [0usize; 4];
-    for trial in &data.trials {
+    for Object(trial) in &data.trials {
         let id = trial.id.trim();
         ensure!(
             !id.is_empty() && ids.insert(id),
@@ -76,7 +100,7 @@ pub fn score(input: impl Read) -> Result<Value> {
     // Missing telemetry excludes the entire quartet for this metric, not the failed run.
     let mut metric = |name: &str, get: fn(&Sample) -> Option<u64>| {
         let mut columns: [Vec<u64>; 4] = Default::default();
-        for trial in &data.trials {
+        for Object(trial) in &data.trials {
             if let [Some(a), Some(b), Some(c), Some(d)] = trial.arms().map(get) {
                 for (column, value) in columns.iter_mut().zip([a, b, c, d]) {
                     column.push(value);
@@ -118,6 +142,24 @@ mod tests {
         assert_eq!(arms["A"]["first_ms"]["max"], 0);
         assert_eq!(arms["D"]["rereads"], Value::Null);
         Ok(())
+    }
+
+    #[test]
+    fn requires_named_trials_arms_and_metrics() {
+        let a = json!({"success":true});
+        let c = json!({"success":false});
+        let trial = json!({"id":"1","C":c,"A":a,"D":a,"B":a});
+        let mut input = json!({"case":"bug","cut":"rev:step","trials":[trial]});
+        let result = score(input.to_string().as_bytes()).unwrap();
+        assert_eq!(result["arms"]["C"]["successes"], 0);
+        assert_eq!(result["arms"]["A"]["successes"], 1);
+
+        let positional = json!(["bug", "rev:step", [trial]]);
+        assert!(score(positional.to_string().as_bytes()).is_err());
+        input["trials"][0]["C"] = json!([false, 10, 2, 3, 0, 50]);
+        assert!(score(input.to_string().as_bytes()).is_err());
+        input["trials"][0] = json!(["1", c, a, a, a]);
+        assert!(score(input.to_string().as_bytes()).is_err());
     }
 
     #[test]

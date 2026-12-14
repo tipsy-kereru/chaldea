@@ -428,15 +428,22 @@ impl<'a> UnattendedSupervisor<'a> {
             task.review_round + i64::from(role == "reviewer"), before.rev_id
         );
         if role == "worker" && task.consecutive_failures > 0 {
-            // Report only manager classifications, never arbitrary persisted text or command output.
-            let failure = match task.last_failure_sig.as_deref() {
-                Some("git-diff-check") => "git diff --check",
-                Some("unstable-disk-observation") => "unstable disk",
-                Some("dod-mutated-worktree") => "DoD mutated worktree",
-                Some("dod-audit-failed") => "DoD disk audit",
-                Some(sig) if sig.len() == 16 && sig.bytes().all(|b| b.is_ascii_hexdigit()) => sig,
-                _ => "unclassified",
-            };
+            assignment.push_str("Historical check failure: ");
+            match task.last_failure_sig.as_deref() {
+                Some("git-diff-check") => assignment.push_str("git diff --check"),
+                Some("unstable-disk-observation") => assignment.push_str("unstable disk"),
+                Some("dod-mutated-worktree") => assignment.push_str("DoD mutated worktree"),
+                Some("dod-audit-failed") => assignment.push_str("DoD disk audit"),
+                Some("empty-command") => assignment.push_str("empty DoD command"),
+                Some(sig) if sig.len() == 16 && sig.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                    // Stored signatures may be supplied by callers, not just the disk gate.
+                    assignment.push_str("fingerprint ");
+                    for byte in &Sha256::digest(sig)[..8] {
+                        write!(assignment, "{byte:02x}")?;
+                    }
+                }
+                _ => assignment.push_str("unclassified"),
+            }
             let candidate = match task.reported_rev.as_deref() {
                 Some(rev) if rev == before.rev_id => "matches",
                 Some(_) => "changed",
@@ -444,7 +451,7 @@ impl<'a> UnattendedSupervisor<'a> {
             };
             writeln!(
                 assignment,
-                "Historical check failure: {failure} (consecutive={}); last reported candidate: {candidate}.",
+                " (consecutive={}); last reported candidate: {candidate}.",
                 task.consecutive_failures
             )?;
         }
@@ -2452,6 +2459,29 @@ mod tests {
         assert_eq!(f.store.get_run(id)?.status, RunStatus::Completed);
         assert_eq!((worker_calls.get(), review_calls.get()), (1, 1));
         f.review(id)
+    }
+
+    #[test]
+    fn worker_history_labels_empty_commands_and_redacts_opaque_signatures() -> Result<()> {
+        for (id, sig) in [("empty", "empty-command"), ("opaque", "0123456789ABCDEF")] {
+            let f = Fixture::new()?;
+            f.start(id, &[task(1, "calc.rs")], 4, 2.0)?;
+            f.store.record_check_failure(id, 1, 1, sig)?;
+            let worker = script("claude", |req| {
+                let brief = req.assignment.unwrap();
+                if req.run.run_id == "empty" {
+                    assert!(brief.contains("Historical check failure: empty DoD command"));
+                } else {
+                    assert!(brief.contains("Historical check failure: fingerprint "));
+                    assert!(!brief.contains("0123456789ABCDEF"));
+                }
+                fix(req)
+            });
+            let calls = worker.calls.clone();
+            f.supervisor(policy(), [worker]).step_once(id, 1)?;
+            assert_eq!(calls.get(), 1);
+        }
+        Ok(())
     }
 
     #[test]
