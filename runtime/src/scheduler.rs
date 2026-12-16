@@ -24,6 +24,12 @@ fn held(actions: &[OutboxRecord]) -> HashSet<i64> {
         .collect()
 }
 
+pub(crate) enum Selection {
+    Runnable(TaskRecord, ActionKind, Option<OutboxRecord>),
+    Limited(&'static str),
+    Idle,
+}
+
 impl<'a> Scheduler<'a> {
     pub fn new(store: &'a StateStore) -> Self {
         Self { store }
@@ -31,6 +37,15 @@ impl<'a> Scheduler<'a> {
 
     pub fn held_task_ids(&self, run_id: &str) -> Result<HashSet<i64>> {
         Ok(held(&self.store.list_outbox(run_id)?))
+    }
+
+    fn waiting(&self, id: &str) -> Result<HashSet<i64>> {
+        Ok(self
+            .store
+            .waits(id)?
+            .iter()
+            .filter_map(|w| w["task_id"].as_i64())
+            .collect())
     }
 
     fn eligible(
@@ -54,6 +69,7 @@ impl<'a> Scheduler<'a> {
             .collect();
         let actions = self.store.list_outbox(run_id)?;
         let mut excluded = held(&actions);
+        excluded.extend(self.waiting(run_id)?);
         if let Some(kind) = exclude_pending {
             excluded.extend(
                 actions
@@ -98,7 +114,8 @@ impl<'a> Scheduler<'a> {
             .map(|t| (t.task_id, t.status))
             .collect();
         let mut actions = self.store.list_outbox(run_id)?;
-        let excluded = held(&actions);
+        let mut excluded = held(&actions);
+        excluded.extend(self.waiting(run_id)?);
         actions.retain(|a| {
             a.status == OutboxStatus::Prepared
                 && !excluded.contains(&a.task_id)
@@ -107,6 +124,48 @@ impl<'a> Scheduler<'a> {
                     .is_some_and(|&status| ready_for_kind(status, a.kind))
         });
         Ok(actions)
+    }
+
+    /// A retry cap excludes repeats, not independent first attempts or unpaid verification.
+    pub(crate) fn select(&self, run: &crate::models::RunRecord) -> Result<Selection> {
+        let id = &run.run_id;
+        let mut skipped = Selection::Idle;
+        let mut admit = |task: &TaskRecord, kind| -> Result<bool> {
+            if kind == ActionKind::WorkerTurn
+                && task.pre_block_status.as_deref() == Some("verification")
+            {
+                return Ok(true);
+            }
+            let role = if kind == ActionKind::ReviewerTurn {
+                "reviewer"
+            } else {
+                "worker"
+            };
+            if let Some(reason) = self.store.limit_reason(id, Some((task.task_id, role)))? {
+                skipped = Selection::Limited(reason);
+                return Ok(false);
+            }
+            Ok(true)
+        };
+        for action in self.list_prepared_actions(id)? {
+            let task = self.store.get_task(id, action.task_id)?;
+            if admit(&task, action.kind)? {
+                return Ok(Selection::Runnable(task, action.kind, Some(action)));
+            }
+        }
+        if run.status == RunStatus::Active && run.active_writer_attempt_id.is_none() {
+            for (status, kind) in [
+                (TaskStatus::Verified, ActionKind::ReviewerTurn),
+                (TaskStatus::Ready, ActionKind::WorkerTurn),
+            ] {
+                for task in self.eligible(id, status, Some(kind))? {
+                    if admit(&task, kind)? {
+                        return Ok(Selection::Runnable(task, kind, None));
+                    }
+                }
+            }
+        }
+        Ok(skipped)
     }
 
     pub fn list_unknown_actions(&self, run_id: &str) -> Result<Vec<OutboxRecord>> {
@@ -253,7 +312,7 @@ mod tests {
             "Run: run-indep | status=active | epoch=1\nPending decisions: 1\n",
             "  - [decision #1] task 1 (Needs extra perm) | requester=worker | permission=write ",
             "| target=infra/deploy.yaml | reason=Outside allowed_paths\nIndependent tasks continuing: 3:ready"));
-        store.resolve_decision(ID, 1, true, "Granted scope")?;
+        store.resolve_decision(ID, 1, open[0].decision_id, true, "Granted scope")?;
         assert_eq!(store.get_task(ID, 1)?.status, TaskStatus::Ready);
         assert!(store.list_decisions(ID, true)?.is_empty());
         assert!(format_decision_table(&build_decision_summary(&store, ID)?)
@@ -277,8 +336,9 @@ mod tests {
             );
         }
         assert_eq!(store.get_task(ID, 1)?.status, TaskStatus::BlockedDecision);
-        assert_eq!(store.list_decisions(ID, true)?.len(), 1);
-        store.resolve_decision(ID, 1, true, "new scope")?;
+        let open = store.list_decisions(ID, true)?;
+        assert_eq!(open.len(), 1);
+        store.resolve_decision(ID, 1, open[0].decision_id, true, "new scope")?;
         let task = store.get_task(ID, 1)?;
         assert_eq!(task.status, TaskStatus::Ready);
         assert_eq!(task.consecutive_failures, 0);
@@ -361,13 +421,25 @@ mod tests {
         };
         deny(3, "rate_limit_recovery")?;
         deny(4, "rate_limit_recovery")?;
-        store.resolve_decision(ID, 1, true, "retry")?;
+        store.resolve_decision(
+            ID,
+            1,
+            store.list_decisions(ID, true)?[0].decision_id,
+            true,
+            "retry",
+        )?;
         let t = store.get_task(ID, 1)?;
         assert_eq!(t.status, TaskStatus::Verified);
         assert!(!t.reviewer_fallback_active);
         assert_eq!(t.verified_rev.as_deref(), Some("rev"));
         deny(5, "read_only_violation")?;
-        store.resolve_decision(ID, 1, true, "reverify")?;
+        store.resolve_decision(
+            ID,
+            1,
+            store.list_decisions(ID, true)?[0].decision_id,
+            true,
+            "reverify",
+        )?;
         let t = store.get_task(ID, 1)?;
         assert_eq!(t.status, TaskStatus::Ready);
         assert_eq!(t.verified_rev, None);

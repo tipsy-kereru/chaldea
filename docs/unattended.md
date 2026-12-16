@@ -14,7 +14,7 @@ This document defines the responsibility split, code contracts, and operating ru
 ## Core safety contracts
 
 1. **External state isolation.** The SQLite WAL database (`chaldea-runtime.sqlite3`) must reside outside the repository and worktree (default: OS user state dir `$XDG_STATE_HOME/chaldea`, `~/.local/state/chaldea`, or `%LOCALAPPDATA%\chaldea\state`; override with `--state-dir`). Symlink paths and any path inside the repo/worktree are refused before opening.
-2. **Atomic receive + schedule before ACK.** Every incoming delivery runs in one `BEGIN IMMEDIATE` transaction that checks `processed_deliveries(run_id, delivery_id)`, applies payload transitions, optionally enqueues the next `outbox_actions` turn, records the audit trace, and commits. Only after commit can ACK be recorded (`mark_delivery_acked`). Redeliveries are inert.
+2. **Atomic receive + schedule before ACK.** Every incoming delivery runs in one `BEGIN IMMEDIATE` transaction that checks `processed_deliveries(run_id, delivery_id)`, applies payload transitions, optionally enqueues the next `outbox_actions` turn, records the audit trace, and commits. Manager-generated IDs are allocated in that transaction so a simultaneous approval cannot consume another task's receipt. Only after commit can ACK be recorded (`mark_delivery_acked`). Redeliveries are inert.
 3. **Lease fencing and crash-after-send reconciliation.** Every supervisor restart increments `owner_epoch`, fencing any previous manager. Before spawning an external turn, the outbox action moves `prepared -> dispatchedUnknown`. After a crash or timeout, `resume` queries the action/process state (`confirmed` / `failed` / `reconcileHold`); unknown outcomes remain held and are never blindly re-dispatched.
 4. **Single-writer exclusion.** Only one write-capable worker may occupy a worktree at a time. Before assigning a replacement or fallback worker, the manager verifies that the previous worker's exact recorded PID (+ OS start marker where available) has exited; unverifiable liveness holds the lock (`BLOCKED`). Blanket binary kills (`pkill`, `taskkill /IM`) are forbidden (D030).
 5. **Pre-verified role permissions and consolidated decisions.** Before launching a harness, `preflight` checks installed `--help` flags in the target worktree. Harnesses lacking non-interactive permission controls are refused before assignment.
@@ -42,10 +42,12 @@ chaldea-runtime --state-dir /abs/outside/state start --worktree /abs/worktree --
 chaldea-runtime --state-dir /abs/outside/state resume --run-id <run_id> --agents-md /abs/worktree/AGENTS.md
 chaldea-runtime --state-dir /abs/outside/state status --run-id <run_id> --json
 chaldea-runtime --state-dir /abs/outside/state decisions --run-id <run_id>
-chaldea-runtime --state-dir /abs/outside/state decide --run-id <run_id> --task-id 1 --approve --note "Granted"
+chaldea-runtime --state-dir /abs/outside/state decide --run-id <run_id> --task-id 1 --decision-id <decision_id> --approve --note "Granted"
 chaldea-runtime --state-dir /abs/outside/state cancel --run-id <run_id>
 chaldea-runtime --state-dir /abs/outside/state export-trace --run-id <run_id> --output /abs/trace.json
 ```
+
+Use the exact ID returned by `decisions` for both `--approve` and `--reject`. A closed or mismatched ID cannot resolve a later request on the same task. If the reply is lost, list decisions again and assess any new request separately.
 
 Replay any exported trace against the Lean 4 runtime model:
 
@@ -84,6 +86,53 @@ A worktree mutation or unreadable disk audit after a command stops subsequent co
 If retry observations are unstable, `verification_unstable` retains the report. Stop competing edits before approving another observation. Only a stable revision mismatch invalidates the report. A repeatable `git diff --check` failure counts towards the three-failure limit. The supervisor records it with the worker receipt, even on the last budgeted turn, before another manager can take over.
 
 `status --json` exposes the worktree marker as `verification_hold` independently of `waiting_reason` and task-specific `held_actions`. Plain status also shows the marker when another reason takes precedence.
+
+## Bounded retries
+
+The manager stores session identity, reported usage and worker stop signals together. Recovery requires a report matching the exact run, task, action, attempt and revision. A session ID and process exit alone cannot clear an uncertain send. Resolving an out-of-scope edit does not authorize a retry when the worker report is missing or mismatched: reconcile `worker_result_recovery` separately. A simultaneous quota stop still requires an approved fallback, a wait or a separate decision.
+
+On upgrade, a confirmed primary quota exit with an already selected distinct fallback resumes that fallback. If the selected fallback may itself be exhausted, confirm its quota before approving `legacy_fallback_recovery`. This does not restore the primary. Current quota recovery uses the original reset time when available.
+
+Decision labels supplied by harnesses are prefixed with `harness:` and cannot select internal approval actions. An old tool label alone cannot reset review rounds, invalidate a verified candidate or change the selected fallback.
+
+`status --json` reports `retry_plans` for tasks with outstanding failures. A failed check guides the worker to inspect the compiler diagnostic and affected callers, compare a regression against the last passing baseline, audit disk changes or reconcile an incomplete report. Classification is a hint, not a verdict. The supervisor does not forward raw diagnostics. Reproduce with permitted tools or consult approved evidence.
+
+A worker can end a successful turn with a final line of `BLOCKED: CONTEXT GAP` to request a scoped evidence check or `BLOCKED: AMBIGUOUS` to stop for clarification. Neither is a completion report. Put the clarification in approved task evidence before resolving `clarify_task`; a decision note does not change the assignment or grant access.
+
+After two identical failures or three failures without verification, the manager requests a fresh worker session and an alternative hypothesis. Three consecutive identical signatures **or five failures without verification** block the task for a new scope decision. Switching models, waiting, restarting and resolving unrelated decisions do not reset these counts. Successful disk and DoD verification or explicit approval of new scope clears them. Older databases contribute their recorded consecutive count; earlier alternating failures cannot be reconstructed. The run budget and the three-round review cap remain separate.
+
+## OMP headless turns
+
+Opt in by binding a worker or reviewer to `omp · provider/model · high` in the approved policy with `approval: auto`. Run `chaldea-runtime preflight --worktree . --harness omp --role reviewer` (also test the worker role). The runtime checks the installed version and exact advertised capabilities; `--check-auth` refuses an unprovable offline login. A successful capability check is not evidence of provider availability.
+
+Print mode uses JSON events, stdin, explicit session UUIDs, a private directory per run/task/role and the remaining reported cost limit. Only an independently matched session can supply a final verdict. The manager executes DoD. Both roles disable MCP, skills, project instructions, extensions, LSP, delegation and shell tools; reviewers get read/grep/glob only, workers additionally get edit/write. Automatic approval applies only to that tool set. These controls and post-turn disk audits are not OS or network sandboxes: run trusted binaries with trusted configuration and isolate sensitive machines and paths externally. OMP keeps its own session data under the external state directory. Use only an approved provider.
+
+## Persistent local supervisor
+
+Add `--watch --agents-md AGENTS.md --deadline 24h --budget-turns 100 --budget-usd 10` to the usual start arguments, or use `resume --run-id ID --agents-md AGENTS.md --watch` against the same private state directory. Without watch, start still just persists and resume runs a bounded batch. Watch runs in the foreground until completion, cancellation, a limit or an unresolved hold, waiting for human decisions without invoking a model. It requires a deadline set at creation (watch defaults to 24h). No service is installed.
+
+Optional start limits: `--budget-active 2h --budget-tokens 100000 --budget-retries 3`. Active time counts attempt intervals, not idle waits. Token and USD accounts use reported values only, not price estimates; unreported spend and an in-flight turn can exceed a limit. Extra attempts of the same task and role count as retries even after a binding switch. Limits gate new work, not termination of existing processes. A restart never renews them.
+
+The CLI holds a per-run OS lock; process exit releases it. Epoch fencing, PID creation markers and uncertain-send holds still apply after takeover. Status exposes `limits`, `manager_present` and `progress_stalled`; five minutes without progress is a diagnostic, never permission to take over or resend.
+
+## Waiting without model turns
+
+For an external build, test or approved CI result, create a run with a deadline, then register a fresh task before starting the manager:
+
+```sh
+chaldea-runtime wait-for --run-id ID --task-id 1 --kind ci --event-id check-42
+chaldea-runtime resume --run-id ID --agents-md AGENTS.md --watch
+# From a trusted local process after validating the result for this task:
+chaldea-runtime signal --run-id ID --task-id 1 --event-id check-42
+```
+
+Use the same private state directory in both terminals. A signal removes only its registered scheduling prerequisite, never a decision or an uncertain delivery. It is not a PASS, a CI verifier or a webhook. Never reuse an event ID. Inspect `waits` in JSON status. Ordinary dependencies still require completed tasks; DoD waits for the actual child exit and disk audit.
+
+With a deadline, a known quota reset after fallback exhaustion defers that task; unknown resets require a decision. Slots and measured memory shortages back off locally. Other tasks remain eligible. The watcher checks local SQLite changes while idle (250 ms), rechecks deadlines and heartbeats at least every five seconds while resting, and never calls a model to poll. Cancellation stops new work, not an already-started command.
+
+## Execution evidence
+
+`status --json` separates actual progress from heartbeat and reports attempt timing, bindings, outcomes, observable usage and human decision waits. Missing usage is unknown, not a zero-cost guarantee. `review_findings` tracks discovery attempt, revision and status. Before a non-PASS verdict a reviewer can supply up to twelve `FINDING F1 tests src/main.rs:9` lines with unique IDs F1–F999, category `correctness`, `security`, `tests`, `scope`, `performance` or `docs`, and simple repository-relative ASCII locations. Only allowed locations on the same candidate reach an amendment worker, never free-form review text. Later reviews supersede earlier evidence; independent PASS resolves the task's findings. No finding grants permission or substitutes for verification.
 
 ## Host restart and OS service note
 

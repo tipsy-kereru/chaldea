@@ -180,6 +180,7 @@ pub fn parse_agy_stream_json(stdout: &str, stderr: &str, exit_code: i64) -> Pars
                 if result["error"].is_object() || !msg.is_empty() {
                     record_error(&mut turn, "agy_result_error", msg);
                 }
+                turn.tokens(&result["usage"]);
                 turn.cost(&result["usage"]["cost_usd"]);
             }
             _ => {}

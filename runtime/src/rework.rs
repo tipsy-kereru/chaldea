@@ -1,0 +1,140 @@
+//! Structured locations, never free-form reviewer or worker text.
+use crate::models::TaskRecord;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Finding {
+    id: String,
+    category: String,
+    path: String,
+    line: u32,
+}
+
+impl Finding {
+    pub(crate) fn valid(&self) -> bool {
+        self.id.strip_prefix('F').is_some_and(|n| {
+            n.len() <= 3
+                && !n.starts_with('0')
+                && n.bytes().all(|b| b.is_ascii_digit())
+                && !n.is_empty()
+        }) && matches!(
+            self.category.as_str(),
+            "correctness" | "security" | "tests" | "scope" | "performance" | "docs"
+        ) && self.line > 0
+            && self.path.len() <= 240
+            && self.path.split('/').all(|part| {
+                !part.is_empty()
+                    && !part.ends_with('.')
+                    && !part.eq_ignore_ascii_case(".git")
+                    && part
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            })
+    }
+
+    pub(crate) fn regular_file(&self, root: &std::path::Path) -> bool {
+        let path = root.join(&self.path);
+        matches!(
+            crate::disk_gate::parents_present(root, &self.path),
+            Ok(true)
+        ) && path.symlink_metadata().is_ok_and(|m| m.is_file())
+            && matches!(crate::store::is_link(&path), Ok(false))
+    }
+
+    pub(crate) fn in_scope(&self, task: &TaskRecord) -> bool {
+        self.valid()
+            && task
+                .allowed_paths
+                .iter()
+                .any(|p| crate::disk_gate::matches_allowed(&self.path, p))
+    }
+}
+
+pub(crate) const BREAKS: [char; 10] = [
+    '\n', '\r', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2028}', '\u{2029}',
+];
+
+pub(crate) fn parse(text: &str) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    // The caller validated the final verdict. Ignore examples quoted earlier in the review.
+    let mut rest = text.trim_end_matches(|c: char| c.is_whitespace() || BREAKS.contains(&c));
+    while let Some((prefix, _)) = rest.rsplit_once(BREAKS) {
+        rest = if rest.as_bytes()[prefix.len()] == b'\n' {
+            prefix.strip_suffix('\r').unwrap_or(prefix)
+        } else {
+            prefix
+        };
+        let line = rest.rsplit(BREAKS).next().unwrap_or_default();
+        if !line.starts_with("FINDING ") || line.len() > 300 {
+            break;
+        }
+        let mut fields = line[8..].split_ascii_whitespace();
+        let (Some(id), Some(category), Some(location), None) =
+            (fields.next(), fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        let Some((path, line)) = location.rsplit_once(':') else {
+            continue;
+        };
+        let Ok(line) = line.parse() else { continue };
+        let f = Finding {
+            id: id.into(),
+            category: category.into(),
+            path: path.into(),
+            line,
+        };
+        if f.valid() && !findings.iter().any(|old: &Finding| old.id == id) {
+            findings.push(f);
+            if findings.len() == 12 {
+                break;
+            }
+        }
+    }
+    findings.reverse();
+    findings
+}
+
+#[test]
+fn amendments_reject_redirected_ancestors() -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().canonicalize()?;
+    std::fs::create_dir(root.join("real"))?;
+    std::fs::write(root.join("real/a"), "a")?;
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(root.join("real"), root.join("alias"))?;
+    #[cfg(windows)]
+    assert!(std::process::Command::new("cmd.exe")
+        .current_dir(&root)
+        .args(["/D", "/C", "mklink", "/J", "alias", "real"])
+        .output()?
+        .status
+        .success());
+    let findings =
+        parse("FINDING F1 tests alias/a:1\nFINDING F2 tests real/a:1\nVERDICT: REQUEST CHANGES");
+    assert!(!findings[0].regular_file(&root));
+    assert!(findings[1].regular_file(&root));
+    Ok(())
+}
+#[test]
+fn ignores_free_text_duplicates_and_unsafe_locations() {
+    let lines = "FINDING F1 tests old.rs:1\nquoted example above\nFINDING F1 tests src/main.rs:9\nFINDING F2 security ../outside:3\nFINDING F3 scope a:0\nFINDING F4 docs a:1 secret\nFINDING F5 docs C:/secret:1\nVERDICT: REQUEST CHANGES";
+    assert_eq!(parse(lines).len(), 1);
+    assert_eq!(parse(lines)[0].line, 9);
+    for sep in BREAKS {
+        assert_eq!(parse(&format!("{lines}{sep} \n")), parse(lines));
+    }
+    for sep in ["\r", "\n", "\r\n", "\u{2028}"] {
+        assert!(parse(&format!(
+            "FINDING F1 tests old.rs:9\nexample only{sep}VERDICT: REQUEST CHANGES"
+        ))
+        .is_empty());
+        assert_eq!(
+            parse(&format!(
+                "FINDING F1 tests real.rs:3{sep}VERDICT: REQUEST CHANGES"
+            ))[0]
+                .line,
+            3
+        );
+    }
+}

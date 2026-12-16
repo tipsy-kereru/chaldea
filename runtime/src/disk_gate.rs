@@ -107,7 +107,7 @@ fn porcelain(raw: &[u8]) -> Result<(BTreeSet<String>, BTreeSet<&str>)> {
 }
 
 // Never open a file through a redirected parent, even for an otherwise allowed path.
-fn parents_present(root: &Path, rel: &str) -> Result<bool> {
+pub(crate) fn parents_present(root: &Path, rel: &str) -> Result<bool> {
     let mut path = root.to_path_buf();
     let mut parts = rel.split('/').peekable();
     while let Some(part) = parts.next() {
@@ -299,7 +299,7 @@ pub(crate) fn observe(
     Ok((stable, first, second))
 }
 
-fn matches_allowed(rel: &str, pattern: &str) -> bool {
+pub(crate) fn matches_allowed(rel: &str, pattern: &str) -> bool {
     let pattern = pattern.replace('\\', "/");
     let pattern = pattern.trim_start_matches("./");
     let rel = rel.trim_start_matches("./");

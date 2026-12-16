@@ -186,6 +186,7 @@ pub struct DeliveryOptions<'a> {
     pub exit_code: Option<i64>,
     pub role: &'a str,
     pub activate_fallback: bool,
+    pub rate_wake_at: Option<&'a str>,
     pub permission_request: Option<Value>,
     pub next_action: Option<(Option<i64>, ActionKind, Option<Value>)>,
 }
@@ -199,6 +200,7 @@ impl Default for DeliveryOptions<'_> {
             exit_code: None,
             role: "worker",
             activate_fallback: true,
+            rate_wake_at: None,
             permission_request: None,
             next_action: None,
         }

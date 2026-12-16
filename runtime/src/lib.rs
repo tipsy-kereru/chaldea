@@ -5,6 +5,7 @@ pub mod models;
 pub mod orca_bridge;
 pub mod process_fence;
 mod resources;
+pub mod rework;
 pub mod scheduler;
 pub mod store;
 pub mod supervisor;

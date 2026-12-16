@@ -144,20 +144,19 @@ pub fn observe_run_snapshot(
 ) -> Result<Value> {
     let run = store.get_run(run_id)?;
     let tasks = store.list_tasks(run_id)?;
-    let worker = match run.active_writer_attempt_id {
-        Some(id) => store
-            .list_attempts(run_id)?
-            .into_iter()
-            .find(|a| a.attempt_id == id),
-        None => None,
-    };
+    let attempts = store.list_attempts(run_id)?;
+    let actions = store.list_outbox(run_id)?;
+    let worker = run
+        .active_writer_attempt_id
+        .and_then(|id| attempts.iter().find(|a| a.attempt_id == id));
+    let (last_progress_at, metrics) = store.execution_metrics(&run, &attempts, &actions)?;
     let mut summary = build_decision_summary(store, run_id)?;
     let decisions = summary["open_decisions"]
         .as_array()
         .context("Missing open decisions")?;
     let mut unknown = Vec::new();
     let mut held = Vec::new();
-    for action in store.list_outbox(run_id)? {
+    for action in actions {
         match action.status {
             OutboxStatus::DispatchedUnknown => unknown.push(action.action_id),
             OutboxStatus::ReconcileHold => held.push(action),
@@ -189,7 +188,7 @@ pub fn observe_run_snapshot(
         }
         RunStatus::Active if verification_hold => "verification_hold".into(),
         RunStatus::Active => {
-            if let Some(a) = &worker {
+            if let Some(a) = worker {
                 format!("worker_running:task={},attempt={}", a.task_id, a.attempt_id)
             } else if !decisions.is_empty() {
                 let ids: Vec<_> = decisions
@@ -217,12 +216,52 @@ pub fn observe_run_snapshot(
     let mut snapshot = json!({
         "run_id": run.run_id, "status": run.status, "owner_epoch": run.owner_epoch,
         "owner_id": run.owner_id, "worktree_path": run.worktree_path, "base_rev": run.base_rev,
-        "last_progress_at": run.lease_heartbeat_at, "updated_at": run.updated_at,
+        "last_progress_at": last_progress_at, "lease_heartbeat_at": run.lease_heartbeat_at,
+        "updated_at": run.updated_at,
         "turns_used": run.turns_used, "budget_max_turns": run.budget_max_turns,
         "cost_usd": run.cost_usd, "budget_max_usd": run.budget_max_usd,
         "completions": run.completions, "waiting_reason": waiting_reason,
         "verification_hold": verification_hold,
     });
+    snapshot["limits"] = store.limit_status(run_id)?;
+    if snapshot["limits"]["budget_max_retries"].is_number()
+        && snapshot["limits"]["stop_reason"].is_null()
+    {
+        if let crate::scheduler::Selection::Limited(reason) = Scheduler::new(store).select(&run)? {
+            snapshot["limits"]["stop_reason"] = reason.into();
+        }
+    }
+    let present = store.manager_present(run_id)?;
+    snapshot["manager_present"] = present.into();
+    snapshot["progress_stalled"] = (present
+        && run.status == RunStatus::Active
+        && chrono::DateTime::parse_from_rfc3339(&last_progress_at)
+            .is_ok_and(|at| chrono::Utc::now().signed_duration_since(at).num_seconds() >= 300))
+    .into();
+    if run.status == RunStatus::Active && !snapshot["limits"]["stop_reason"].is_null() {
+        snapshot["waiting_reason"] = snapshot["limits"]["stop_reason"].clone();
+    }
+    let waits = store.waits(run_id)?;
+    if !waits.is_empty()
+        && snapshot["waiting_reason"] == "ready"
+        && matches!(
+            Scheduler::new(store).select(&run)?,
+            crate::scheduler::Selection::Idle
+        )
+    {
+        snapshot["waiting_reason"] = "waiting_event".into();
+        snapshot["progress_stalled"] = false.into();
+    }
+    snapshot["waits"] = waits.into();
+    snapshot["review_findings"] = store.findings(run_id, None)?.into();
+    snapshot["retry_plans"] = serde_json::to_value(
+        tasks
+            .iter()
+            .filter(|t| t.consecutive_failures > 0)
+            .map(|t| store.retry_plan(t))
+            .collect::<Result<Vec<_>>>()?,
+    )?;
+    snapshot["metrics"] = metrics;
     snapshot["active_worker"] = worker.map_or(Value::Null, |a| {
         json!({
             "attempt_id": a.attempt_id, "task_id": a.task_id, "role": a.role, "harness": a.harness,
@@ -231,6 +270,7 @@ pub fn observe_run_snapshot(
     });
     snapshot["tasks"] = tasks.into_iter().map(|t| json!({
         "task_id": t.task_id, "title": t.title, "status": t.status, "review_round": t.review_round,
+        "consecutive_failures": t.consecutive_failures,
         "reported_rev": t.reported_rev, "verified_rev": t.verified_rev, "pass_rev": t.pass_rev,
     })).collect();
     snapshot["open_decisions"] = summary["open_decisions"].take();

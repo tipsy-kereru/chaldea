@@ -2,17 +2,18 @@
 use anyhow::{ensure, Context, Result};
 use chaldea_runtime::adapters::{
     parse_harness_policy, probe_agy_capabilities, probe_claude_capabilities,
-    probe_codex_capabilities, resolve_binary, AgyAdapter, ClaudeAdapter, CodexAdapter,
-    HarnessAdapter, PolicyParseError, RuntimePolicy,
+    probe_codex_capabilities, probe_omp_capabilities, resolve_binary, AgyAdapter, ClaudeAdapter,
+    CodexAdapter, HarnessAdapter, OmpAdapter, PolicyParseError, RuntimePolicy,
 };
 use chaldea_runtime::decisions::{build_decision_summary, format_decision_table};
 use chaldea_runtime::disk_gate::{git_command, snapshot_worktree};
 use chaldea_runtime::models::{RunRecord, TaskSpec};
 use chaldea_runtime::orca_bridge::{attach_orca, detach_orca, observe_run_snapshot};
 use chaldea_runtime::store::{
-    default_state_dir, resolve_git_common_root, validate_state_dir, StateStore, DEFAULT_DB_FILENAME,
+    default_state_dir, resolve_git_common_root, validate_state_dir, RunLimits, StateStore,
+    DEFAULT_DB_FILENAME,
 };
-use chaldea_runtime::supervisor::{validate_run_id, UnattendedSupervisor};
+use chaldea_runtime::supervisor::{validate_run_id, SupervisorTickReport, UnattendedSupervisor};
 use chaldea_runtime::trace_export::write_runtime_trace;
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
@@ -39,9 +40,45 @@ struct Cli {
     command: Command,
 }
 
+#[derive(clap::Args)]
+struct ManagerOptions {
+    /// Run in the foreground until stopped, waiting for decisions within the deadline
+    #[arg(long, requires = "agents_md")]
+    watch: bool,
+    #[arg(long, value_parser = ["light", "standard", "hard"],
+        default_value = "standard", requires = "agents_md")]
+    worker_tier: String,
+    #[arg(long, default_value_t = 5.0, requires = "agents_md")]
+    stability_seconds: f64,
+    #[arg(long, requires = "agents_md")]
+    check_auth: bool,
+}
+
+fn duration_seconds(value: &str) -> Result<i64, &'static str> {
+    const ERROR: &str = "expected a positive whole duration in s, m, h or d (maximum 365d)";
+    let mut digits = value.chars();
+    let unit = match digits.next_back() {
+        Some('s') => 1,
+        Some('m') => 60,
+        Some('h') => 3600,
+        Some('d') => 86400,
+        _ => return Err(ERROR),
+    };
+    let digits = digits.as_str();
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(ERROR);
+    }
+    digits
+        .parse::<i64>()
+        .ok()
+        .and_then(|n| n.checked_mul(unit))
+        .filter(|s| (1..=365 * 86400).contains(s))
+        .ok_or(ERROR)
+}
+
 #[derive(Subcommand)]
 enum Command {
-    /// Persist an approved run and return its run_id
+    /// Persist an approved run and optionally watch it
     Start {
         #[arg(long)]
         worktree: PathBuf,
@@ -62,14 +99,29 @@ enum Command {
         budget_turns: i64,
         #[arg(long, default_value_t = 5.0)]
         budget_usd: f64,
+        /// Wall time from creation (s/m/h/d); defaults to 24h with --watch
+        #[arg(long, value_parser = duration_seconds, default_value_if("watch", "true", "24h"))]
+        deadline: Option<i64>,
+        /// Active attempt time (s/m/h/d), excluding idle waits
+        #[arg(long, value_parser = duration_seconds)]
+        budget_active: Option<i64>,
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        budget_tokens: Option<i64>,
+        #[arg(long, value_parser = clap::value_parser!(i64).range(0..))]
+        budget_retries: Option<i64>,
         #[arg(long)]
         owner_id: Option<String>,
+        /// Baseline AGENTS.md with chaldea-harness policy for --watch
+        #[arg(long, requires = "watch")]
+        agents_md: Option<PathBuf>,
+        #[command(flatten)]
+        manager: ManagerOptions,
     },
     /// Check installed harness unattended permission capabilities
     Preflight {
         #[arg(long)]
         worktree: PathBuf,
-        #[arg(long, value_parser = ["claude", "codex", "agy", "all"], default_value = "all")]
+        #[arg(long, value_parser = ["claude", "codex", "agy", "omp", "all"], default_value = "all")]
         harness: String,
         #[arg(long, value_parser = ["worker", "reviewer"], default_value = "worker")]
         role: String,
@@ -85,6 +137,26 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Gate a fresh task on a trusted event before watching a run with a deadline
+    WaitFor {
+        #[arg(long)]
+        run_id: String,
+        #[arg(long)]
+        task_id: i64,
+        #[arg(long, value_parser = ["build", "test", "ci"])]
+        kind: String,
+        #[arg(long)]
+        event_id: String,
+    },
+    /// Release a task's matching event gate, even while the manager is watching
+    Signal {
+        #[arg(long)]
+        run_id: String,
+        #[arg(long)]
+        task_id: i64,
+        #[arg(long)]
+        event_id: String,
+    },
     /// Show consolidated pending human decisions
     Decisions {
         #[arg(long)]
@@ -98,6 +170,9 @@ enum Command {
         run_id: String,
         #[arg(long)]
         task_id: i64,
+        /// Exact ID displayed by decisions; an approval never transfers to a later decision
+        #[arg(long)]
+        decision_id: i64,
         #[arg(long, conflicts_with = "reject", required_unless_present = "reject")]
         approve: bool,
         #[arg(long)]
@@ -117,16 +192,12 @@ enum Command {
         /// Baseline AGENTS.md with chaldea-harness policy
         #[arg(long)]
         agents_md: PathBuf,
-        #[arg(long, value_parser = ["light", "standard", "hard"], default_value = "standard")]
-        worker_tier: String,
         #[arg(long)]
         owner_id: Option<String>,
-        #[arg(long, default_value_t = 20)]
+        #[arg(long, default_value_t = 20, conflicts_with = "watch")]
         max_steps: usize,
-        #[arg(long, default_value_t = 5.0)]
-        stability_seconds: f64,
-        #[arg(long)]
-        check_auth: bool,
+        #[command(flatten)]
+        manager: ManagerOptions,
     },
     /// Export run trace JSON for Lean chaldea-trace --runtime-single
     ExportTrace {
@@ -279,6 +350,68 @@ fn owner_id(owner: Option<String>) -> String {
         .unwrap_or_else(|| format!("pid-{}", process::id()))
 }
 
+impl ManagerOptions {
+    fn supervisor<'a>(
+        &self,
+        store: &'a StateStore,
+        agents_md: &Path,
+        worktree: &Path,
+        base_rev: &str,
+    ) -> Result<UnattendedSupervisor<'a>> {
+        let policy = load_baseline_policy(agents_md, worktree, base_rev, &self.worker_tier)?;
+        let interval = Duration::try_from_secs_f64(self.stability_seconds)?;
+        let mut adapters: HashMap<String, Box<dyn HarnessAdapter>> = HashMap::new();
+        adapters.insert(
+            "claude".into(),
+            Box::new(ClaudeAdapter::new(&policy.approval, self.check_auth)),
+        );
+        adapters.insert("codex".into(), Box::new(CodexAdapter::new(self.check_auth)));
+        adapters.insert(
+            "agy".into(),
+            Box::new(AgyAdapter::new(&policy.approval, self.check_auth)),
+        );
+        adapters.insert(
+            "omp".into(),
+            Box::new(OmpAdapter {
+                approval: policy.approval.clone(),
+                check_auth: self.check_auth,
+                ..Default::default()
+            }),
+        );
+        Ok(UnattendedSupervisor::new(store, adapters, policy, interval))
+    }
+}
+
+fn run_manager(
+    store: &StateStore,
+    mut supervisor: UnattendedSupervisor<'_>,
+    run_id: &str,
+    owner: &str,
+    max_steps: Option<usize>,
+) -> Result<Value> {
+    let rec = if max_steps.is_none() {
+        supervisor.resume_watch(run_id, owner)?
+    } else {
+        supervisor.resume_and_reconcile(run_id, owner)?
+    };
+    let step = |s: SupervisorTickReport| json!({"status": s.run_status, "progressed": s.progressed, "notes": s.notes});
+    let steps = match max_steps {
+        Some(n) => supervisor
+            .run_until_idle(run_id, rec.epoch, n)?
+            .into_iter()
+            .map(step)
+            .collect(),
+        None => {
+            eprintln!("Watching run {run_id}");
+            Value::Array(vec![step(supervisor.watch(run_id, rec.epoch)?)])
+        }
+    };
+    let mut result = json!({"run_id": run_id, "epoch": rec.epoch, "reconcile_notes": rec.notes});
+    result["steps"] = steps;
+    result["final_snapshot"] = observe_run_snapshot(store, run_id, false, None)?;
+    Ok(result)
+}
+
 fn print_status(store: &StateStore, run_id: &str, snap: &Value) -> Result<()> {
     println!(
         "Run {run_id}: status={} epoch={} turns={}/{} waiting={}",
@@ -300,6 +433,15 @@ fn print_status(store: &StateStore, run_id: &str, snap: &Value) -> Result<()> {
             task["review_round"]
         );
     }
+    for wait in snap["waits"].as_array().unwrap() {
+        println!(
+            "  task {}: wait={} event={} wake_at={}",
+            wait["task_id"],
+            wait["kind"].as_str().unwrap(),
+            wait["event_id"].as_str().unwrap_or("-"),
+            wait["wake_at"].as_str().unwrap_or("-")
+        );
+    }
     if !snap["open_decisions"].as_array().unwrap().is_empty() {
         println!(
             "{}",
@@ -318,6 +460,8 @@ fn main() -> Result<ExitCode> {
         let run = store.validate_run_isolation(id, &[])?;
         Ok((store, run))
     };
+    // Keep the manager lock through reconciliation, dispatch and final output.
+    let _manager_lock;
     let output = match cli.command {
         Command::Preflight {
             worktree,
@@ -335,6 +479,9 @@ fn main() -> Result<ExitCode> {
             if harness == "agy" || (harness == "all" && resolve_binary("agy", None).is_some()) {
                 results.push(probe_agy_capabilities(&role, &worktree, check_auth));
             }
+            if harness == "omp" || (harness == "all" && resolve_binary("omp", None).is_some()) {
+                results.push(probe_omp_capabilities(&role, &worktree, check_auth));
+            }
             println!("{:#}", json!({"preflight": results}));
             return Ok(if results.iter().all(|r| r.ok) {
                 ExitCode::SUCCESS
@@ -351,7 +498,13 @@ fn main() -> Result<ExitCode> {
             run_id,
             budget_turns,
             budget_usd,
+            deadline,
+            budget_active,
+            budget_tokens,
+            budget_retries,
             owner_id: owner,
+            agents_md,
+            manager,
         } => {
             let id = run_id
                 .filter(|id| !id.is_empty())
@@ -373,7 +526,14 @@ fn main() -> Result<ExitCode> {
                 worktree.display()
             );
             let store = StateStore::new(&state_dir, &forbidden)?;
-            let run = store.create_run(
+            let supervisor = if let Some(path) = agents_md {
+                _manager_lock = store.manager_lock(&id)?;
+                Some(manager.supervisor(&store, &path, &worktree, &snap.rev_id)?)
+            } else {
+                None
+            };
+            let owner = owner_id(owner);
+            let run = store.create_limited_run(
                 &id,
                 repo_root,
                 &worktree,
@@ -381,11 +541,21 @@ fn main() -> Result<ExitCode> {
                 &specs,
                 budget_turns,
                 budget_usd,
-                &owner_id(owner),
+                &owner,
                 settings_global.as_deref().zip(settings_host.as_deref()),
+                RunLimits {
+                    deadline_secs: deadline,
+                    active_secs: budget_active,
+                    tokens: budget_tokens,
+                    retries: budget_retries,
+                },
             )?;
-            json!({"run_id": run.run_id, "owner_epoch": run.owner_epoch, "base_rev": run.base_rev,
-                   "state_dir": store.state_dir, "task_count": specs.len()})
+            if let Some(supervisor) = supervisor {
+                run_manager(&store, supervisor, &id, &owner, None)?
+            } else {
+                json!({"run_id": run.run_id, "owner_epoch": run.owner_epoch, "base_rev": run.base_rev,
+                       "state_dir": store.state_dir, "task_count": specs.len()})
+            }
         }
         Command::Status {
             run_id,
@@ -400,6 +570,26 @@ fn main() -> Result<ExitCode> {
             }
             snapshot
         }
+        Command::WaitFor {
+            run_id,
+            task_id,
+            kind,
+            event_id,
+        } => {
+            let (store, _) = existing(&run_id)?;
+            _manager_lock = store.manager_lock(&run_id)?;
+            let changed = store.await_event(&run_id, task_id, &kind, &event_id)?;
+            json!({"changed": changed})
+        }
+        Command::Signal {
+            run_id,
+            task_id,
+            event_id,
+        } => {
+            let (store, _) = existing(&run_id)?;
+            let changed = store.signal_event(&run_id, task_id, &event_id)?;
+            json!({"changed": changed})
+        }
         Command::Decisions { run_id, json } => {
             let (store, _) = existing(&run_id)?;
             let summary = build_decision_summary(&store, &run_id)?;
@@ -412,12 +602,13 @@ fn main() -> Result<ExitCode> {
         Command::Decide {
             run_id,
             task_id,
+            decision_id,
             approve,
             note,
             ..
         } => {
             let (store, _) = existing(&run_id)?;
-            let decision = store.resolve_decision(&run_id, task_id, approve, &note)?;
+            let decision = store.resolve_decision(&run_id, task_id, decision_id, approve, &note)?;
             json!({"decision_id": decision.decision_id, "task_id": decision.task_id,
                    "status": decision.status, "note": decision.resolution_note})
         }
@@ -442,45 +633,25 @@ fn main() -> Result<ExitCode> {
         Command::Resume {
             run_id,
             agents_md,
-            worker_tier,
             owner_id: owner,
             max_steps,
-            stability_seconds,
-            check_auth,
+            manager,
         } => {
             let (store, run) = existing(&run_id)?;
-            let policy = load_baseline_policy(
+            _manager_lock = store.manager_lock(&run_id)?;
+            let supervisor = manager.supervisor(
+                &store,
                 &agents_md,
                 Path::new(&run.worktree_path),
                 &run.base_rev,
-                &worker_tier,
             )?;
-            let mut adapters: HashMap<String, Box<dyn HarnessAdapter>> = HashMap::new();
-            adapters.insert(
-                "claude".into(),
-                Box::new(ClaudeAdapter::new(&policy.approval, check_auth)),
-            );
-            adapters.insert("codex".into(), Box::new(CodexAdapter::new(check_auth)));
-            adapters.insert(
-                "agy".into(),
-                Box::new(AgyAdapter::new(&policy.approval, check_auth)),
-            );
-            let interval = Duration::try_from_secs_f64(stability_seconds)?;
-            let mut supervisor = UnattendedSupervisor::new(&store, adapters, policy, interval);
-            let rec = supervisor.resume_and_reconcile(&run_id, &owner_id(owner))?;
-            let steps = supervisor.run_until_idle(&run_id, rec.epoch, max_steps)?;
-            let mut result =
-                json!({"run_id": run_id, "epoch": rec.epoch, "reconcile_notes": rec.notes});
-            result["steps"] = steps
-                .into_iter()
-                .map(|s| {
-                    json!({
-                        "status": s.run_status, "progressed": s.progressed, "notes": s.notes,
-                    })
-                })
-                .collect();
-            result["final_snapshot"] = observe_run_snapshot(&store, &run_id, false, None)?;
-            result
+            run_manager(
+                &store,
+                supervisor,
+                &run_id,
+                &owner_id(owner),
+                (!manager.watch).then_some(max_steps),
+            )?
         }
     };
     println!("{output:#}");
@@ -499,6 +670,114 @@ mod tests {
         - reviewer: codex · gpt-5 · high\n\
         - approval: auto\n\
         <!-- chaldea-harness:end -->\n";
+
+    #[test]
+    fn watch_start_requires_policy_and_sets_only_opted_in_limits() {
+        let start = ["cli", "start", "--worktree", ".", "--spec", "tasks.json"];
+        let parse =
+            |args: &[&str]| Cli::try_parse_from(start.into_iter().chain(args.iter().copied()));
+        assert!(matches!(
+            parse(&[]).unwrap().command,
+            Command::Start { deadline: None, manager, .. } if !manager.watch
+        ));
+        assert!(parse(&["--watch"]).is_err());
+        assert!(parse(&["--agents-md", "policy.md"]).is_err());
+        assert!(matches!(
+            parse(&["--watch", "--agents-md", "policy.md"]).unwrap().command,
+            Command::Start { deadline: Some(86400), manager, .. } if manager.watch
+        ));
+        assert!(matches!(
+            parse(&[
+                "--watch",
+                "--agents-md",
+                "policy.md",
+                "--deadline",
+                "24h",
+                "--budget-active",
+                "1h",
+                "--budget-tokens",
+                "100000",
+                "--budget-retries",
+                "2",
+                "--budget-turns",
+                "8",
+                "--budget-usd",
+                "3",
+            ])
+            .unwrap()
+            .command,
+            Command::Start {
+                deadline: Some(86400),
+                budget_active: Some(3600),
+                budget_tokens: Some(100000),
+                budget_retries: Some(2),
+                budget_turns: 8,
+                budget_usd: 3.0,
+                ..
+            }
+        ));
+        assert!(matches!(
+            parse(&[
+                "--deadline",
+                "2m",
+                "--budget-active",
+                "15s",
+                "--budget-retries",
+                "0"
+            ])
+            .unwrap()
+            .command,
+            Command::Start {
+                deadline: Some(120),
+                budget_active: Some(15),
+                budget_retries: Some(0),
+                ..
+            }
+        ));
+        assert!(matches!(
+            parse(&["--watch", "--agents-md", "policy.md", "--deadline", "365d"])
+                .unwrap()
+                .command,
+            Command::Start {
+                deadline: Some(31_536_000),
+                ..
+            }
+        ));
+        for bad in [
+            "",
+            "0s",
+            "1",
+            "s",
+            "+1h",
+            "1.5m",
+            "1h2m",
+            "1H",
+            "é",
+            "366d",
+            "9223372036854775807d",
+        ] {
+            assert!(parse(&["--deadline", bad]).is_err(), "{bad:?}");
+        }
+        assert!(parse(&["--budget-active", "0m"]).is_err());
+        assert!(parse(&["--budget-tokens", "0"]).is_err());
+        assert!(parse(&["--budget-retries=-1"]).is_err());
+    }
+
+    #[test]
+    fn resume_watch_excludes_explicit_step_limits() {
+        let resume = ["cli", "resume", "--run-id", "r", "--agents-md", "policy.md"];
+        let parse =
+            |args: &[&str]| Cli::try_parse_from(resume.into_iter().chain(args.iter().copied()));
+        assert!(matches!(
+            parse(&["--watch"]).unwrap().command,
+            Command::Resume { manager, .. } if manager.watch
+        ));
+        assert!(parse(&["--watch", "--max-steps", "20"]).is_err());
+        assert!(matches!(
+            parse(&["--max-steps", "0"]).unwrap().command,
+            Command::Resume { max_steps: 0, manager, .. } if !manager.watch
+        ));
+    }
 
     #[test]
     fn baseline_policy_rejects_parent_aliases_and_redirected_components() -> Result<()> {

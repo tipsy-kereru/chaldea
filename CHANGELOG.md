@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.30.0 - 2026-12-16
+
+- Adapt the next worker strategy to classified verification failures and context gaps. Stop after three identical failures or five failed checks without verification, even when signatures alternate. Escalate ambiguous work rather than guessing.
+- Require `decide --decision-id` for approval and rejection so a retry cannot answer a new request. Preserve selected fallbacks on upgrade and require independent recovery for missing worker reports after a scope violation.
+
+## 0.29.0 - 2026-12-16
+
+- Add an opt-in OMP print-mode adapter with capability checks, separate role sessions, restricted tools and JSON usage receipts.
+
+## 0.28.0 - 2026-12-16
+
+- Wait without model turns for trusted build, test and CI notifications, rate-limit resets, resource capacity and human decisions. Resume independent tasks first and preserve waits across restarts.
+
+## 0.27.0 - 2026-12-16
+
+- Run the optional supervisor with `start --watch` or `resume --watch`, a durable deadline and measured resource budgets. Preserve single-shot operation and refuse concurrent local managers.
+
+## 0.26.0 - 2026-12-16
+
+- Ignore legacy caller metadata when reading review evidence, including numeric launch revisions. Preserve the final finding block across supported verdict line endings.
+
+- Show observed per-attempt usage, timing, outcomes and intervention time separately from supervisor liveness. Carry structured, scoped review locations into same-candidate amendments without forwarding transcripts.
+
 ## 0.25.0 - 2026-12-14
 
 - Distinguish examples from requirements, consider reuse or no change, and plan a representative case before scaling. Check simplification across callers, verify first use in isolation, and calibrate changed review scoring rules before ranking.

@@ -75,6 +75,155 @@ fn capture_preserves_signal_exit() -> Result<()> {
 }
 
 #[test]
+fn omp_supervised_subprocess_binds_role_tools_session_and_usage() -> Result<()> {
+    let temp = tempdir()?;
+    let root = temp.path();
+    let state = tempdir()?;
+    let store = crate::store::StateStore::new(state.path(), &[root])?;
+    let mut adapter = OmpAdapter {
+        binary: Some(compile_fixture(root)),
+        ..Default::default()
+    };
+    let mut ids = Vec::new();
+    for role in ["worker", "reviewer"] {
+        let spec = crate::models::TaskSpec {
+            task_id: 1,
+            title: "Fix".into(),
+            spec: "Fix add".into(),
+            allowed_paths: vec!["calc.rs".into()],
+            dod_commands: vec![],
+            depends_on: vec![],
+        };
+        store.create_run(role, root, root, "base", &[spec], 2, 1.0, "mgr", None)?;
+        let kind = if role == "worker" {
+            ActionKind::WorkerTurn
+        } else {
+            store.receive_delivery_and_schedule(
+                role,
+                1,
+                1,
+                1,
+                crate::models::DeliveryOutcome::DiskVerified,
+                crate::models::DeliveryOptions {
+                    rev: Some("base"),
+                    ..Default::default()
+                },
+            )?;
+            ActionKind::ReviewerTurn
+        };
+        let a = store
+            .schedule_action(role, 1, 1, kind, None, None)?
+            .unwrap();
+        let binding = RoleBinding {
+            harness: "omp".into(),
+            model: "provider/model".into(),
+            effort: "high".into(),
+        };
+        let ((action, attempt), ()) =
+            store.reserve_action(role, 1, a.action_id, role, &binding, None, || Ok(()))?;
+        let request = TurnRequest {
+            run: &store.get_run(role)?,
+            task: &store.get_task(role, 1)?,
+            action: &action,
+            attempt: &attempt,
+            role,
+            model: &binding.model,
+            effort: &binding.effort,
+            resume_session_id: None,
+            assignment: None,
+        };
+        let denied = |adapter: &mut OmpAdapter| {
+            assert!(adapter
+                .execute_turn(request, Some(&mut |_, _, _| panic!("unauthorized prompt")))
+                .is_err());
+            assert!(adapter
+                .execute_supervised(request, &store, &mut |_, _, _| panic!(
+                    "unauthorized prompt"
+                ))
+                .is_err());
+        };
+        if role == "worker" {
+            assert!(!adapter.preflight(role, root, &[]).ok);
+            denied(&mut adapter);
+            adapter.approval = "auto".into();
+            denied(&mut adapter);
+            fs::write(root.join("omp-help"), super::super::preflight::tests::HELP)?;
+            adapter.check_auth = true;
+            denied(&mut adapter);
+            adapter.check_auth = false;
+            assert_eq!(store.list_attempts(role)?[0].status, "reserved");
+        }
+        let result = adapter.execute_supervised(request, &store, &mut |pid, marker, _| {
+            store.authorize_prompt(&attempt, 1, pid, marker)
+        })?;
+        assert_eq!(result.status, "completed", "{}", result.summary);
+        assert_eq!(result.reported, role == "worker");
+        assert_eq!(
+            result.verdict.as_deref(),
+            (role == "reviewer").then_some("pass")
+        );
+        assert_eq!(
+            (
+                result.input_tokens,
+                result.output_tokens,
+                result.observed_cost_usd
+            ),
+            (Some(17), Some(4), Some(0.02))
+        );
+        ids.push(result.session_id.unwrap());
+        store.reconcile_action(role, 1, action.action_id, Some(true), result.cost_usd)?;
+        if role == "worker" {
+            store.receive_delivery_and_schedule(
+                role,
+                1,
+                1,
+                1,
+                crate::models::DeliveryOutcome::WorkerExited,
+                crate::models::DeliveryOptions {
+                    attempt_id: Some(attempt.attempt_id),
+                    rev: Some("base"),
+                    reported: false,
+                    ..Default::default()
+                },
+            )?;
+            let next = store
+                .schedule_action(role, 1, 1, kind, None, None)?
+                .unwrap();
+            let ((action, attempt), ()) =
+                store.reserve_action(role, 1, next.action_id, role, &binding, None, || Ok(()))?;
+            let resumed = TurnRequest {
+                action: &action,
+                attempt: &attempt,
+                run: &store.get_run(role)?,
+                resume_session_id: Some(&ids[0]),
+                ..request
+            };
+            let again = adapter.execute_supervised(resumed, &store, &mut |pid, marker, _| {
+                store.authorize_prompt(&attempt, 1, pid, marker)
+            })?;
+            assert_eq!(again.session_id.as_ref(), Some(&ids[0]));
+            assert!(again.reported);
+            store.reconcile_action(role, 1, action.action_id, Some(true), again.cost_usd)?;
+            store.receive_delivery_and_schedule(
+                role,
+                1,
+                2,
+                1,
+                crate::models::DeliveryOutcome::WorkerExited,
+                crate::models::DeliveryOptions {
+                    attempt_id: Some(attempt.attempt_id),
+                    rev: Some("base"),
+                    reported: true,
+                    ..Default::default()
+                },
+            )?;
+        }
+    }
+    assert_ne!(ids[0], ids[1]);
+    Ok(())
+}
+
+#[test]
 fn execute_stdin_timeout_stale_epoch_prespawn_and_reconcile() -> Result<()> {
     let temp = tempdir()?;
     let root = temp.path();
@@ -300,10 +449,7 @@ fn execute_stdin_timeout_stale_epoch_prespawn_and_reconcile() -> Result<()> {
         session_id: Some("cid-1".into()),
         ..attempt.clone()
     };
-    assert_eq!(
-        agy.reconcile_unknown(&run, &action, Some(&finished)),
-        Some(true)
-    );
+    assert_eq!(agy.reconcile_unknown(&run, &action, Some(&finished)), None);
     finished.session_id = None;
     assert_eq!(agy.reconcile_unknown(&run, &action, Some(&finished)), None);
     let live = AttemptRecord {
@@ -368,6 +514,17 @@ fn execute_stdin_timeout_stale_epoch_prespawn_and_reconcile() -> Result<()> {
         fs::write(&response, pass.replace("VERDICT: PASS", "Fixed add"))?;
         let worker = adapter.execute_turn(req, None)?;
         assert!(worker.reported && worker.status == "completed");
+        for (line, status) in [
+            ("BLOCKED: CONTEXT GAP", "context_gap"),
+            ("BLOCKED: AMBIGUOUS", "ambiguous"),
+            ("BLOCKED: AMBIGUOUS\\nResolved", "completed"),
+        ] {
+            let text = format!("{}\\r{line}\\n", "x".repeat(500));
+            fs::write(&response, pass.replace("VERDICT: PASS", &text))?;
+            let result = adapter.execute_turn(req, None)?;
+            assert_eq!(result.status, status);
+            assert_eq!(result.reported, status == "completed");
+        }
         let review_req = TurnRequest {
             role: "reviewer",
             ..req

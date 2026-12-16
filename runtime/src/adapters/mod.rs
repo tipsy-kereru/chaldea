@@ -4,6 +4,9 @@ pub mod agy;
 mod child;
 pub mod claude;
 pub mod codex;
+mod omp;
+mod omp_command;
+pub(crate) use omp_command::validate_binding as validate_omp_binding;
 pub mod policy_parser;
 pub mod preflight;
 mod stream;
@@ -19,8 +22,8 @@ use std::path::Path;
 pub use child::Captured;
 pub use policy_parser::{parse_harness_policy, PolicyParseError};
 pub use preflight::{
-    probe_agy_capabilities, probe_claude_capabilities, probe_codex_capabilities, resolve_binary,
-    run_capture,
+    probe_agy_capabilities, probe_claude_capabilities, probe_codex_capabilities,
+    probe_omp_capabilities, resolve_binary, run_capture,
 };
 pub use stream::ParsedTurn;
 pub use turn::build_role_prompt;
@@ -43,6 +46,11 @@ pub struct TurnResult {
     pub pid_start_time: Option<String>,
     pub reported: bool,
     pub verdict: Option<String>,
+    #[serde(default)]
+    pub findings: Vec<crate::rework::Finding>,
+    pub input_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
+    pub observed_cost_usd: Option<f64>,
     pub cost_usd: f64,
     pub permission_request: Option<Value>,
     pub rate_limit_reset: Option<String>,
@@ -75,7 +83,7 @@ impl Default for RuntimePolicy {
             reviewer: RoleBinding::default(),
             worker_fallback: None,
             reviewer_fallback: None,
-            approval: "auto".into(),
+            approval: "ask".into(),
         }
     }
 }
@@ -120,7 +128,7 @@ pub trait HarnessAdapter {
 
     fn reconcile_unknown(
         &self,
-        _run: &RunRecord,
+        run: &RunRecord,
         _action: &OutboxRecord,
         attempt: Option<&AttemptRecord>,
     ) -> Option<bool> {
@@ -134,6 +142,10 @@ pub trait HarnessAdapter {
                 .session_id
                 .as_deref()
                 .is_some_and(|sid| !sid.is_empty())
+            // Older managers saved session IDs before stop signals. Require an audited report too.
+            && attempt.role == "worker" && attempt.report_path.is_some()
+            && crate::disk_gate::snapshot_worktree(Path::new(&run.worktree_path)).is_ok_and(|disk|
+                disk.git_ok && crate::supervisor::matching_report(attempt,&disk.rev_id))
         {
             return Some(true);
         }
@@ -146,6 +158,7 @@ enum Harness {
     Claude,
     Codex,
     Agy,
+    Omp,
 }
 
 impl Harness {
@@ -154,6 +167,7 @@ impl Harness {
             Self::Claude => "claude",
             Self::Codex => "codex",
             Self::Agy => "agy",
+            Self::Omp => "omp",
         }
     }
 }
@@ -172,7 +186,12 @@ macro_rules! adapter {
             fn default() -> Self {
                 Self {
                     binary: None,
-                    approval: "auto".into(),
+                    approval: if Harness::$kind == Harness::Omp {
+                        "ask"
+                    } else {
+                        "auto"
+                    }
+                    .into(),
                     check_auth: false,
                     timeout_seconds: $timeout,
                 }
@@ -190,6 +209,14 @@ macro_rules! adapter {
                 worktree: &Path,
                 _allowed_paths: &[String],
             ) -> PreflightResult {
+                if Harness::$kind == Harness::Omp && self.approval != "auto" {
+                    return PreflightResult {
+                        harness: "omp".into(),
+                        role: role.into(),
+                        reason: "Unattended OMP requires explicit auto approval".into(),
+                        ..Default::default()
+                    };
+                }
                 preflight::probe(
                     Harness::$kind,
                     role,
@@ -209,6 +236,7 @@ macro_rules! adapter {
                     Harness::$kind,
                     self.binary.as_deref(),
                     &self.approval,
+                    self.check_auth,
                     self.timeout_seconds,
                     request,
                     on_process_started,
@@ -226,6 +254,7 @@ macro_rules! adapter {
                     Harness::$kind,
                     self.binary.as_deref(),
                     &self.approval,
+                    self.check_auth,
                     self.timeout_seconds,
                     request,
                     Some(started),
@@ -239,6 +268,7 @@ macro_rules! adapter {
 adapter!(ClaudeAdapter, Claude, 600.0);
 adapter!(CodexAdapter, Codex, 600.0);
 adapter!(AgyAdapter, Agy, 300.0);
+adapter!(OmpAdapter, Omp, 600.0);
 
 impl ClaudeAdapter {
     pub fn new(approval: &str, check_auth: bool) -> Self {

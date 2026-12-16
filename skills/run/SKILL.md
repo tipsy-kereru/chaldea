@@ -1,7 +1,7 @@
 ---
 name: run
 description: "Coordinate approved Chaldea work through context, planning, implementation, verification, authorized commit/PR, at most three independent-review rounds, CI/risk/recovery gates, and the next approved dependency node under one coordinator."
-metadata: {"version": "0.25.0"}
+metadata: {"version": "0.30.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -109,7 +109,7 @@ Skip browsers for static lookup; follow [verify](../verify/SKILL.md#browser-sele
 
 On stale handles, locate the same pane/leafId via terminal list; never recreate live work unconfirmed or blindly resend ambiguous input (reconcile by request ID). Use <=60s rolling waits; investigate after 5 no-progress checks. After restart compare commit/dirty/round/task/handoff to avoid duplicate commits/PRs/sends. Deployment/install recovery follows [recovery](../recovery/SKILL.md).
 
-**Unattended run manager (opt-in, D032).** With optional `chaldea-runtime` (`docs/unattended.md`), keep SQLite state outside the worktree, run role preflight before dispatch (refuse harnesses lacking unattended permissions), commit delivery + next outbox turn before ACK, fence restarts by epoch, hold `reconcileHold` without blind retries, consolidate denials to one open decision per blocked task while independent tasks run, stop turns on cancel/budget cap, and decouple Orca close from cancel.
+**Unattended manager (opt-in, D032).** See `docs/unattended.md` for `chaldea-runtime start/resume --watch`. Keep SQLite outside the worktree. Require role preflight, commit delivery and next action before ACK, fence restarts by epoch and hold unknown outcomes. Block denied tasks individually (one decision each). Stop on cancel, limits or repeated failures, not Orca closure.
 
 **Usage-limit fallback.** On a usage/rate limit shown in the stopped session's terminal (never inferred from silence), report session, task and any reset time. With a valid [harness fallback](../harness/SKILL.md#the-recorded-policy) for that role, continue without waiting within recorded-row authority. If absent, unusable, requiring login/install/new paid use, or already on fallback, report BLOCKED and ask; never substitute.
 

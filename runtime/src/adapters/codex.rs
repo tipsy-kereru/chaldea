@@ -61,6 +61,7 @@ pub fn parse_codex_jsonl(stdout: &str, stderr: &str, exit_code: i64) -> ParsedTu
     for obj in events(stdout) {
         turn.session(&obj["thread_id"]);
         match obj["type"].as_str() {
+            Some("turn.completed") => turn.tokens(&obj["usage"]),
             Some(kind @ ("error" | "turn.failed")) => {
                 let error = if kind == "error" { &obj } else { &obj["error"] };
                 let message = error["message"].as_str().filter(|s| !s.trim().is_empty());

@@ -10,6 +10,10 @@ use uuid::Uuid;
 
 pub(crate) const LEDGER: &str = "runtime-slots-v1";
 
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(crate) struct Capacity(String);
+
 #[derive(Debug, PartialEq)]
 pub(crate) struct Limits {
     root: PathBuf,
@@ -42,8 +46,10 @@ impl Limits {
             let available = available_mib().context("Cannot measure available physical memory")?;
             ensure!(
                 available >= self.memory,
-                "Available memory {available} MiB below {} MiB requirement",
-                self.memory
+                Capacity(format!(
+                    "Available memory {available} MiB below {} MiB requirement",
+                    self.memory
+                ))
             );
         }
         Ok(())
@@ -178,8 +184,14 @@ impl Permit {
             }
             total += 1;
         }
-        ensure!(same < cap, "No available {role} slot (limit {cap})");
-        ensure!(total < heavy, "No available heavy job slot (limit {heavy})");
+        ensure!(
+            same < cap,
+            Capacity(format!("No available {role} slot (limit {cap})"))
+        );
+        ensure!(
+            total < heavy,
+            Capacity(format!("No available heavy job slot (limit {heavy})"))
+        );
         limits.check_memory()?;
         let slot = root.join(format!(
             "{role}.{requested}.{}.{}.{}",

@@ -3,6 +3,8 @@ use super::{
     child::OwnedChild,
     claude::{build_claude_command, parse_claude_stream_json},
     codex::{build_codex_command, parse_codex_jsonl},
+    omp::parse_omp_jsonl,
+    omp_command::command as omp_command,
     resolve_binary,
     stream::{limit, permission_target},
     Captured, Harness, ProcessStarted, TurnRequest, TurnResult,
@@ -45,6 +47,7 @@ pub fn build_role_prompt(
             Allowed paths: {allowed}\n\
             Deterministic DoD checks already verified at this revision: {dods}\n\
             Verified revision: {revision}\n\
+            Only for CONDITIONAL PASS or REQUEST CHANGES, put up to 12 plain-text finding lines immediately before the verdict, one per finding: FINDING <F1..F999> <correctness|security|tests|scope|performance|docs> <relative_path>:<positive_line>\n\
             Your FINAL non-empty line MUST be exactly one of: VERDICT: PASS or VERDICT: CONDITIONAL PASS or VERDICT: REQUEST CHANGES (plain text, no backticks or trailing punctuation).");
     }
     format!(
@@ -53,7 +56,8 @@ pub fn build_role_prompt(
         Allowed paths ONLY (D025 — edits outside are rejected): {allowed}\n\
         Mandatory DoD commands: {dods}\n\
         Do NOT commit, push, merge, or modify files outside allowed paths.\n\
-        Save your edits, run verification, and report summary.\n\
+        Save edits, verify with permitted tools, and report a summary. The manager runs required checks.\n\
+        If blocked, stop instead of guessing. End on its own line with BLOCKED: CONTEXT GAP for missing evidence or BLOCKED: AMBIGUOUS for an unclear specification.\n\
         For long investigations, repeated failures or handoff, keep concise knowledge in the approved report or response only: confirmed_facts, rejected_hypotheses with counterevidence, failed_attempts with evidence references, open_questions, next_probe. Omit empty fields, secrets, transcripts and private reasoning."
     )
 }
@@ -65,6 +69,7 @@ fn launch(
     seconds: f64,
     request: TurnRequest<'_>,
     store: Option<&crate::store::StateStore>,
+    omp: Option<(&str, &Path)>,
 ) -> Result<(OwnedChild, String, Duration)> {
     let TurnRequest {
         run,
@@ -97,6 +102,13 @@ fn launch(
             )?
         }
         Harness::Codex => build_codex_command(&bin, worktree, role, model, sid, effort)?,
+        Harness::Omp => {
+            if role == "worker" {
+                prompt.push_str("\nUse only the supplied file tools. The manager executes DoD after your report; do not claim you ran commands.");
+            }
+            let (sid, dir) = omp.unwrap();
+            omp_command(&bin, request, approval, seconds, sid, dir)?
+        }
         Harness::Agy => {
             prompt = build_agy_stdin_message(&prompt)?;
             timeout += (seconds * 0.2).clamp(0.5, 30.0);
@@ -121,6 +133,7 @@ pub(super) fn execute(
     kind: Harness,
     binary: Option<&str>,
     approval: &str,
+    check_auth: bool,
     seconds: f64,
     request: TurnRequest<'_>,
     started: Option<&mut ProcessStarted<'_>>,
@@ -138,19 +151,59 @@ pub(super) fn execute(
         Harness::Claude => "Claude",
         Harness::Codex => "Codex",
         Harness::Agy => "agy",
+        Harness::Omp => "OMP",
     };
-    let (mut child, input, timeout) = match launch(kind, binary, approval, seconds, request, store)
-    {
-        Ok(launch) => launch,
-        Err(err) if store.is_some() => return Err(err),
-        Err(err) => {
-            return Ok(TurnResult {
-                status: "failed".into(),
-                summary: limit(&format!("{name} pre-spawn failure: {err}"), 400).into(),
-                ..TurnResult::default()
-            })
-        }
+    let omp_session = (kind == Harness::Omp).then(|| {
+        request
+            .resume_session_id
+            .map(str::to_owned)
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
+    });
+    let scratch;
+    let omp = if let Some(id) = omp_session.as_deref() {
+        anyhow::ensure!(
+            approval == "auto"
+                && request.role == request.attempt.role
+                && request.attempt.harness == "omp"
+                && request.run.run_id == request.attempt.run_id
+                && request.task.task_id == request.attempt.task_id,
+            "OMP requires an explicitly approved matching role"
+        );
+        let check = super::preflight::probe(
+            kind,
+            request.role,
+            Path::new(&run.worktree_path),
+            binary,
+            check_auth,
+            super::preflight::default_runner,
+        );
+        anyhow::ensure!(check.ok && check.supports_unattended, "{}", check.reason);
+        let dir = if let Some(manager) = store {
+            manager.state_dir.as_path()
+        } else {
+            anyhow::ensure!(
+                request.resume_session_id.is_none(),
+                "OMP resume requires supervised state"
+            );
+            scratch = tempfile::tempdir()?;
+            scratch.path()
+        };
+        Some((id, dir))
+    } else {
+        None
     };
+    let (mut child, input, timeout) =
+        match launch(kind, binary, approval, seconds, request, store, omp) {
+            Ok(launch) => launch,
+            Err(err) if store.is_some() => return Err(err),
+            Err(err) => {
+                return Ok(TurnResult {
+                    status: "failed".into(),
+                    summary: limit(&format!("{name} pre-spawn failure: {err}"), 400).into(),
+                    ..TurnResult::default()
+                })
+            }
+        };
     let output = child.communicate(Some(input), timeout, started, store.map(|s| (s, request)));
     let mut result = TurnResult {
         pid: Some(child.pid),
@@ -185,12 +238,18 @@ pub(super) fn execute(
         Harness::Claude => parse_claude_stream_json(&stdout, &stderr, code),
         Harness::Codex => parse_codex_jsonl(&stdout, &stderr, code),
         Harness::Agy => parse_agy_stream_json(&stdout, &stderr, code),
+        Harness::Omp => parse_omp_jsonl(&stdout, &stderr, code, omp_session.as_deref().unwrap()),
     };
     result.pid_start_time = child.marker.take();
     result.exit_code = Some(code);
     result.session_id = parsed.session_id;
+    result.input_tokens = parsed.input_tokens;
+    result.output_tokens = parsed.output_tokens;
+    result.observed_cost_usd = parsed.observed_cost_usd;
     result.cost_usd = parsed.cost_usd;
-    result.raw_output = stdout;
+    if kind != Harness::Omp {
+        result.raw_output = stdout;
+    }
     let role = request.role;
     if let Some(first) = parsed.permission_denials.first() {
         let tool = first["tool_name"].as_str();
@@ -234,13 +293,17 @@ pub(super) fn execute(
         result.permission_request = Some(
             json!({"role": role, "requested_permission": "sandbox_elevation", "target": run.worktree_path, "reason": limit(reason, 300)}),
         );
-        result.summary = "Codex sandbox denied action".into();
+        result.summary = format!("{name} sandbox denied action");
     } else if parsed.rate_limited {
         result.status = "rate_limit".into();
         result.rate_limit_reset = parsed.rate_limit_reset;
         result.summary = format!("{name} reported usage/rate limit");
     } else if parsed.is_error {
         result.status = "failed".into();
+        if kind == Harness::Omp {
+            result.summary = format!("OMP did not produce a trusted completed turn (exit {code})");
+            return Ok(result);
+        }
         let errors = if kind == Harness::Codex {
             parsed.errors.join("; ")
         } else {
@@ -255,9 +318,26 @@ pub(super) fn execute(
         result.status = "failed".into();
         result.summary = format!("{name} omitted a valid final reviewer verdict");
     } else {
-        result.status = "completed".into();
-        result.reported = role == "worker";
+        let status = if role == "worker" {
+            match parsed
+                .text
+                .rsplit(crate::rework::BREAKS)
+                .map(str::trim)
+                .find(|s| !s.is_empty())
+            {
+                Some("BLOCKED: CONTEXT GAP") => "context_gap",
+                Some("BLOCKED: AMBIGUOUS") => "ambiguous",
+                _ => "completed",
+            }
+        } else {
+            "completed"
+        };
+        result.status = status.into();
+        result.reported = role == "worker" && status == "completed";
         if role == "reviewer" {
+            if parsed.verdict.as_deref() != Some("pass") {
+                result.findings = crate::rework::parse(&parsed.text);
+            }
             result.verdict = parsed.verdict;
         }
         result.summary = limit(&parsed.text, 400).into();

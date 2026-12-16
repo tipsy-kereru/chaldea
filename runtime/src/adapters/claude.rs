@@ -117,6 +117,7 @@ pub fn parse_claude_stream_json(stdout: &str, stderr: &str, exit_code: i64) -> P
                 .extend(denials.drain(..).filter(Value::is_object));
         }
         if obj["type"] == "result" {
+            turn.tokens(&obj["usage"]);
             if obj["subtype"]
                 .as_str()
                 .is_some_and(|s| s.starts_with("error"))

@@ -302,24 +302,43 @@ fn orca_probe_and_detach_never_cancels_run() -> Result<()> {
     assert_eq!(waiting["orca"]["attached"], false);
     let summary = cli_json(root, &["decisions", "--run-id", id, "--json"])?;
     assert_eq!(summary["open_decisions"], waiting["open_decisions"]);
+    let displayed = summary["open_decisions"][0]["decision_id"].to_string();
+    let decide = [
+        "decide",
+        "--run-id",
+        id,
+        "--task-id",
+        "1",
+        "--decision-id",
+        &displayed,
+    ];
+    assert_eq!(
+        cli(
+            root,
+            &["decide", "--run-id", id, "--task-id", "1", "--approve"]
+        )
+        .status
+        .code(),
+        Some(2)
+    );
     for options in [&["--approve", "--reject"][..], &[]] {
-        let mut args = vec!["decide", "--run-id", id, "--task-id", "1"];
+        let mut args = decide.to_vec();
         args.extend_from_slice(options);
         assert_eq!(cli(root, &args).status.code(), Some(2));
     }
-    let decision = cli_json(
-        root,
-        &[
-            "decide",
-            "--run-id",
-            id,
-            "--task-id",
-            "1",
-            "--approve",
-            "--note",
-            "granted",
-        ],
-    )?;
+    let mut wrong = decide.to_vec();
+    wrong[6] = "999";
+    wrong.push("--reject");
+    assert!(!cli(root, &wrong).status.success());
+    assert_eq!(observe()?["open_decisions"], summary["open_decisions"]);
+    let mut args = decide.to_vec();
+    args.extend(["--approve", "--note", "granted"]);
+    let decision = cli_json(root, &args)?;
+    assert_eq!(
+        decision["decision_id"],
+        summary["open_decisions"][0]["decision_id"]
+    );
+    assert!(!cli(root, &args).status.success());
     assert_eq!(decision["status"], "approved");
     assert_eq!(decision["note"], "granted");
     assert_eq!(observe()?["waiting_reason"], "ready");

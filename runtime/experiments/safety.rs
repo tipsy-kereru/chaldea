@@ -70,7 +70,8 @@ pub fn restart(root: &Path, child: &str, interval: Duration) -> Result<Value> {
     fs::write(
         report,
         serde_json::to_vec(&json!({
-            "task_id":1, "rev_id":snapshot.rev_id, "outcome":"succeeded"
+            "run_id": ID, "task_id":1, "action_id":action.action_id, "attempt_id":attempt.attempt_id,
+            "rev_id":snapshot.rev_id, "outcome":"succeeded"
         }))?,
     )?;
     store.record_attempt_process(
@@ -248,7 +249,7 @@ pub fn permissions_and_stop(root: &Path, child: &str, interval: Duration) -> Res
     sup.run_until_idle(ID, 1, 50)?;
     ensure!(store.get_task(ID, 2)?.status == TaskStatus::Done);
     ensure!(store.get_task(ID, 1)?.status == TaskStatus::BlockedDecision);
-    store.resolve_decision(ID, 1, false, "Denied")?;
+    store.resolve_decision(ID, 1, decisions[0].decision_id, false, "Denied")?;
     ensure!(store.get_task(ID, 1)?.status == TaskStatus::Rejected);
     sup.step_once(ID, 1)?;
     let before = store.get_run(ID)?;
@@ -301,7 +302,7 @@ pub fn permissions_and_stop(root: &Path, child: &str, interval: Duration) -> Res
         blocked.status == TaskStatus::BlockedDecision
             && !blocked.worker_fallback_active
             && requests.len() == 1
-            && requests[0].requested_permission == "Write",
+            && requests[0].requested_permission == "harness:Write",
         "Explicit denial bypassed the decision gate: {requests:?}"
     );
     replay(&denial, DENIAL)?;
