@@ -236,7 +236,12 @@ fn install_preserves_harness_policy_block() {
 #[test]
 fn post_legacy_name_directories_never_migrated() {
     let f = Fixture::new();
-    for name in ["caldea-discover", "caldea-harness", "caldea-optimize"] {
+    for name in [
+        "caldea-discover",
+        "caldea-harness",
+        "caldea-optimize",
+        "caldea-persistent",
+    ] {
         write(
             f.skills.join(name).join("SKILL.md"),
             legacy(name, "0.4.0", OLD_OWNER),
@@ -244,7 +249,12 @@ fn post_legacy_name_directories_never_migrated() {
     }
     f.install();
     f.check(0);
-    for name in ["caldea-discover", "caldea-harness", "caldea-optimize"] {
+    for name in [
+        "caldea-discover",
+        "caldea-harness",
+        "caldea-optimize",
+        "caldea-persistent",
+    ] {
         let path = f.skills.join(name).join("SKILL.md");
         assert_eq!(read(&path), legacy(name, "0.4.0", OLD_OWNER));
         assert!(backups(&path).is_empty());

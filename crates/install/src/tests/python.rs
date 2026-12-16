@@ -16,7 +16,7 @@ fn retired(f: &Fixture) -> PathBuf {
     write(root.join("VERSION"), "0.12.0\n");
     write(
         root.join("skills/catalog.json"),
-        read(package().join("skills/catalog.json")),
+        include_bytes!("catalog-0.12.0.json"),
     );
     write(root.join(ENTRY), SCRIPT);
     root

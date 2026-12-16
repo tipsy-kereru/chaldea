@@ -148,6 +148,9 @@ impl Controls {
                 return Ok(json!(layer.document));
             }
             ["chal:settings", "reset", name, key] => (scope(name)?, *key, None),
+            ["chal:settings", name, key @ ("memory_sources" | "recall"), value] => {
+                (scope(name)?, *key, Some(json!(value)))
+            }
             ["chal:mode", mode] => (Scope::Session, "mode", Some(json!(mode))),
             ["chal:mode", "default", mode] => (Scope::Global, "mode", Some(json!(mode))),
             ["chal:mode", "project", mode] => (Scope::Project, "mode", Some(json!(mode))),

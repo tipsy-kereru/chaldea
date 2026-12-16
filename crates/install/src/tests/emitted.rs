@@ -19,6 +19,7 @@ fn fresh_install_block_is_within_budget_and_check_is_idempotent() {
     check_budget(&block);
     for route in [
         "chal:run",
+        "chal:persistent",
         "chal:route",
         "chal:init",
         "chal:update",

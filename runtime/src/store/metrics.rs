@@ -118,6 +118,19 @@ impl StateStore {
             "decision_wait_ms": wait_ms,
         });
         metrics["steps"] = steps.into();
+        let mut plans = Vec::new();
+        // list_attempts captured an ordered prefix, possibly before a concurrent dispatch.
+        if !attempts.is_empty() && super::has_table(&conn, "turn_plans")? {
+            let mut stmt = conn.prepare(
+                "SELECT attempt_id,plan FROM turn_plans WHERE run_id=? AND attempt_id<=? ORDER BY attempt_id",
+            )?;
+            let mut rows = stmt.query((&run.run_id, attempts.last().unwrap().attempt_id))?;
+            while let Some(row) = rows.next()? {
+                let plan: Value = serde_json::from_str(row.get_ref(1)?.as_str()?)?;
+                plans.push(json!({"attempt_id": row.get::<_, i64>(0)?, "plan": plan}));
+            }
+        }
+        metrics["turn_plans"] = plans.into();
         let mut usage = std::collections::HashMap::<i64, Value>::new();
         if super::has_table(&conn, "turn_receipts")? {
             let mut query =

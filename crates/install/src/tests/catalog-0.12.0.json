@@ -1,0 +1,30 @@
+{
+  "skills": [
+    "run", "route", "init", "context", "discover", "plan", "investigate", "implement", "debug", "refactor",
+    "verify", "review", "security-review", "review-triage", "ci-gate", "risk", "recovery",
+    "review-eval", "respond", "update", "harness", "optimize"
+  ],
+  "legacy": {
+    "milestone-loop": "run",
+    "i-have-adhd": "respond",
+    "caldea-run": "run",
+    "caldea-route": "route",
+    "caldea-init": "init",
+    "caldea-context": "context",
+    "caldea-plan": "plan",
+    "caldea-investigate": "investigate",
+    "caldea-implement": "implement",
+    "caldea-debug": "debug",
+    "caldea-refactor": "refactor",
+    "caldea-verify": "verify",
+    "caldea-review": "review",
+    "caldea-security-review": "security-review",
+    "caldea-review-triage": "review-triage",
+    "caldea-ci-gate": "ci-gate",
+    "caldea-risk": "risk",
+    "caldea-recovery": "recovery",
+    "caldea-review-eval": "review-eval",
+    "caldea-respond": "respond",
+    "caldea-update": "update"
+  }
+}

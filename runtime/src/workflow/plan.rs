@@ -1,0 +1,367 @@
+use anyhow::{ensure, Context, Result};
+use chaldea_runtime::{knowledge::Record, models::TaskSpec, store::RunLimits};
+use serde::de::{value::MapAccessDeserializer, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer};
+use std::collections::BTreeMap;
+use std::{fmt, marker::PhantomData};
+
+pub(super) struct Plan {
+    pub key: String,
+    pub head: String,
+    pub worker_tier: String,
+    pub budget_turns: i64,
+    pub budget_usd: f64,
+    pub limits: RunLimits,
+    pub tasks: Vec<TaskSpec>,
+    pub metric_tasks: Vec<i64>,
+    pub knowledge: BTreeMap<i64, Vec<Record>>,
+}
+
+// Serde's derived struct decoder also accepts positional arrays. Require named fields.
+struct Object<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Fields<T>(PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for Fields<T> {
+            type Value = Object<T>;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a JSON object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                T::deserialize(MapAccessDeserializer::new(map)).map(Object)
+            }
+        }
+        d.deserialize_map(Fields(PhantomData))
+    }
+}
+
+// Omitted limits are optional; explicit null must not silently remove a ceiling.
+fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Input {
+    kind: String,
+    key: String,
+    head: String,
+    worker_tier: String,
+    budget_turns: i64,
+    budget_usd: f64,
+    deadline: String,
+    #[serde(default, deserialize_with = "present")]
+    budget_active: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    budget_tokens: Option<i64>,
+    #[serde(default, deserialize_with = "present")]
+    budget_retries: Option<i64>,
+    tasks: Vec<Object<Task>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Task {
+    title: String,
+    spec: String,
+    allowed_paths: Vec<String>,
+    dod_commands: Vec<Vec<String>>,
+    #[serde(default)]
+    depends_on: Vec<i64>,
+    #[serde(default)]
+    optimize_on_miss: bool,
+    #[serde(default)]
+    knowledge: Vec<Object<Record>>,
+}
+
+fn safe_path(path: &str) -> bool {
+    // D025 accepts either separator, leading ./, directory suffixes and anchored globs.
+    let mut path = path;
+    while let Some(rest) = path.strip_prefix("./").or_else(|| path.strip_prefix(".\\")) {
+        path = rest;
+    }
+    let path = path.strip_suffix(['/', '\\']).unwrap_or(path);
+    !path.contains(':')
+        && !path.contains(char::is_control)
+        && path.split(['/', '\\']).all(|part| {
+            !matches!(part.trim(), "" | "." | "..")
+                && !part.eq_ignore_ascii_case(".git")
+                && (!part.contains(['*', '?', '[']) || glob::Pattern::new(part).is_ok())
+        })
+}
+
+pub(super) fn parse(bytes: &[u8]) -> Result<Plan> {
+    let Object(mut input): Object<Input> = serde_json::from_slice(bytes)?;
+    ensure!(input.kind == "execute", "expected an execute plan");
+    let key = input.key;
+    ensure!(
+        (1..=128).contains(&key.len())
+            && key.as_bytes()[0].is_ascii_alphanumeric()
+            && key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)),
+        "invalid workflow key"
+    );
+    ensure!(
+        matches!(input.head.len(), 40 | 64) && input.head.bytes().all(|b| b.is_ascii_hexdigit()),
+        "expected a full Git head SHA"
+    );
+    input.head.make_ascii_lowercase();
+    ensure!(
+        matches!(input.worker_tier.as_str(), "light" | "standard" | "hard"),
+        "invalid worker_tier"
+    );
+    ensure!(input.budget_turns > 0, "budget_turns must be positive");
+    ensure!(
+        input.budget_usd.is_finite() && input.budget_usd > 0.0,
+        "budget_usd must be positive and finite"
+    );
+    ensure!(
+        input.budget_tokens.is_none_or(|n| n > 0),
+        "invalid budget_tokens"
+    );
+    ensure!(
+        input.budget_retries.is_none_or(|n| n >= 0),
+        "invalid budget_retries"
+    );
+    let seconds = |s: &str| crate::duration_seconds(s).map_err(anyhow::Error::msg);
+    let limits = RunLimits {
+        deadline_secs: Some(seconds(&input.deadline).context("invalid deadline")?),
+        active_secs: input
+            .budget_active
+            .as_deref()
+            .map(seconds)
+            .transpose()
+            .context("invalid budget_active")?,
+        tokens: input.budget_tokens,
+        retries: input.budget_retries,
+    };
+
+    ensure!(!input.tasks.is_empty(), "expected at least one task");
+    let mut tasks = Vec::with_capacity(input.tasks.len());
+    let mut metric_tasks = Vec::new();
+    let mut knowledge = BTreeMap::new();
+    for (index, Object(task)) in input.tasks.into_iter().enumerate() {
+        let task_id = i64::try_from(index + 1)?;
+        ensure!(
+            [&task.title, &task.spec]
+                .iter()
+                .all(|s| !s.trim().is_empty() && !s.contains('\0')),
+            "task {task_id}: expected title and spec"
+        );
+        ensure!(
+            !task.allowed_paths.is_empty() && task.allowed_paths.iter().all(|p| safe_path(p)),
+            "task {task_id}: invalid allowed_paths"
+        );
+        ensure!(
+            !task.dod_commands.is_empty()
+                && task.dod_commands.iter().all(|argv| {
+                    argv.first().is_some_and(|exe| !exe.trim().is_empty())
+                        && argv.iter().all(|arg| !arg.contains('\0'))
+                }),
+            "task {task_id}: invalid dod_commands"
+        );
+        ensure!(
+            task.depends_on.iter().all(|id| (1..task_id).contains(id)),
+            "task {task_id}: depends_on must reference earlier tasks"
+        );
+        if !task.knowledge.is_empty() {
+            ensure!(
+                task.knowledge.len() <= 8,
+                "task {task_id}: too many knowledge records"
+            );
+            for Object(record) in &task.knowledge {
+                record.validate()?;
+            }
+            knowledge.insert(
+                task_id,
+                task.knowledge.into_iter().map(|Object(r)| r).collect(),
+            );
+        }
+        if task.optimize_on_miss {
+            ensure!(
+                task.dod_commands.len() >= 2 && input.budget_retries.is_some_and(|n| n > 0),
+                "task {task_id}: optimization requires regression checks, a final target gate and a positive retry budget"
+            );
+            metric_tasks.push(task_id);
+        }
+        tasks.push(TaskSpec {
+            task_id,
+            title: task.title,
+            spec: task.spec,
+            allowed_paths: task.allowed_paths,
+            dod_commands: task.dod_commands,
+            depends_on: task.depends_on,
+        });
+    }
+    Ok(Plan {
+        key,
+        head: input.head,
+        worker_tier: input.worker_tier,
+        budget_turns: input.budget_turns,
+        budget_usd: input.budget_usd,
+        limits,
+        tasks,
+        metric_tasks,
+        knowledge,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, Value};
+
+    #[test]
+    fn optimization_needs_explicit_budget_and_separate_regression() {
+        let mut p = plan();
+        let parse_plan = |p: &Value| parse(&serde_json::to_vec(p).unwrap());
+        p["tasks"][0]["optimize_on_miss"] = json!(true);
+        assert!(parse_plan(&p).is_err());
+        p["budget_retries"] = json!(2);
+        assert!(parse_plan(&p).is_err());
+        p["tasks"][0]["dod_commands"] = json!([["test"], ["metric"]]);
+        assert_eq!(parse_plan(&p).unwrap().metric_tasks, [1]);
+        p["budget_retries"] = json!(0);
+        assert!(parse_plan(&p).is_err());
+        p["tasks"][0]["optimize_on_miss"] = Value::Null;
+        assert!(parse_plan(&p).is_err());
+    }
+
+    #[test]
+    fn knowledge_is_bounded_typed_and_scoped_per_task() {
+        let mut p = plan();
+        let row =
+            json!({"source":"mnemosyne", "topic":"route", "reference":"node:123", "fact":"기록"});
+        let parse_rows = |p: &mut Value, rows: Value| {
+            p["tasks"][0]["knowledge"] = rows;
+            parse(&serde_json::to_vec(p).unwrap())
+        };
+        assert!(parse_rows(&mut p, json!([row]))
+            .unwrap()
+            .knowledge
+            .contains_key(&1));
+        for rows in [
+            json!(vec![&row; 9]),
+            json!([["mnemosyne", "topic", "ref", "claim"]]),
+            Value::Null,
+        ] {
+            assert!(parse_rows(&mut p, rows).is_err());
+        }
+        for (k, value) in [
+            ("source", "other"),
+            ("reference", "x\ny"),
+            ("fact", "a\u{2028}b"),
+            ("topic", "a\u{2029}b"),
+            ("topic", ""),
+            ("fact", &"x".repeat(481)),
+            ("tool", "ignored"),
+        ] {
+            let mut bad = row.clone();
+            bad[k] = json!(value);
+            assert!(parse_rows(&mut p, json!([bad])).is_err(), "{k}");
+        }
+    }
+
+    fn plan() -> Value {
+        json!({
+            "kind":"execute", "key":"issue-42", "head":"a".repeat(40), "worker_tier":"standard",
+            "budget_turns":6, "budget_usd":2.0, "deadline":"15m",
+            "tasks":[{"title":"Fix", "spec":"Fix addition", "allowed_paths":["calc.rs"],
+                      "dod_commands":[["git","diff","--check"]]}]
+        })
+    }
+
+    #[test]
+    fn maps_limits_and_ordered_dependencies() -> Result<()> {
+        let mut input = plan();
+        let first = parse(&serde_json::to_vec(&input)?)?;
+        assert_eq!(first.tasks[0].task_id, 1);
+        assert_eq!(first.limits.deadline_secs, Some(900));
+        assert_eq!(first.limits.retries, None);
+        input["head"] = json!("A".repeat(64));
+        input["budget_active"] = json!("1h");
+        input["budget_tokens"] = json!(127);
+        input["budget_retries"] = json!(0);
+        input["tasks"][0]["allowed_paths"] = json!(["./src/**/*.rs", ".env", "tests/"]);
+        let mut second = input["tasks"][0].clone();
+        second["depends_on"] = json!([1]);
+        input["tasks"].as_array_mut().unwrap().push(second);
+        let parsed = parse(&serde_json::to_vec(&input)?)?;
+        assert_eq!(parsed.head, "a".repeat(64));
+        assert_eq!(parsed.limits.active_secs, Some(3600));
+        assert_eq!(parsed.limits.tokens, Some(127));
+        assert_eq!(parsed.limits.retries, Some(0));
+        assert_eq!(parsed.tasks[1].task_id, 2);
+        assert_eq!(parsed.tasks[1].depends_on, [1]);
+        assert_eq!(parsed.tasks[1].dod_commands, [["git", "diff", "--check"]]);
+        Ok(())
+    }
+
+    fn rejected(input: Value) {
+        assert!(
+            parse(&serde_json::to_vec(&input).unwrap()).is_err(),
+            "{input}"
+        );
+    }
+
+    #[test]
+    fn rejects_missing_fields_and_invalid_controls() {
+        for key in plan().as_object().unwrap().keys() {
+            let mut input = plan();
+            input.as_object_mut().unwrap().remove(key);
+            rejected(input);
+        }
+        for (field, value) in [
+            ("kind", json!("review")),
+            ("approval", json!("auto")),
+            ("key", json!("../key")),
+            ("head", json!("abc123")),
+            ("head", json!("z".repeat(40))),
+            ("worker_tier", json!("auto")),
+            ("budget_turns", json!(0)),
+            ("budget_usd", json!(-1)),
+            ("budget_usd", json!(0)),
+            ("deadline", json!("366d")),
+            ("budget_active", json!("0s")),
+            ("budget_tokens", json!(0)),
+            ("budget_retries", json!(-1)),
+            ("budget_tokens", Value::Null),
+            ("tasks", json!([])),
+            ("tasks", json!([["Fix", "Add", ["src"], [["git"]], []]])),
+        ] {
+            let mut input = plan();
+            input[field] = value;
+            rejected(input);
+        }
+    }
+
+    #[test]
+    fn rejects_unsafe_tasks_and_non_earlier_dependencies() {
+        for (field, value) in [
+            ("task_id", json!(7)),
+            ("spec", json!(" ")),
+            ("title", json!("")),
+            ("allowed_paths", json!([])),
+            ("allowed_paths", json!(["../escape"])),
+            ("allowed_paths", json!(["/root"])),
+            ("allowed_paths", json!(["C:\\root"])),
+            ("allowed_paths", json!(["src\\..\\escape"])),
+            ("allowed_paths", json!([".git/config"])),
+            ("dod_commands", json!([])),
+            ("dod_commands", json!([[]])),
+            ("dod_commands", json!([[" "]])),
+            ("dod_commands", json!([["git", "bad\0arg"]])),
+            ("depends_on", json!([0])),
+            ("depends_on", json!([1])),
+            ("depends_on", json!([2])),
+        ] {
+            let mut input = plan();
+            input["tasks"][0][field] = value;
+            rejected(input);
+        }
+    }
+}

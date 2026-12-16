@@ -124,6 +124,7 @@ pub fn child(exe: &Path) -> Result<()> {
             && matches!(
                 name,
                 "exp1-normal-repo"
+                    | "exp5-adaptive-repo"
                     | "exp2-restart-repo"
                     | "exp4-perm-repo"
                     | "exp4-rev-ro-repo"
@@ -133,6 +134,13 @@ pub fn child(exe: &Path) -> Result<()> {
     );
     let mut args = env::args().skip(1);
     match args.next().as_deref() {
+        Some("--size-gate") if name == "exp5-adaptive-repo" => {
+            let bytes = fs::metadata("calc.rs")?.len();
+            println!("{bytes}");
+            if bytes > 64 {
+                std::process::exit(42);
+            }
+        }
         Some("--help") => println!("Usage: claude --print --output-format --permission-mode --permission-prompts --disallowedTools --max-budget-usd --resume --verbose --restricted --strict-mcp-config --tools"),
         Some("-p") => {
             let prompt = io::read_to_string(io::stdin())?;
@@ -143,7 +151,17 @@ pub fn child(exe: &Path) -> Result<()> {
                 return Ok(());
             }
             let violation = name == "exp4-perm-repo" && prompt.contains("task 1:");
-            if violation {
+            if name == "exp5-adaptive-repo" {
+                ensure!(prompt.matches("Preserve calc signature").count() == 1);
+                ensure!(prompt.contains("dec-7") && prompt.contains("calc-3"));
+                if fs::read_to_string("calc.rs")?.contains("a - b") {
+                    ensure!(prompt.contains("Managed chal:investigate") && prompt.contains("Managed chal:implement"));
+                    fs::write("calc.rs", format!("// Addition with redundant commentary.\n{FIXED}"))?;
+                } else {
+                    ensure!(prompt.contains("Managed chal:optimize"));
+                    fs::write("calc.rs", FIXED)?;
+                }
+            } else if violation {
                 fs::write("forbidden.txt", "illegal\n")?;
             } else {
                 fs::write("calc.rs", FIXED)?;
@@ -162,6 +180,10 @@ pub fn child(exe: &Path) -> Result<()> {
             } else {
                 let prompt = io::read_to_string(io::stdin())?;
                 ensure!(prompt.contains("READ-ONLY Chaldea reviewer for task "));
+                if name == "exp5-adaptive-repo" {
+                    ensure!(!prompt.contains("Preserve calc signature") && !prompt.contains("calc-3") && !prompt.contains("dec-7"));
+                    ensure!(fs::read_to_string("calc.rs")? == FIXED);
+                }
                 if name == "exp4-rev-ro-repo" {
                     fs::write("calc.rs", format!("{FIXED}// tampered\n"))?;
                 }

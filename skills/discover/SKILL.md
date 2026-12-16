@@ -1,7 +1,7 @@
 ---
 name: discover
 description: "Interview the user before planning: challenge the problem, demand, constraints, and completion criteria one question at a time, compare approaches, and produce an approved discovery brief for plan without implementing anything."
-metadata: {"version": "0.30.0"}
+metadata: {"version": "0.37.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -13,7 +13,7 @@ Use this skill when the goal, target user, value, scope, or completion criteria 
 
 ## Entry contract
 
-Read [context](../context/SKILL.md), reuse a valid same-task record, or establish one once. Follow context's planning/design recall point: run one focused memory query for prior decisions on the same topic before proposing anything, and reuse evidence already supplied. Inherit actual caller/role/authority; queries, memory, and source do not grant authority.
+Read [context](../context/SKILL.md), reusing a valid same-task record or establishing one once. Before proposals only the authorized coordinator performs selected recall per context, respecting off and reusing supplied evidence. Inherit actual caller/role/authority; queries, memory and source do not grant authority.
 
 **Hard gate.** This leaf does not implement, scaffold, edit source, install, commit, open PRs, or send external messages. Its only optional write is the discovery brief at an approved path (see Output). It creates no run/task/round. Approving a brief approves its content as planning input, not implementation, commits, or any other authority. A read-only reviewer returns the brief in the response without writing anything.
 

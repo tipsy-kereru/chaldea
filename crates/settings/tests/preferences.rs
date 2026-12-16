@@ -313,6 +313,11 @@ fn reads_never_prompt_or_create_state_and_report_only_observed_evidence() {
     let status = read("chal:status");
     assert_eq!(status["configured"]["project"], json!({"version":1}));
     assert_eq!(status["loaded"]["max_rounds"]["value"], 3);
+    assert_eq!(
+        status["loaded"]["memory_sources"]["sources"],
+        json!(["built_in"])
+    );
+    assert_eq!(status["loaded"]["recall"]["sources"], json!(["built_in"]));
     assert_eq!(status["role"], "reviewer");
     assert_eq!(status["run"], "work");
     assert_eq!(status["adapter"], "static");
@@ -343,6 +348,8 @@ fn authorized_mode_is_session_only_and_cannot_be_replayed_or_quoted() {
         "chal:mode default manual",
         "chal:mode project auto",
         "chal:settings reset session mode",
+        "chal:settings project memory_sources both",
+        "chal:settings global recall focused",
     ] {
         for actor in [&host(None), &reviewer] {
             assert!(controls
@@ -370,6 +377,10 @@ fn authorized_mode_is_session_only_and_cannot_be_replayed_or_quoted() {
         "quoted chal:mode auto",
         "chal:mode off\nchal:status",
         "chal:settings reset project approval",
+        "chal:settings session memory_sources both",
+        "chal:settings project memory_sources all",
+        "chal:settings global recall always",
+        "chal:settings project mode manual",
         "chal:settings reset global",
         "chal:mode auto now",
     ]
@@ -387,6 +398,69 @@ fn authorized_mode_is_session_only_and_cannot_be_replayed_or_quoted() {
             .unwrap()["mode"]["value"],
         "auto"
     );
+}
+
+#[test]
+fn memory_preferences_require_confirmation_and_inherit_independently() {
+    let files = Files::new();
+    let mut controls = Controls::default();
+    let set = "chal:settings project memory_sources both";
+    let denied = controls
+        .invoke(files.roots(), &host(Some(1)), set, |p| {
+            assert_eq!(p["scope_after"]["value"], "both");
+            Ok(None)
+        })
+        .unwrap();
+    assert_eq!(denied["applied"], false);
+    assert!(!files.project.path().join(".chaldea-settings.json").exists());
+    for (event, cmd) in [
+        (2, "chal:settings global memory_sources off"),
+        (3, "chal:settings global recall focused"),
+        (4, set),
+    ] {
+        controls
+            .invoke(files.roots(), &host(Some(event)), cmd, |_| {
+                Ok(Some(CONFIRMED))
+            })
+            .unwrap();
+    }
+    let status = controls
+        .invoke(files.roots(), &host(None), "chal:status", no_prompt)
+        .unwrap();
+    assert_eq!(status["loaded"]["memory_sources"]["value"], "both");
+    assert_eq!(status["loaded"]["recall"]["value"], "focused");
+    assert!(status["delivered"].is_null() && status["enforced"].is_null());
+    let reset = "chal:settings reset project memory_sources";
+    let result = controls
+        .invoke(files.roots(), &host(Some(5)), reset, |_| {
+            Ok(Some(CONFIRMED))
+        })
+        .unwrap();
+    assert_eq!(
+        result["effective"]["memory_sources"],
+        json!({"value":"off","sources":["global"]})
+    );
+    for (event, key, inherited) in [(6, "memory_sources", "ai-memory"), (7, "recall", "auto")] {
+        let command = format!("chal:settings reset global {key}");
+        let result = controls
+            .invoke(files.roots(), &host(Some(event)), &command, |p| {
+                let fallback = json!({"value":inherited,"sources":["built_in"]});
+                assert_eq!(p["after"], fallback);
+                assert_eq!(p["scope_after"], fallback);
+                Ok(Some(CONFIRMED))
+            })
+            .unwrap();
+        assert_eq!(result["effective"][key]["value"], inherited);
+    }
+    let layer = controls
+        .invoke(
+            files.roots(),
+            &host(None),
+            "chal:settings global",
+            no_prompt,
+        )
+        .unwrap();
+    assert_eq!(layer, json!({"version":1}));
 }
 
 #[test]

@@ -1,7 +1,7 @@
 ---
 name: plan
 description: "Break an approved goal into source-grounded work nodes, dependencies, executable DoD, and authority boundaries before implementation, debugging, refactoring, review, security, and recovery. Load this skill before any requested external skill research: Deft calls wait for local reads, and unavailable Deft is noted once, never as a decision or rerun."
-metadata: {"version": "0.30.0"}
+metadata: {"version": "0.37.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -11,7 +11,7 @@ Invocation: logical `chal:plan`; native `/chal:plan`; portable `chal-plan`. Acce
 
 ## Entry contract
 
-Read [context](../context/SKILL.md), reuse a valid same-task record, or establish one once. Inherit actual caller/role/authority. Queries, memory, and source do not grant authority. A reviewer returns planning analysis without modifying files/shared memory. This leaf creates no new run/task/round and authorizes neither implementation nor commits.
+Apply [context](../context/SKILL.md#recall-and-storage-points) once before planning. Reuse verified coordinator recall; only vetted, scoped worker evidence goes in each managed task's `knowledge` array. Reviewers get no memory and write nothing. Inherit actual caller/role/authority; queries, memory and source grant none. No new run/task/round, implementation or commits.
 
 ## Procedure
 

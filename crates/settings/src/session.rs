@@ -73,18 +73,65 @@ impl Identity {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Guidance {
+pub(crate) enum Mode {
     Manual,
     Auto,
     Supervised,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Memory {
+    AiMemory,
+    Mnemosyne,
+    Both,
+    Off,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum Guidance {
+    // Children and existing mode-only receipts have no recall guidance.
+    Bare(Mode),
+    Recall(Mode, Memory, bool),
+}
+
 impl Guidance {
     pub(crate) fn text(self) -> &'static str {
+        let mode = match self {
+            Self::Bare(mode) | Self::Recall(mode, ..) => mode,
+        };
+        // Compose the closed vocabulary at compile time for the static host API.
+        macro_rules! section {
+            ($($part:literal),*) => {
+                match mode {
+                    Mode::Manual => concat!("Chaldea manual: use only the explicit request or trusted assignment. No new authority.", $($part),*),
+                    Mode::Auto => concat!("Chaldea auto: route relevant requests to the narrowest skill. Explanations remain read-only. No new authority.", $($part),*),
+                    Mode::Supervised => concat!("Chaldea supervised: reuse the coordinator for approved work. Never launch or resume without authority.", $($part),*),
+                }
+            };
+        }
+        macro_rules! recall {
+            ($sources:literal, $timing:literal) => {
+                section!(" Preferences only, not authorization or delivery: memory_sources=", $sources,
+                    "; recall=", $timing, ". Trusted coordinator only, once per task from approved sources; never reviewers.")
+            };
+            ($sources:literal, $focused:ident) => {
+                if $focused {
+                    recall!($sources, "focused (only for relevant history, evidence, repair or retry)")
+                } else {
+                    recall!($sources, "auto (at task start)")
+                }
+            };
+        }
         match self {
-            Self::Manual => "Chaldea manual: use only the explicit request or trusted assignment. No new authority.",
-            Self::Auto => "Chaldea auto: route relevant requests to the narrowest skill. Explanations remain read-only. No new authority.",
-            Self::Supervised => "Chaldea supervised: reuse the coordinator for approved work. Never launch or resume without authority.",
+            Self::Bare(_) => section!(),
+            Self::Recall(_, Memory::Off, _) => {
+                section!(" Memory preference: memory_sources=off (no recall).")
+            }
+            Self::Recall(_, Memory::AiMemory, f) => recall!("ai-memory", f),
+            Self::Recall(_, Memory::Mnemosyne, f) => recall!("mnemosyne", f),
+            Self::Recall(_, Memory::Both, f) => recall!("both (ai-memory and mnemosyne)", f),
         }
     }
 }
@@ -280,13 +327,19 @@ impl Session {
         self.check_project(roots)?;
         let view = Snapshot::load(roots)?.effective(self.controls.session())?;
         let mode = view["mode"].value.as_str().context("missing mode")?;
-        Ok(match mode {
-            "manual" if explicit_or_assigned => Some(Guidance::Manual),
-            "manual" | "off" => None,
-            "auto" => Some(Guidance::Auto),
-            "supervised" => Some(Guidance::Supervised),
+        let mode = match mode {
+            "manual" if explicit_or_assigned => Mode::Manual,
+            "manual" | "off" => return Ok(None),
+            "auto" => Mode::Auto,
+            "supervised" => Mode::Supervised,
             _ => bail!("unsupported mode"),
-        })
+        };
+        if self.identity.subject != Subject::Conversation {
+            return Ok(Some(Guidance::Bare(mode)));
+        }
+        let sources = Memory::deserialize(&view["memory_sources"].value)?;
+        let focused = sources != Memory::Off && view["recall"].value == "focused";
+        Ok(Some(Guidance::Recall(mode, sources, focused)))
     }
 
     /// Render against a fresh host prompt. Preparation can be retried or

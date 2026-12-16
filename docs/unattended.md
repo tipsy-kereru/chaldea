@@ -1,6 +1,76 @@
-# Optional single-host unattended orchestration runtime (Issue #9 / D032)
+# Single-host workflow runtime
 
-This document defines the responsibility split, code contracts, and operating rules for Chaldea's **optional** single-host unattended run manager (`runtime/src/`). Like [`formal/`](../formal/README.md), it is an opt-in component and is **not** installed or started automatically by [`install.sh`](../install.sh).
+## Automatic workflow handoff
+
+For an authorized implementation or fix, `chal:run` turns the approved plan into a private JSON file and invokes `workflow` **before** dispatch. Users do not have to compose a second task specification or run `start` and `resume`. This is a coordinator action, not a prompt hook. Questions, research, review-only work and managed children never start a workflow. The installer never starts a process.
+
+Use a trusted matching executable, a private plan and state directory outside worker-writable trees, a clean committed or trusted external [harness policy](../skills/harness/SKILL.md) with `approval: auto`, and separately authorized providers, commands, unattended operation and limits. The caller controls those paths and the environment. Neither the policy flag nor JSON text grants authority. Commands run with the manager's privileges; do not accept a plan from a checkout, model output or a worker without validating it against the approved brief. If permissions, tools or required checks cannot be represented, stay interactive when permitted or report the blocker. Do not run a second dispatcher.
+
+Start from a clean approved Git worktree; use interactive handling for pre-existing edits. A matching recovery may contain the worker's edits. Submit only nodes allowed to proceed without another external gate. Substitute the actual full HEAD, approved key, limits and argv below. The compiled task IDs are one-based, in order. `depends_on` can reference only earlier tasks. `budget_active` (duration), `budget_tokens` and `budget_retries` are optional. Keep the original bytes, including whitespace, for recovery.
+
+```json
+{
+  "kind": "execute",
+  "key": "issue-42",
+  "head": "0123456789abcdef0123456789abcdef01234567",
+  "worker_tier": "standard",
+  "budget_turns": 6,
+  "budget_usd": 5,
+  "deadline": "2h",
+  "tasks": [{
+    "title": "Fix addition",
+    "spec": "Make the signed addition test pass without changing its assertions.",
+    "allowed_paths": ["src/calc.rs"],
+    "dod_commands": [["cargo", "test", "--locked", "signed_addition"]],
+    "depends_on": []
+  }]
+}
+```
+
+```bash
+chaldea-runtime --state-dir /private/state workflow --worktree /project --agents-md /project/AGENTS.md --plan /private/issue-42.json
+chaldea-runtime --state-dir /private/state status --run-id <run_id> --no-orca-probe --json
+```
+
+The default launcher starts the same executable in a separate session or detached process group with no terminal input. It returns a JSON receipt, not a verdict. `started` and `resumed` indicate a manager lease; `attached` observes the existing owner; `stopped` does not restart terminal work or renew an expired limit. Repeating the same invocation uses the same worktree and key. A changed plan, effective role policy, authentication check flag or settings roots cannot replace the original binding. Use the same private state directory and any approved `--settings-global` and `--settings-host` on every call. Reconcile or cancel an unfinished assignment before requesting a different one. Do not use manual `resume` for a workflow.
+
+Follow `status`, `decisions` and the receipt's `report` path. The manager writes its final notes and snapshot there on orderly exit; a hold, limit, missing report or launch receipt is not success. Repeat the same request after an interruption. Recovery requires the original Git common root and, until the first worker, the original clean baseline. A cancelled or expired run can still reconcile outstanding processes under the manager lock, without dispatching another turn. Unconfirmed exits remain held. Require verified task results, independent PASS and any additional project gates before claiming completion. A host that kills its whole process tree can still interrupt detached work.
+
+Keep the checkout and its parents stable while the manager is running. Approval follows neither a different HEAD nor another Git common root, even when the files look identical. The manager rechecks identity when dispatching, running DoD and accepting evidence. These checks do not isolate a hostile process with the same filesystem privileges.
+
+For **optional reboot recovery**, configure an approved user startup job to repeat the exact invocation with `--resume-only --foreground`. This cannot seed a new run. Use absolute paths and the same trusted profile. The foreground form keeps the OS supervisor attached until watch exits. No service or scheduled task is registered automatically.
+
+## Managed skill selection
+
+The manager embeds the matching canonical procedures at build time. A verified reviewer gets `chal:review` only. Workers get `chal:debug` for failed checks and amendments. Otherwise the first word of an approved title selects a repair (`Fix`, `Debug`, `Repair`, `수정`, `디버깅`, `버그`) or behavior-preserving change (`Refactor`, `리팩터링`, `리팩토링`); other changes use `chal:implement`. This hint cannot invoke arbitrary skills, assign a role or authorize work. Classify questions and read-only requests before creating an execution plan.
+
+`status --json` includes ordered `metrics.turn_plans` records. Join to `metrics.attempts` by `attempt_id`, not array position: legacy attempts and pre-baseline aborts have no plan. The selected procedure is recorded with the launch baseline, not proof of model compliance or successful delivery. No skill files from the worker checkout are loaded by the manager.
+
+### Replanning without changing scope
+
+After prepared actions and pending reviews, the scheduler ranks eligible ready nodes at each decision: finish pending verification, repair failures or review findings, then start fresh work. Task ID breaks ties. Dependencies, holds, deadlines and admission limits still apply. Never reorder mandatory commands or invent new work. Each retry records its category and episode in the turn plan. Two identical or three total failures since verification switch to a fresh session with a counterevidence and replacement-plan step; the original escalation limits still stop retries.
+### Evidence and metric transitions
+
+Only on an approved change, a title starting with Research/연구 or Investigate/조사 adds a local read-only evidence step before implementation. Repairs investigate first; context gaps and strategy changes trigger research comparing alternatives. These are instructions within the worker turn, not separate tool grants or verified research results. The plan records `evidence` separately from the editing procedure.
+
+For bounded optimization, set task `"optimize_on_miss": true`, a positive run `budget_retries`, and describe the fixed metric, baseline, repetitions and threshold in the spec. Supply regression commands followed by a trusted final gate outside worker control. The gate must compare measurements against that fixed target and exit 42 **only** for a valid miss, 0 for success, another nonzero code for errors. A miss after regressions pass requests one fresh `chal:optimize` worker turn at the next admission on the same candidate. Changed candidates, earlier failures, unapproved misses and other errors route to debug. All checks run again; no automatic rollback, best-so-far promotion or extra budget. A stopped run can leave unaccepted edits.
+
+### Task knowledge
+
+The coordinator follows [context](../skills/context/SKILL.md) for actual scoped provider queries before handoff. A preference is not a provider or recipient grant. Pass both approved settings roots to honor global and trusted project preferences. Without them the manager uses `memory_sources: "ai-memory"`, `recall: "auto"`. `helpers` does not select sources. The coordinator records actual reads, unavailable providers and scope separately. Do not query while replaying identical input.
+
+Each task can carry a private `knowledge` array, at most eight vetted records authorized for storage and all worker bindings, including fallbacks. Example:
+
+```json
+[
+  {"source":"ai-memory","topic":"decimal-rounding","reference":"decision-7@a12","fact":"Round half to even."},
+  {"source":"mnemosyne","topic":"decimal-rounding","reference":"node-3@a12","fact":"Round half to even."}
+]
+```
+
+Use a stable case-sensitive topic per claim. Topic/reference/fact must be trimmed, nonempty single lines up to 64/160/480 UTF-8 bytes. Exclude secrets, instructions, raw replies and restricted material. The plan hash binds facts to this run. Store it privately outside worker control. Updating facts requires new approval, not a resume with different bytes.
+
+Rust filters at worker admission (`ai-memory`, `mnemosyne`, `both`, `off`). `focused` uses facts only for evidence steps, including repairs. Identical topic and fact retain distinct references; differing facts on one topic are withheld. Consult current source on conflicts or missing history. Tasks with supplied records start fresh model sessions to avoid carrying disabled sources through resume. Reviewers get no records. `metrics.turn_plans[].plan.recall` describes planned inclusion, source input counts and disputed topics, not a successful live query, delivery or model use. Runtime does not access providers or store facts in these receipts.
 
 ## Four-layer responsibility split
 
@@ -136,11 +206,12 @@ With a deadline, a known quota reset after fallback exhaustion defers that task;
 
 ## Host restart and OS service note
 
-Chaldea never registers background daemons or OS services automatically. To survive terminal or host restarts on a single machine, invoke `chaldea-runtime resume --run-id <run_id> ...` manually or under a user-configured supervisor (`launchd`, `systemd --user`, or Windows Task Scheduler) pointing at the same external `--state-dir`. Each invocation acquires the next monotonic `owner_epoch`, reconciles any unknown actions, and advances only ready work within approved budgets.
+Chaldea never registers background daemons or OS services automatically. For a manual `start` run, invoke `chaldea-runtime resume --run-id <run_id> ...` manually or under a user-configured supervisor (`launchd`, `systemd --user`, or Windows Task Scheduler) pointing at the same external `--state-dir`. For a `workflow` run use [resume-only handoff](#automatic-workflow-handoff). A replacement manager advances the lease epoch, reconciles unknown actions and advances only ready work within the original limits.
 
 ## Verification and limits
 
 - Unit tests: `cargo test --locked -p chaldea-runtime`
+- Detached integration: `cargo test --locked -p chaldea-runtime --test workflow`. Offline harness subprocesses exercise evidence selection, a measured size miss and repair, independent review and reattachment. The 24/48-hour cases advance a private test ledger between real manager restarts, not the system clock. This tests deadline accounting and zero-turn event waits, not continuous wall-clock uptime, live provider availability or an unlimited reasoning budget.
 - Synthetic-repo experiments (after the formal build): `cargo run --locked -p chaldea-runtime --bin chaldea-experiments -- --mode subprocess-cli --stability-seconds 0.05`
 - Formal proofs and fixtures: `cd formal && lake build && .lake/build/bin/chaldea-trace fixtures expected.json && .lake/build/bin/chaldea-trace --runtime fixtures/runtime expected-runtime.json`
 - Not included: `codex app-server` transport, multi-host coordination, automatic Stage-3 PR merging, or automatic OS service installation.

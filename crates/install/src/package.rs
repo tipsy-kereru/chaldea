@@ -16,7 +16,7 @@ pub const OLD_END: &str = "<!-- caldea-workflow:end -->";
 pub const OWNER: &str = "<!-- chaldea:managed-skill:v1 -->";
 pub const OLD_OWNER: &str = "<!-- caldea-workflow:managed-skill:v1 -->";
 pub const MARKERS: [&str; 4] = [START, END, OLD_START, OLD_END];
-pub const COUNT: usize = 22;
+pub const COUNT: usize = 23;
 
 pub fn valid_version(version: &str) -> bool {
     let mut parts = version.split('.');
@@ -148,7 +148,7 @@ fn catalog(package: &Path) -> Result<Value> {
     );
     let names = data["skills"]
         .as_array()
-        .context("Catalog skills must contain 22 unique safe names.")?;
+        .context("Catalog skills must contain 23 unique safe names.")?;
     let mut unique = HashSet::new();
     ensure!(
         names.len() == COUNT
@@ -159,11 +159,11 @@ fn catalog(package: &Path) -> Result<Value> {
                         .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
                     && unique.insert(name)
             })),
-        "Catalog skills must contain 22 unique safe names."
+        "Catalog skills must contain 23 unique safe names."
     );
     let mut expected = serde_json::json!({"milestone-loop":"run", "i-have-adhd":"respond"});
     for &name in &unique {
-        if !matches!(name, "discover" | "harness" | "optimize") {
+        if !matches!(name, "discover" | "harness" | "optimize" | "persistent") {
             expected[format!("caldea-{name}")] = Value::from(name);
         }
     }
@@ -172,7 +172,7 @@ fn catalog(package: &Path) -> Result<Value> {
         "Invalid catalog legacy mapping."
     );
     ensure!(
-        ["run", "route", "init", "respond", "update"]
+        ["run", "route", "init", "respond", "update", "persistent"]
             .iter()
             .all(|name| unique.contains(name)),
         "Catalog is missing required entry skills."
@@ -244,9 +244,92 @@ fn portable(content: &[u8], name: &str, names: &HashSet<&str>) -> Vec<u8> {
         .into_bytes()
 }
 
+pub const RUNTIME: &str = if cfg!(windows) {
+    "chaldea-runtime.exe"
+} else {
+    "chaldea-runtime"
+};
+pub const RECEIPT: &str = "chaldea-runtime.sha256";
+
+fn runtime_version<'a>(receipt: &'a [u8], bytes: &[u8], path: &Path) -> Result<&'a str> {
+    let (version, digest) = std::str::from_utf8(receipt)?
+        .split_once(' ')
+        .with_context(|| format!("Invalid runtime receipt for {}", path.display()))?;
+    ensure!(
+        valid_version(version) && digest == format!("{:x}\n", Sha256::digest(bytes)),
+        "Invalid receipt or modified runtime: {}",
+        path.display()
+    );
+    Ok(version)
+}
+
+pub fn plan_runtime(options: &Options, root: &Path, files: &mut Vec<Change>) -> Result<()> {
+    let bin = options.package.join("bin");
+    let source = bin.join(RUNTIME);
+    let bytes = required(&source)?;
+    let receipt = required(&bin.join(RECEIPT))?;
+    ensure!(
+        runtime_version(&receipt, &bytes, &source)? == options.version
+            && std::str::from_utf8(&required(&options.package.join("VERSION"))?)?.trim()
+                == options.version,
+        "Runtime receipt does not match package VERSION: {}",
+        source.display()
+    );
+
+    let path = root.join(RUNTIME);
+    let marker = root.join(RECEIPT);
+    let old = read_file(&path)?;
+    let old_receipt = read_file(&marker)?;
+    let binary_changed = old.as_deref() != Some(bytes.as_slice());
+    let receipt_changed = old_receipt.as_deref() != Some(receipt.as_slice());
+    if binary_changed || receipt_changed {
+        match (&old, &old_receipt) {
+            (None, None) => {}
+            (Some(binary), Some(proof)) => {
+                let installed = runtime_version(proof, binary, &path)?;
+                refuse_downgrade(installed, &options.version, path.display())?;
+            }
+            _ => bail!(
+                "Preserving unowned runtime or orphan receipt: {}",
+                root.display()
+            ),
+        }
+    }
+
+    #[cfg(unix)]
+    let (install_mode, mode_drift) = {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::Permissions::from_mode(0o755);
+        let drift = crate::fsops::inspect(&path)?
+            .is_some_and(|m| m.permissions().mode() & 0o7777 != mode.mode());
+        (Some(mode), drift)
+    };
+    #[cfg(not(unix))]
+    let (install_mode, mode_drift) = (None, false);
+    if binary_changed || mode_drift {
+        files.push(Change {
+            path,
+            old,
+            new: Some(bytes),
+            install_mode,
+            retired_parent: None,
+        });
+    }
+    if receipt_changed {
+        files.push(Change {
+            path: marker,
+            old: old_receipt,
+            new: Some(receipt),
+            install_mode: None,
+            retired_parent: None,
+        });
+    }
+    Ok(())
+}
+
 // v0.12.0 shipped Python in the source package, never under portable skill roots.
 pub fn plan_python_cleanup(
-    pinned: &crate::fsops::RetirementDir,
+    pinned: &crate::fsops::PinnedDir,
     version: &str,
     files: &mut Vec<Change>,
 ) -> Result<()> {
@@ -293,6 +376,7 @@ pub fn plan_python_cleanup(
             path,
             old: Some(bytes),
             new: None,
+            install_mode: None,
             retired_parent: Some(parent),
         });
     }
@@ -363,6 +447,7 @@ pub fn plan_files(options: &Options) -> Result<Vec<Change>> {
                 path,
                 old,
                 new,
+                install_mode: None,
                 retired_parent: None,
             });
         }

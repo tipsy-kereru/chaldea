@@ -21,6 +21,12 @@ CREATE TABLE IF NOT EXISTS runs (
     updated_at TEXT NOT NULL
 );
 
+-- Only coordinator handoffs have a binding. A plain resume cannot replace their policy.
+CREATE TABLE IF NOT EXISTS workflow_runs (
+    run_id TEXT PRIMARY KEY REFERENCES runs(run_id) ON DELETE CASCADE,
+    approval_sha256 TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS run_settings (
     run_id TEXT PRIMARY KEY REFERENCES runs(run_id) ON DELETE CASCADE,
     global_root TEXT NOT NULL,

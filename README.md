@@ -6,7 +6,7 @@ Chaldea is a workflow skill package for coding agents. It connects an approved g
 
 The goal is fewer repeated instructions such as “continue,” not fewer quality checks. **Hands-off means working autonomously within an agreed scope:** the agent proceeds through ready work, while new permissions, unresolved risks, and decisions outside that scope remain explicit gates.
 
-**Source package: 0.30.0.** [VERSION](VERSION) is authoritative. Confirm the remote tag before installing and the loaded version after restarting your harness. See the [changelog](CHANGELOG.md) and [installation guide](docs/install.md#0-version-pinned-installation-and-upgrades).
+**Source package: 0.37.0.** [VERSION](VERSION) is authoritative. Confirm the remote tag before installing and the loaded version after restarting your harness. See the [changelog](CHANGELOG.md) and [installation guide](docs/install.md#0-version-pinned-installation-and-upgrades).
 
 **Upgrading from Python?** The installer, package verifier and optional unattended runner now use Rust. The portable skills keep their names. Use `bash install.sh` from the new package; for unattended runs, [stop the old supervisor and back up its SQLite database](docs/unattended.md#cli-quick-reference) before switching to `chaldea-runtime`.
 
@@ -30,6 +30,7 @@ The goal is fewer repeated instructions such as “continue,” not fewer qualit
 Coding agents can implement a change yet leave the surrounding work unfinished: verification may cover the wrong revision, a review may lack independent evidence, or the next task may lose the context and authority of the previous one. Chaldea makes that workflow explicit rather than treating an agent's final message as proof of completion.
 
 - **One workflow owner.** `chal:run` owns the approved task queue, dependencies, review rounds, and completion transitions. Workers and reviewers do not create competing loops.
+- **Automatic execution handoff.** For approved implementation work, `chal:run` generates the task plan and [starts or rejoins the Rust supervisor](docs/unattended.md#automatic-workflow-handoff). A trusted matching binary, policy and authorized budget are prerequisites. Questions and standalone reviews do not launch it.
 - **Evidence before completion.** Real behavior, required checks, saved files, and the reviewed revision must agree. A passing test command alone does not prove the requested behavior works.
 - **Independent quality checks.** Read-only review, conditional security review, stable finding triage, and a maximum of three review rounds keep correction bounded and accountable.
 - **Context that carries forward.** When long work risks being lost, [handoff notes](docs/workflow.md#knowledge-continuity) preserve findings, failed approaches and evidence references for the next worker. Independent reviewers get objective evidence instead.
@@ -96,11 +97,12 @@ flowchart TD
 
 A local-only task can finish without creating a commit or PR when the project permits that scope. If the DoD requires a PR, CI result, human approval, or delivery receipt, the agent must obtain the actual evidence or report the affected work as blocked. A low-risk assessment or AI PASS does not create merge permission.
 
-### Twenty-two skills
+### Twenty-three skills
 
 | Skill | Responsibility |
 |---|---|
 | [`chal:run`](skills/run/SKILL.md) | Own the approved milestone queue and development–verification–review loop. |
+| [`chal:persistent`](skills/persistent/SKILL.md) | Request supervised execution or recovery through the same coordinator, without an interactive fallback. |
 | [`chal:route`](skills/route/SKILL.md) | Classify a request and execute the appropriate skill. |
 | [`chal:init`](skills/init/SKILL.md) | Compare versions, prepare the project, and perform necessary scoped upgrades. |
 | [`chal:context`](skills/context/SKILL.md) | Establish and reconcile task context against current source and reports. |
@@ -138,17 +140,21 @@ bash install.sh --project /absolute/project --target agents --skills-dir /absolu
 bash install.sh --project /absolute/project --target agents --skills-dir /absolute/approved/skills --check
 ```
 
-The default portable root is `~/.agents/skills/`; `--target claude` selects `~/.claude/skills/`. An explicit `--skills-dir` takes precedence. Installation manages the twenty-two `chal-<name>/SKILL.md` files, `chal-respond/LICENSE`, and the project's managed Chaldea routing block. It preserves rules outside that block and does not configure MCP servers, lifecycle hooks, global plugins, branch protection, or automatic merging.
+The default portable root is `~/.agents/skills/`; `--target claude` selects `~/.claude/skills/`. An explicit `--skills-dir` takes precedence. Installation manages the twenty-three `chal-<name>/SKILL.md` files, `chal-respond/LICENSE`, and the project's managed Chaldea routing block. It preserves rules outside that block and does not configure MCP servers, lifecycle hooks, global plugins, branch protection, or automatic merging.
+
+To install or upgrade the Rust engine in the same transaction, use the verified platform package and add `--runtime-dir /absolute/trusted/bin` to both checks and the install. See [runtime installation](docs/install.md#installing-the-runtime-with-portable-skills). This never starts the manager.
 
 `--check` is read-only: **0** means a match, **1** means missing content or migration/drift, and **2** means invalid input or an unsafe conflict. Reinstalling an identical package preserves bytes and modification times. Actual harness discovery, loaded version, and supported command invocation must be checked separately.
 
-`chal:init` offers [pstack](docs/install.md#pstack-companion-check) separately and remembers a decline. With a full install, route and run leaves can [look up a helper](skills/route/SKILL.md#optional-pstack-helper-lookup) for one step. Without it, all twenty-two Chaldea skills work unchanged. Likewise, `chal:plan` can search the optional [Deft MCP](docs/install.md#deft-mcp-companion) skill directory when you ask for external skill research; init only mentions how to set it up.
+`chal:init` offers [pstack](docs/install.md#pstack-companion-check) separately and remembers a decline. With a full install, route and run leaves can [look up a helper](skills/route/SKILL.md#optional-pstack-helper-lookup) for one step. Without it, all twenty-three Chaldea skills work unchanged. Likewise, `chal:plan` can search the optional [Deft MCP](docs/install.md#deft-mcp-companion) skill directory when you ask for external skill research; init only mentions how to set it up.
 
 ### Memory setup and lifecycle
 
 **ai-memory is the default memory integration; Mnemosyne is optional.** `chal:init` checks ai-memory installation/version, server, canonical project scope, selected harness MCP recall, and capture readiness separately. Follow the [readiness and installation procedure](docs/install.md#2-ai-memory-readiness-and-installation) for missing wiring. This preference grants no automatic service/MCP/hook/provider installation, and missing memory does not block unrelated coding; use repository reports/source unless the project's DoD requires the integration.
 
-[Context's recall/storage schedule](skills/context/SKILL.md#recall-and-storage-points) defines when to read history, save task reports, explicitly store durable notes, and prepare a next-session handoff. Recall relevant history before planning, reuse it during work, and save evidence in `context_end` at task completion. Reports, automatic capture, durable wiki writes, and session handoffs are distinct operations. Navigate current code with source/search/LSP; use Mnemosyne only when a maintained graph is deliberately needed.
+With [trusted settings controls](docs/workflow.md#memory-and-the-next-task), preview `chal:settings project memory_sources both` to combine ai-memory history with a maintained Mnemosyne graph, or `chal:settings global recall focused` to read only for relevant history, evidence, repair or retry. Confirm changes in the host, not through prompt text. Each project choice overrides its global default. `memory_sources` accepts `ai-memory`, `mnemosyne`, `both` or `off`; `off` skips automatic reads including handoffs. Explicit requests remain subject to policy.
+
+By default (`recall auto`), the trusted coordinator queries each selected and authorized source once at task start. It checks results against current source and records IDs and limitations. Workers reuse vetted evidence; reviewers get no memory. The runtime does not query memory providers. [Context's recall/storage schedule](skills/context/SKILL.md#recall-and-storage-points) separates these reads from task reports, capture, durable writes and session handoffs. A setting is neither permission nor proof of recall.
 
 ## Version-aware project upgrades
 
@@ -157,7 +163,7 @@ The v0.12.0 installer did not put Python scripts in the portable skill root. A n
 `chal:init` compares the selected source VERSION with both the managed project declaration and actual installed metadata. Successful setup records one line:
 
 ```text
-Chaldea version: 0.30.0
+Chaldea version: 0.37.0
 ```
 
 | Existing declaration | Init behavior |
@@ -199,7 +205,7 @@ For [host resource limits](docs/unattended.md#host-resource-limits), point parti
 - [Decisions](docs/DECISIONS.md) and [verification records](docs/VERIFICATION.md): recorded authority, actual outcomes, and unverified boundaries.
 - [Roadmap](docs/ROADMAP.md) and [research notes](docs/00-research.md): trust progression and source provenance.
 - [Formal model](formal/README.md) (D022): Lean, Chaldea's default formal-methods tool, proves part of the `chal:run` safety invariants and drives a trace checker; the CI job `formal` builds it; not part of the installed package. [Lean toolchain](docs/install.md#6-lean-toolchain) covers agent install and upgrade.
-- [Unattended runtime (optional)](docs/unattended.md) (D032): opt-in single-host Rust/SQLite run manager (`runtime/src/`) with Lean-proved fencing/outbox invariants (`formal/ChaldeaFormal/Runtime.lean`), harness permission checks, consolidated decision gates, and read-only Orca observation; not bundled by `install.sh`.
+- [Workflow runtime](docs/unattended.md) (D032, D035): single-host Rust/SQLite run manager with Lean-modeled fencing and outbox invariants, harness permission checks, consolidated decisions and read-only Orca observation. Platform archives include the binary. The skill installer never starts it.
 
 ```bash
 bash -n install.sh

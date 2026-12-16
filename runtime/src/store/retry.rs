@@ -8,6 +8,7 @@ pub(crate) enum FailureClass {
     Compile,
     Regression,
     ContextGap,
+    FinalCheck42,
     Worker,
     Disk,
     Check,
@@ -54,7 +55,7 @@ impl FailureClass {
             Self::ContextGap => "Read only the missing approved source and evidence needed for this task. If still ambiguous, stop for clarification.",
             Self::Worker => "Reconcile partial edits with the assignment and recover the missing report from verified work only.",
             Self::Disk => "Check the candidate diff and identify unexpected changes or unstable observations before editing.",
-            Self::Check => "Inspect the failing required check and its inputs. Do not change the acceptance criteria.",
+            Self::Check | Self::FinalCheck42 => "Inspect the failing required check and its inputs. Do not change the acceptance criteria.",
         }
     }
 }

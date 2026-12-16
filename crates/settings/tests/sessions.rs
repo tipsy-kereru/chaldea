@@ -154,6 +154,34 @@ fn fork_uses_point_in_time_not_future_edits_or_inherited_defaults() {
 }
 
 #[test]
+fn memory_guidance_tracks_preferences_not_helpers_or_receipts() {
+    let f = Fixture::new();
+    let mut s = f.new_session();
+    let path = f.id.worktree.join(".chaldea-settings.json");
+    fs::write(&path, br#"{"version":1,"helpers":["mnemosyne"]}"#).unwrap();
+    let initial = s.prompt_section(f.roots(), false).unwrap().unwrap();
+    assert!(initial.contains("memory_sources=ai-memory") && initial.contains("recall=auto"));
+    s.refresh(f.roots(), EVENT, |_| Ok(())).unwrap();
+    fs::write(
+        &path,
+        br#"{"version":1,"memory_sources":"mnemosyne","recall":"focused"}"#,
+    )
+    .unwrap();
+    s.refresh(f.roots(), EVENT, |change| {
+        assert!(matches!(change, Delivery::AppendReplacement(text)
+            if text.contains("memory_sources=mnemosyne") && text.contains("recall=focused")));
+        Ok(())
+    })
+    .unwrap();
+    let mut resumed = Session::restore(f.id.clone(), &s.checkpoint().unwrap()).unwrap();
+    resumed
+        .refresh(f.roots(), EVENT, |_| panic!("duplicate"))
+        .unwrap();
+    f.command(&mut resumed, 1, "chal:mode off").unwrap();
+    assert!(resumed.prompt_section(f.roots(), true).unwrap().is_none());
+}
+
+#[test]
 fn resume_and_compact_deliver_only_acknowledged_changes_and_retire_once() {
     let f = Fixture::new();
     let mut s = f.new_session();

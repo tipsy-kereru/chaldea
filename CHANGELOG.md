@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.37.0 - 2026-12-16
+
+- Exercise source-filtered detached workflow execution through worker, required checks, review and stopped reattachment, plus accelerated 24- and 48-hour recovery, waiting and expiry without model calls.
+## 0.36.0 - 2026-12-16
+
+- Choose ai-memory, Mnemosyne, both or neither per project or globally. Route authorized task recall through the coordinator; filter, deduplicate and flag disputed evidence for managed workers without giving the runtime provider access.
+## 0.35.0 - 2026-12-16
+
+- Select local research or causal investigation before changes and switch to a bounded optimization turn only on an approved final metric miss after passing regressions.
+## 0.34.0 - 2026-12-16
+
+- Replan eligible work around pending verification and repairs, and retain the failure category, episode and changed approach with each managed retry across manager restarts.
+## 0.33.0 - 2026-12-16
+
+- Select and deliver the appropriate embedded Chaldea procedure on each managed turn. Show the selection and reason in status without giving workers coordination or review authority.
+
+## 0.32.0 - 2026-12-16
+
+- Request supervised work through `chal:persistent` or `chal:route`. Install or upgrade the matching Rust manager with portable skills using `--runtime-dir` from a verified platform archive. No automatic startup or PATH changes.
+
+## 0.31.0 - 2026-12-16
+
+- Automatically start or rejoin the Rust supervisor from `chal:run` for authorized implementation work. Keep questions and standalone reviews interactive. Reuse the approved plan, limits and pending decisions after an interruption.
+- Return a detached launch receipt and a private final report. Support resume-only startup under a user-configured process supervisor. Include the runtime in platform archives without installing an OS service.
+
 ## 0.30.0 - 2026-12-16
 
 - Adapt the next worker strategy to classified verification failures and context gaps. Stop after three identical failures or five failed checks without verification, even when signatures alternate. Escalate ambiguous work rather than guessing.

@@ -67,6 +67,11 @@ const SCHEMA: &[(&str, &[Scope], Rule)] = &[
     ("handoff", PRESENTATION, Choice(&["brief", "full"])),
     ("recall", PERSONAL, Choice(&["auto", "focused"])),
     (
+        "memory_sources",
+        PERSONAL,
+        Choice(&["ai-memory", "mnemosyne", "both", "off"]),
+    ),
+    (
         "browser",
         PERSONAL,
         Choice(&["auto", "aside", "lightpanda"]),
@@ -242,9 +247,9 @@ pub fn resolve(
                     sources.push(source);
                     value.clone()
                 }
-                None if key == "mode" => {
+                None if matches!(key, "mode" | "recall" | "memory_sources") => {
                     sources.push(Source::BuiltIn);
-                    json!("auto")
+                    json!(if key == "memory_sources" { "ai-memory" } else { "auto" })
                 }
                 None => continue,
             },
@@ -442,6 +447,9 @@ mod tests {
             r#"{"version":1,"mode":"manual","m\u006fde":"off"}"#,
             r#"{"version":1,"mode":null}"#,
             r#"{"version":1,"mode":"unattended"}"#,
+            r#"{"version":1,"memory_sources":["ai-memory","mnemosyne"]}"#,
+            r#"{"version":1,"memory_sources":"Both"}"#,
+            r#"{"version":1,"recall":"off"}"#,
             r#"{"version":1,"prompt":"run this"}"#,
             r#"{"version":1,"helpers":["deft","deft"]}"#,
             r#"{"version":1,"required_checks":["shell command"]}"#,
@@ -467,6 +475,8 @@ mod tests {
             (Global, "max_workers"),
             (Project, "model_provider"),
             (Host, "mode"),
+            (Host, "memory_sources"),
+            (Session, "memory_sources"),
             (Session, "browser"),
             (Session, "helpers"),
             (Session, "required_gates"),

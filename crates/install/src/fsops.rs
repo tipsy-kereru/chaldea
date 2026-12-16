@@ -258,7 +258,11 @@ pub fn update_if_unchanged(
     expected: Option<&[u8]>,
     data: Option<&[u8]>,
     permissions: Option<&Permissions>,
+    pinned: Option<&PinnedDir>,
 ) -> Result<bool> {
+    if let Some(root) = pinned {
+        root.check()?;
+    }
     let temp = data
         .map(|bytes| stage_file(path, bytes, permissions))
         .transpose()?;
@@ -268,6 +272,9 @@ pub fn update_if_unchanged(
     }
 
     // Recheck after staging or backup. Only an exclusive publish can enforce absence.
+    if let Some(root) = pinned {
+        root.check()?;
+    }
     match temp {
         Some(temp) if expected.is_none() => {
             let parent = path.parent().unwrap();
@@ -373,7 +380,7 @@ fn rename_exclusive(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 // Keep the same directory pinned through backup validation and restoration.
-pub struct RetirementDir {
+pub struct PinnedDir {
     pub path: PathBuf,
     #[cfg(windows)]
     id: (u64, u64),
@@ -383,7 +390,7 @@ pub struct RetirementDir {
     _parents: Vec<File>,
 }
 
-impl RetirementDir {
+impl PinnedDir {
     pub fn pin(parent: &Path) -> Result<Self> {
         Self::open(parent, None)
     }
@@ -411,7 +418,7 @@ impl RetirementDir {
                 }
                 ensure!(
                     matches!(component, Component::Normal(_)),
-                    "Invalid retirement directory"
+                    "Invalid pinned directory"
                 );
                 let name = std::ffi::CString::new(component.as_os_str().as_bytes())?;
                 // SAFETY: one relative name, a live parent fd, and a fresh owned fd on success.
@@ -451,7 +458,7 @@ impl RetirementDir {
                 );
                 ensure!(
                     inspect(node)?.is_some_and(|m| m.is_dir()),
-                    "Missing retirement directory"
+                    "Missing pinned directory"
                 );
             }
             if let Some(root) = root {
@@ -477,7 +484,7 @@ impl RetirementDir {
         let id = self.id;
         ensure!(
             directory_id(&self.path)? == id,
-            "Retirement directory changed: {}",
+            "Pinned directory changed: {}",
             self.path.display()
         );
         Ok(())

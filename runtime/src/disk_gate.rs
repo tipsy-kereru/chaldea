@@ -490,6 +490,7 @@ fn execute(
     let err = tempfile::tempfile()?;
     let mut command = Command::new(&cmd[0]);
     isolate_git(&mut command)
+        .env("CHALDEA_MANAGED_TURN", "1")
         .args(&cmd[1..])
         .current_dir(root)
         .stdin(Stdio::null())

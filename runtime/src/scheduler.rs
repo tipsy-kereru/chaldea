@@ -1,4 +1,4 @@
-//! Task selection is deterministic in task/action ID order; the store enforces
+//! Task/action ID breaks ties within each priority; the store enforces
 //! budget, epoch and writer exclusivity again under the SQLite write lock.
 use crate::models::{ActionKind, OutboxRecord, OutboxStatus, RunStatus, TaskRecord, TaskStatus};
 use crate::store::{ready_for_kind, StateStore};
@@ -84,6 +84,19 @@ impl<'a> Scheduler<'a> {
                 && (status != TaskStatus::Verified || t.pass_rev.is_none())
                 && t.depends_on.iter().all(|dep| done.contains(dep))
         });
+        if status == TaskStatus::Ready {
+            // Finish a reported candidate before another edit can invalidate it.
+            tasks.sort_unstable_by_key(|t| {
+                let rank = if t.pre_block_status.as_deref() == Some("verification") {
+                    0
+                } else if t.consecutive_failures > 0 || t.review_round > 0 {
+                    1
+                } else {
+                    2
+                };
+                (rank, t.task_id)
+            });
+        }
         Ok(tasks)
     }
 
@@ -186,17 +199,22 @@ impl<'a> Scheduler<'a> {
         epoch: i64,
     ) -> Result<Option<OutboxRecord>> {
         let candidates = self.eligible(run_id, TaskStatus::Ready, Some(ActionKind::WorkerTurn))?;
-        let Some(task) = candidates.into_iter().next() else {
-            return Ok(None);
-        };
-        self.store.schedule_action(
-            run_id,
-            epoch,
-            task.task_id,
-            ActionKind::WorkerTurn,
-            None,
-            Some(json!({"title":task.title})),
-        )
+        for task in candidates {
+            if task.pre_block_status.as_deref() == Some("verification") {
+                return Ok(None);
+            }
+            if let Some(action) = self.store.schedule_action(
+                run_id,
+                epoch,
+                task.task_id,
+                ActionKind::WorkerTurn,
+                None,
+                Some(json!({"title":task.title})),
+            )? {
+                return Ok(Some(action));
+            }
+        }
+        Ok(None)
     }
 }
 
@@ -317,6 +335,25 @@ mod tests {
         assert!(store.list_decisions(ID, true)?.is_empty());
         assert!(format_decision_table(&build_decision_summary(&store, ID)?)
             .contains("Pending decisions: 0"));
+        Ok(())
+    }
+
+    #[test]
+    fn replanning_prioritizes_repairs_but_keeps_dependencies_and_stops() -> Result<()> {
+        let (_tmp, store) = fixture()?;
+        let next = || -> Result<i64> {
+            match Scheduler::new(&store).select(&store.get_run(ID)?)? {
+                Selection::Runnable(task, ActionKind::WorkerTurn, None) => Ok(task.task_id),
+                _ => anyhow::bail!("expected fresh worker action"),
+            }
+        };
+        assert_eq!(next()?, 1);
+        store.record_check_failure(ID, 1, 3, "dependent")?;
+        assert_eq!(next()?, 1);
+        for expected in [2, 2, 1] {
+            store.record_check_failure(ID, 1, 2, "compiler")?;
+            assert_eq!(next()?, expected);
+        }
         Ok(())
     }
 

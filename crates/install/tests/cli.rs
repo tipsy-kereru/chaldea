@@ -52,6 +52,7 @@ fn version_help_and_package_root_fallback() {
         "--target",
         "--project",
         "--skills-dir",
+        "--runtime-dir",
         "--check",
         "--project-state-only",
         "atomic no-replace",
@@ -147,10 +148,11 @@ fn cwd_home_target_and_literal_shell_metacharacters() {
         cmd.arg("--project")
             .arg(&project)
             .args(["--target", target]);
-        assert!(run(&mut cmd, 0).contains("PASS: installed 22 skills."));
+        assert!(run(&mut cmd, 0).contains("PASS: installed 23 skills."));
         let skills = cwd.join(format!(".{target}/skills"));
         assert!(skills.join("chal-run/SKILL.md").is_file());
-        assert!(run(cmd.arg("--check"), 0).contains("PASS: 22 skills, LICENSE, and AGENTS match"));
+        assert!(skills.join("chal-persistent/SKILL.md").is_file());
+        assert!(run(cmd.arg("--check"), 0).contains("PASS: 23 skills, LICENSE, and AGENTS match"));
     }
     run(
         command(&cwd).arg("--project").arg(&project).args([

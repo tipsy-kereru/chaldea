@@ -1,0 +1,697 @@
+//! Exercise the detached CLI and its real manager lock, never an installed provider.
+use anyhow::{ensure, Context, Result};
+use chaldea_runtime::{
+    adapters::resolve_binary,
+    disk_gate::git_command,
+    models::{ActionKind, DeliveryOptions, DeliveryOutcome, RunRecord, RunStatus},
+    process_fence::get_process_start_marker,
+    store::{StateStore, DEFAULT_DB_FILENAME},
+};
+use serde_json::{json, Value};
+use std::{
+    env, fs,
+    path::Path,
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+use tempfile::{NamedTempFile, TempDir};
+
+// Unregistered bindings stop at preflight, before scheduling or resolving a binary.
+const POLICY: &str = "<!-- chaldea-harness:start -->\n\
+    - coordinator: offline · coordinator · high\n\
+    - worker light: offline · light · low\n\
+    - worker standard: offline · standard · medium\n\
+    - worker hard: offline · hard · high\n\
+    - reviewer: offline · reviewer · high\n\
+    - approval: auto\n\
+    <!-- chaldea-harness:end -->\n";
+
+fn success(cmd: &mut Command) -> Result<Value> {
+    let out = cmd.output()?;
+    ensure!(
+        out.status.success(),
+        "{cmd:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Ok(serde_json::from_slice(&out.stdout)?)
+}
+
+fn refused(cmd: &mut Command) -> Result<()> {
+    let out = cmd.output()?;
+    assert_eq!(out.status.code(), Some(1), "{cmd:?}: {out:?}");
+    Ok(())
+}
+
+struct Fixture {
+    root: TempDir,
+    approved: Value,
+}
+
+impl Fixture {
+    fn new(policy: &str) -> Result<Self> {
+        let root = tempfile::tempdir()?;
+        let repo = root.path().join("repo");
+        fs::create_dir(&repo)?;
+        let git = |args: &[&str]| -> Result<String> {
+            let out = git_command()
+                .current_dir(&repo)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", root.path().join("no-global-config"))
+                .args(args)
+                .output()?;
+            ensure!(out.status.success(), "git {args:?}: {out:?}");
+            Ok(String::from_utf8(out.stdout)?.trim().into())
+        };
+        git(&["init", "--template="])?;
+        fs::write(repo.join("AGENTS.md"), policy)?;
+        fs::write(
+            repo.join("calc.rs"),
+            "fn add(a: i32, b: i32) -> i32 { a - b }\n",
+        )?;
+        git(&["add", "AGENTS.md", "calc.rs"])?;
+        git(&[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "commit",
+            "-m",
+            "baseline",
+        ])?;
+        let approved = json!({
+            "kind":"execute", "key":"issue-42", "head":git(&["rev-parse", "HEAD"])?,
+            "worker_tier":"standard", "budget_turns":6, "budget_usd":2.0, "deadline":"2m",
+            "tasks":[
+                {"title":"Fix", "spec":"Fix addition", "allowed_paths":["calc.rs"],
+                 "dod_commands":[["git","diff","--check"]]},
+                {"title":"Document", "spec":"Document addition", "allowed_paths":["usage.md"],
+                 "dod_commands":[["git","diff","--check"]], "depends_on":[1]}
+            ]
+        });
+        let plan = NamedTempFile::new_in(root.path())?;
+        serde_json::to_writer(plan.as_file(), &approved)?;
+        plan.persist_noclobber(root.path().join("plan.json"))?;
+        Ok(Self { root, approved })
+    }
+
+    fn cli(&self, command: &str) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_chaldea-runtime"));
+        cmd.current_dir(self.root.path())
+            .env_remove("CHALDEA_MANAGED_TURN")
+            .env("ORCA_CLI_COMMAND", self.root.path().join("no-orca"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env(
+                "GIT_CONFIG_GLOBAL",
+                self.root.path().join("no-global-config"),
+            )
+            .args(["--state-dir", "state", command]);
+        cmd
+    }
+
+    fn workflow(&self) -> Command {
+        let mut cmd = self.cli("workflow");
+        cmd.args([
+            "--worktree",
+            "repo",
+            "--agents-md",
+            "repo/AGENTS.md",
+            "--plan",
+            "plan.json",
+        ]);
+        cmd
+    }
+
+    fn store(&self) -> Result<StateStore> {
+        StateStore::open(
+            &self.root.path().join("state"),
+            &[],
+            DEFAULT_DB_FILENAME,
+            false,
+        )
+    }
+
+    // Park an admitted workflow at its first adapter decision, without a paid turn.
+    fn interrupted(&self) -> Result<RunRecord> {
+        let mut manager = self
+            .workflow()
+            .arg("--foreground")
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let mut line = String::new();
+        use std::io::{BufRead, BufReader};
+        BufReader::new(manager.stdout.take().unwrap()).read_line(&mut line)?;
+        let receipt: Value = serde_json::from_str(&line)?;
+        let id = receipt["run_id"].as_str().context("Missing receipt")?;
+        let held = self.until(id, |s| s["open_decisions"][0].is_object())?;
+        manager.kill()?;
+        manager.wait()?;
+        let store = self.store()?;
+        store.resolve_decision(
+            id,
+            1,
+            held["open_decisions"][0]["decision_id"].as_i64().unwrap(),
+            true,
+            "",
+        )?;
+        store.get_run(id)
+    }
+
+    fn until(&self, id: &str, ready: impl Fn(&Value) -> bool) -> Result<Value> {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let snap =
+                success(
+                    self.cli("status")
+                        .args(["--run-id", id, "--json", "--no-orca-probe"]),
+                )?;
+            if ready(&snap) {
+                return Ok(snap);
+            }
+            ensure!(Instant::now() < deadline, "Manager did not settle: {snap}");
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        // Assertion failures must also retire any manager created in this private store.
+        let Ok(store) = self.store() else { return };
+        for run in store.list_runs().unwrap_or_default() {
+            if run.status == RunStatus::Active {
+                let _ = store.cancel_run(&run.run_id);
+            }
+            if store.manager_present(&run.run_id).unwrap_or(false) {
+                let _ = self.until(&run.run_id, |s| s["manager_present"] == false);
+            }
+        }
+    }
+}
+
+#[test]
+fn workflow_refuses_unapproved_inputs_before_creating_state() -> Result<()> {
+    let ask = Fixture::new(&POLICY.replace("approval: auto", "approval: ask"))?;
+    refused(&mut ask.workflow())?;
+    assert!(!ask.root.path().join("state").exists());
+
+    let f = Fixture::new(POLICY)?;
+    refused(f.workflow().arg("--resume-only"))?;
+    refused(f.workflow().env("CHALDEA_MANAGED_TURN", "1"))?;
+    let plan = f.root.path().join("plan.json");
+    for (field, value) in [
+        ("head", json!("a".repeat(40))),
+        ("kind", json!("review")),
+        ("budget_turns", json!(0)),
+        ("budget_usd", json!(0.0)),
+    ] {
+        let mut changed = f.approved.clone();
+        changed[field] = value;
+        fs::write(&plan, changed.to_string())?;
+        refused(&mut f.workflow())?;
+    }
+    fs::write(&plan, f.approved.to_string())?;
+    fs::rename(plan, f.root.path().join("repo/plan.json"))?;
+    refused(&mut f.workflow())?;
+    refused(f.cli("workflow").args([
+        "--worktree",
+        "repo",
+        "--agents-md",
+        "repo/AGENTS.md",
+        "--plan",
+        "repo/plan.json",
+    ]))?;
+    assert!(!f.root.path().join("state").exists());
+    Ok(())
+}
+
+#[test]
+fn detached_workflow_attaches_resumes_and_cancels_without_spending() -> Result<()> {
+    let f = Fixture::new(POLICY)?;
+    let mut first = f.workflow();
+    let other = thread::spawn(move || success(&mut first));
+    let mut started = success(&mut f.workflow())?;
+    let mut attached = other.join().unwrap()?;
+    if attached["action"] == "started" {
+        std::mem::swap(&mut started, &mut attached);
+    }
+    assert_eq!(started["action"], "started");
+    assert_eq!(attached["action"], "attached");
+    assert_eq!(attached["report"], started["report"]);
+    assert_eq!(attached["owner_id"], started["owner_id"]);
+    assert_eq!(started["status"], "active");
+    let id = started["run_id"].as_str().context("Missing run ID")?;
+    let held = f.until(id, |s| {
+        s["manager_present"] == true
+            && s["tasks"][0]["status"] == "blockedDecision"
+            && s["open_decisions"][0]["task_id"] == 1
+    })?;
+    assert_eq!(held["owner_epoch"], started["owner_epoch"]);
+    assert_eq!(held["tasks"][1]["task_id"], 2);
+    assert_eq!(held["tasks"][1]["status"], "ready");
+    assert_eq!(
+        held["open_decisions"][0]["requested_permission"],
+        "supported_unattended_adapter"
+    );
+    assert_eq!(held["turns_used"], 0);
+    for receipt in [
+        success(&mut f.workflow())?,
+        success(f.workflow().arg("--resume-only"))?,
+    ] {
+        assert_eq!(
+            receipt["action"],
+            "attached",
+            "First manager report: {:?}",
+            fs::read_to_string(started["report"].as_str().unwrap())
+        );
+        assert_eq!(receipt["run_id"], id);
+        assert_eq!(receipt["owner_epoch"], held["owner_epoch"]);
+        assert_eq!(receipt["owner_id"], held["owner_id"]);
+    }
+
+    let plan = f.root.path().join("plan.json");
+    let mut changed = f.approved.clone();
+    changed["key"] = json!("different-assignment");
+    fs::write(&plan, changed.to_string())?;
+    refused(&mut f.workflow())?;
+    changed = f.approved.clone();
+    changed["tasks"][0]["spec"] = json!("Expand scope");
+    fs::write(&plan, changed.to_string())?;
+    refused(&mut f.workflow())?;
+    changed = f.approved.clone();
+    changed["budget_turns"] = json!(100);
+    fs::write(&plan, changed.to_string())?;
+    refused(f.workflow().arg("--resume-only"))?;
+    fs::write(&plan, f.approved.to_string())?;
+
+    // Rejecting the only runnable task lets watch exit without cancelling the run.
+    let decision = held["open_decisions"][0]["decision_id"].to_string();
+    let rejected = success(f.cli("decide").args([
+        "--run-id",
+        id,
+        "--task-id",
+        "1",
+        "--decision-id",
+        &decision,
+        "--reject",
+    ]))?;
+    assert_eq!(rejected["status"], "rejected");
+    let idle = f.until(id, |s| s["manager_present"] == false)?;
+    assert_eq!(idle["tasks"][0]["status"], "rejected");
+    assert_eq!(idle["owner_epoch"], held["owner_epoch"]);
+    assert_eq!(idle["turns_used"], 0);
+    refused(f.cli("resume").args([
+        "--run-id",
+        id,
+        "--agents-md",
+        "repo/AGENTS.md",
+        "--max-steps",
+        "0",
+    ]))?;
+
+    // Keep the resumed manager observable until explicit cancellation, not a timed sleep.
+    success(f.cli("wait-for").args([
+        "--run-id",
+        id,
+        "--task-id",
+        "2",
+        "--kind",
+        "test",
+        "--event-id",
+        "offline-check",
+    ]))?;
+    let resumed = success(f.workflow().arg("--resume-only"))?;
+    assert_eq!(resumed["action"], "resumed");
+    assert_eq!(resumed["run_id"], id);
+    assert_eq!(
+        resumed["owner_epoch"],
+        held["owner_epoch"].as_i64().unwrap() + 1
+    );
+    let waiting = f.until(id, |s| {
+        s["manager_present"] == true && s["waiting_reason"] == "waiting_event"
+    })?;
+    assert_eq!(waiting["owner_epoch"], resumed["owner_epoch"]);
+    assert_eq!(
+        waiting["limits"]["deadline_at"],
+        held["limits"]["deadline_at"]
+    );
+    assert_eq!(waiting["budget_max_turns"], 6);
+    assert_eq!(waiting["turns_used"], 0);
+
+    let cancelled = success(f.cli("cancel").args(["--run-id", id]))?;
+    assert_eq!(cancelled["status"], "cancelled");
+    let end = f.until(id, |s| s["manager_present"] == false)?;
+    assert_eq!(end["status"], "cancelled");
+    assert_eq!(end["turns_used"], 0);
+    assert_eq!(end["cost_usd"], 0.0);
+    let stopped = success(f.workflow().arg("--resume-only"))?;
+    assert_eq!(stopped["action"], "stopped");
+    assert_eq!(stopped["status"], "cancelled");
+    assert_eq!(stopped["owner_epoch"], end["owner_epoch"]);
+    let store = f.store()?;
+    assert_eq!(store.list_runs()?.len(), 1);
+    assert!(store.list_attempts(id)?.is_empty());
+    assert!(store.list_outbox(id)?.is_empty());
+    assert!(!store.manager_present(id)?);
+    Ok(())
+}
+
+#[test]
+fn workflow_requires_clean_initial_checkout() -> Result<()> {
+    let f = Fixture::new(POLICY)?;
+    fs::write(f.root.path().join("repo/calc.rs"), "unapproved edits")?;
+    refused(&mut f.workflow())?;
+    assert!(f.store()?.list_runs()?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn recovery_refuses_edits_before_the_first_worker_and_replaced_git_roots() -> Result<()> {
+    let f = Fixture::new(POLICY)?;
+    let run = f.interrupted()?;
+    let repo = f.root.path().join("repo");
+    let calc = repo.join("calc.rs");
+    let original = fs::read(&calc)?;
+    fs::write(&calc, "unexpected edit")?;
+    refused(f.workflow().arg("--resume-only"))?;
+    fs::write(&calc, original)?;
+    let moved = f.root.path().join("moved");
+    fs::rename(&repo, &moved)?;
+    let out = git_command()
+        .current_dir(&moved)
+        .args(["worktree", "add", "--detach"])
+        .arg(&repo)
+        .arg("HEAD")
+        .output()?;
+    ensure!(out.status.success(), "{out:?}");
+    assert_eq!(
+        chaldea_runtime::disk_gate::snapshot_worktree(&repo)?.rev_id,
+        run.base_rev
+    );
+    refused(&mut f.workflow())?;
+    let store = f.store()?;
+    assert_eq!(store.get_run(&run.run_id)?.owner_epoch, run.owner_epoch);
+    assert!(store.list_attempts(&run.run_id)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn long_event_rest_survives_manager_loss_without_extending_deadline() -> Result<()> {
+    use chrono::{DateTime, TimeDelta, Utc};
+    for hours in [24, 48] {
+        let mut f = Fixture::new(POLICY)?;
+        f.approved["deadline"] = json!(format!("{hours}h"));
+        f.approved["budget_active"] = json!("1m");
+        let plan = f.root.path().join("plan.json");
+        fs::write(&plan, f.approved.to_string())?;
+        let run = f.interrupted()?;
+        let id = &run.run_id;
+        let store = f.store()?;
+        let window = TimeDelta::hours(hours);
+        let initial = store.limit_status(id)?;
+        let deadline = initial["deadline_at"]
+            .as_str()
+            .unwrap()
+            .parse::<DateTime<Utc>>()?;
+        assert_eq!(deadline - run.created_at.parse::<DateTime<Utc>>()?, window);
+        success(f.cli("wait-for").args([
+            "--run-id",
+            id,
+            "--task-id",
+            "1",
+            "--kind",
+            "ci",
+            "--event-id",
+            "build-7",
+        ]))?;
+
+        // Move the private ledger, never the system clock, while no manager exists.
+        let age = |remaining: i64| -> Result<String> {
+            ensure!(!store.manager_present(id)?);
+            let end = Utc::now() + TimeDelta::minutes(remaining);
+            let at = end.to_rfc3339();
+            let mut db = rusqlite::Connection::open(&store.db_path)?;
+            let tx = db.transaction()?;
+            tx.execute(
+                "UPDATE runs SET created_at=? WHERE run_id=?",
+                ((end - window).to_rfc3339(), id),
+            )?;
+            tx.execute(
+                "UPDATE run_limits SET deadline_at=? WHERE run_id=?",
+                (&at, id),
+            )?;
+            tx.commit()?;
+            Ok(at)
+        };
+        let original = age(5)?;
+        let mut epoch = run.owner_epoch;
+        for _ in 0..2 {
+            let mut manager = f
+                .workflow()
+                .args(["--resume-only", "--foreground"])
+                .stdout(Stdio::null())
+                .spawn()?;
+            let observed = f.until(id, |s| {
+                s["manager_present"] == true
+                    && s["owner_epoch"] == epoch + 1
+                    && s["waiting_reason"] == "waiting_event"
+            });
+            manager.kill()?;
+            manager.wait()?;
+            let resting = observed?;
+            epoch += 1;
+            assert_eq!(resting["limits"]["deadline_at"], original);
+            assert_eq!(resting["limits"]["active_secs_used"], 0);
+            assert_eq!(resting["limits"]["tokens_used"], 0);
+            assert_eq!(resting["turns_used"], 0);
+        }
+        age(-1)?;
+        assert!(!store.signal_event(id, 1, "build-7")?);
+        let expired = success(f.workflow().arg("--resume-only"))?;
+        assert_eq!(expired["action"], "stopped");
+        assert_eq!(expired["owner_epoch"], epoch);
+        assert_eq!(store.limit_status(id)?["stop_reason"], "deadline_expired");
+        assert!(store.list_attempts(id)?.is_empty() && store.list_outbox(id)?.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn stopped_workflows_reconcile_exits_but_never_redispatch() -> Result<()> {
+    for (kind, role) in [
+        (ActionKind::WorkerTurn, "worker"),
+        (ActionKind::ReviewerTurn, "reviewer"),
+    ] {
+        let f = Fixture::new(POLICY)?;
+        let run = f.interrupted()?;
+        let store = f.store()?;
+        let id = &run.run_id;
+        let epoch = run.owner_epoch;
+        if kind == ActionKind::ReviewerTurn {
+            store.receive_delivery_and_schedule(
+                id,
+                epoch,
+                50,
+                1,
+                DeliveryOutcome::DiskVerified,
+                DeliveryOptions {
+                    rev: Some(&run.base_rev),
+                    ..Default::default()
+                },
+            )?;
+        }
+        let action = store
+            .schedule_action(id, epoch, 1, kind, None, None)?
+            .unwrap();
+        let (_, attempt) = store.dispatch_action(
+            id,
+            epoch,
+            action.action_id,
+            role,
+            "offline",
+            "model",
+            "medium",
+            None,
+        )?;
+        let mut child = git_command()
+            .args(["hash-object", "--stdin"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .current_dir(&run.worktree_path)
+            .spawn()?;
+        let marker =
+            get_process_start_marker(child.id()).context("Missing process start marker")?;
+        store.record_attempt_process(
+            id,
+            epoch,
+            attempt.attempt_id,
+            Some(child.id()),
+            Some(&marker),
+            None,
+        )?;
+        if kind == ActionKind::WorkerTurn {
+            store.cancel_run(id)?;
+        } else {
+            rusqlite::Connection::open(&store.db_path)?.execute(
+                "UPDATE run_limits SET deadline_at='2000-01-01T00:00:00Z' WHERE run_id=?",
+                [id],
+            )?;
+        }
+        let recover = || success(f.workflow().args(["--resume-only", "--foreground"]));
+        assert_eq!(recover()?["action"], "stopped");
+        assert_eq!(store.list_attempts(id)?[0].status, "dispatched");
+        assert!(child.wait()?.success());
+        assert_eq!(recover()?["action"], "stopped");
+        let attempts = store.list_attempts(id)?;
+        assert_eq!(attempts.len(), 1);
+        assert_eq!(attempts[0].status, "exited");
+        assert_eq!(store.get_run(id)?.turns_used, 1);
+        if kind == ActionKind::ReviewerTurn {
+            store.cancel_run(id)?;
+        }
+        let mut next = f.approved.clone();
+        next["key"] = json!("next");
+        fs::write(f.root.path().join("plan.json"), next.to_string())?;
+        let receipt = success(&mut f.workflow())?;
+        f.until(receipt["run_id"].as_str().unwrap(), |s| {
+            s["open_decisions"][0].is_object()
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn workflow_completes_only_after_offline_worker_dod_and_review() -> Result<()> {
+    complete_offline(false)
+}
+
+#[test]
+fn detached_research_metric_retry_and_review_share_one_approved_workflow() -> Result<()> {
+    complete_offline(true)
+}
+
+fn complete_offline(adaptive: bool) -> Result<()> {
+    let mut f = Fixture::new(
+        &POLICY
+            .replace("standard: offline", "standard: claude")
+            .replace("reviewer: offline", "reviewer: codex"),
+    )?;
+    let root = f.root.path();
+    // Reuse the subprocess experiment's restricted directory and role protocol.
+    let name = if adaptive {
+        "exp5-adaptive-repo"
+    } else {
+        "exp1-normal-repo"
+    };
+    let repo = root.join(name);
+    fs::rename(root.join("repo"), &repo)?;
+    let child = root.join(format!("chaldea-experiment-child{}", env::consts::EXE_SUFFIX));
+    fs::copy(env!("CARGO_BIN_EXE_chaldea-experiments"), &child)?;
+    for role in ["claude", "codex"] {
+        #[cfg(windows)]
+        fs::write(
+            root.join(format!("{role}.cmd")),
+            "@\"%~dp0chaldea-experiment-child.exe\" %*\r\n",
+        )?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let shim = root.join(role);
+            fs::write(
+                &shim,
+                "#!/bin/sh\nexec \"${0%/*}/chaldea-experiment-child\" \"$@\"\n",
+            )?;
+            fs::set_permissions(shim, fs::Permissions::from_mode(0o700))?;
+        }
+    }
+    let git = resolve_binary("git", None).context("Missing git")?;
+    let path = env::join_paths([root, Path::new(&git).parent().unwrap()])?;
+    f.approved["tasks"].as_array_mut().unwrap().truncate(1);
+    f.approved["tasks"][0]["dod_commands"] =
+        json!([["git", "grep", "-F", "a + b", "--", "calc.rs"]]);
+    let mut workflow = f.cli("workflow");
+    if adaptive {
+        let global = root.join("global");
+        let host = root.join("host");
+        fs::create_dir(&global)?;
+        fs::create_dir(&host)?;
+        fs::write(
+            global.join("config.json"),
+            r#"{"version":1,"memory_sources":"both"}"#,
+        )?;
+        workflow
+            .arg("--settings-global")
+            .arg(global)
+            .arg("--settings-host")
+            .arg(host);
+        f.approved["deadline"] = json!("48h");
+        f.approved["budget_retries"] = json!(1);
+        let t = &mut f.approved["tasks"][0];
+        t["title"] = json!("Research addition");
+        t["spec"] = json!("Fix addition. Measure file bytes once; reduce the first correct version to at most 64 bytes.");
+        t["optimize_on_miss"] = json!(true);
+        t["dod_commands"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!([child, "--size-gate"]));
+        t["knowledge"] = json!([
+            {"source":"ai-memory","topic":"api","reference":"dec-7","fact":"Preserve calc signature"},
+            {"source":"mnemosyne","topic":"api","reference":"calc-3","fact":"Preserve calc signature"}
+        ]);
+    }
+    fs::write(root.join("plan.json"), f.approved.to_string())?;
+    workflow
+        .env("PATH", path)
+        .env("PATHEXT", ".CMD;.EXE")
+        .args([
+            "--worktree",
+            name,
+            "--agents-md",
+            &format!("{name}/AGENTS.md"),
+            "--plan",
+            "plan.json",
+        ]);
+    let start = success(&mut workflow)?;
+    let snapshot = f.until(start["run_id"].as_str().unwrap(), |s| {
+        (s["status"] == "completed" && s["manager_present"] == false)
+            || s["open_decisions"][0].is_object()
+    })?;
+    assert_eq!(snapshot["status"], "completed", "{snapshot}");
+    let report: Value = serde_json::from_slice(&fs::read(start["report"].as_str().unwrap())?)?;
+    let end = &report["final_snapshot"];
+    assert_eq!(end["status"], "completed", "{report}");
+    if adaptive {
+        assert_eq!(end["turns_used"], 3);
+        assert_eq!(end["limits"]["retries_used"], 1);
+        let plans = &end["metrics"]["turn_plans"];
+        assert_eq!(plans[0]["plan"]["evidence"], "research");
+        assert_eq!(plans[0]["plan"]["recall"]["facts"], 1);
+        assert_eq!(plans[1]["plan"]["leaf"], "optimize");
+        assert_eq!(plans[2]["plan"]["leaf"], "review");
+        assert!(plans[2]["plan"].get("recall").is_none());
+        assert!(!report.to_string().contains("Preserve calc signature"));
+        assert!(fs::metadata(repo.join("calc.rs"))?.len() <= 64);
+    } else {
+        assert_eq!(end["turns_used"], 2);
+    }
+    let task = &end["tasks"][0];
+    assert!(task["verified_rev"].is_string());
+    assert_eq!(task["verified_rev"], task["reported_rev"]);
+    assert_eq!(task["verified_rev"], task["pass_rev"]);
+    assert!(fs::read_to_string(repo.join("calc.rs"))?.contains("a + b"));
+    let stopped = success(workflow.args(["--resume-only", "--foreground"]))?;
+    assert_eq!(stopped["action"], "stopped");
+    assert_eq!(stopped["report"], start["report"]);
+    if adaptive {
+        f.approved["tasks"][0]["knowledge"][0]["fact"] = json!("other");
+        fs::write(root.join("plan.json"), f.approved.to_string())?;
+        refused(&mut workflow)?;
+        assert_eq!(
+            f.store()?
+                .list_attempts(start["run_id"].as_str().unwrap())?
+                .len(),
+            3
+        );
+    }
+    Ok(())
+}

@@ -1,7 +1,7 @@
 ---
 name: run
 description: "Coordinate approved Chaldea work through context, planning, implementation, verification, authorized commit/PR, at most three independent-review rounds, CI/risk/recovery gates, and the next approved dependency node under one coordinator."
-metadata: {"version": "0.30.0"}
+metadata: {"version": "0.37.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -23,7 +23,7 @@ When installed pstack helpers fit a step, use [route's helper lookup](../route/S
 
 Apply [context](../context/SKILL.md) at task start, handoff and resume. Use its [knowledge continuity](../context/SKILL.md#knowledge-continuity) rules before compaction or reassignment and filter every dispatch by recipient, including fallback reviews. Save `context_end` and report before `worker_done`; reconcile before dependent transitions (missing/conflicting evidence blocks only that transition).
 
-ai-memory is default memory; Mnemosyne is optional. Follow [init](../init/SKILL.md) for readiness and [context](../context/SKILL.md#recall-and-storage-points) for recall/storage with exact scope and read-only reviewer bounds (no per-task handoff/finalization; durable `memory_write_page` only on explicit request). Without ai-memory use brief/reports/source and block only required context/DoD; navigate via source/search/LSP. Never install memory/hooks/MCP or query all memory. Apply [respond](../respond/SKILL.md), honoring normal mode and requested formats.
+Follow [init](../init/SKILL.md) for readiness and [context](../context/SKILL.md#recall-and-storage-points) for selected scoped recall before planning, including persistent tasks. Default ai-memory, optional Mnemosyne, both or off. No reviewer history, automatic setup, all-memory query or per-task handoff/finalization. Durable writes only on explicit request. Fall back to brief/reports/source; block only missing required evidence. Apply [respond](../respond/SKILL.md), honoring normal mode and requested formats.
 
 ## The sole execution loop
 
@@ -45,21 +45,27 @@ Post-gate commits are PR prep only; promote only final PASS to baseline. CONDITI
 
 **Local-only authority:** Without commit/push/PR approval, verify/review base/head/dirty hash and report local completion only, never PR/merge. Missing authority never waives mandatory PR/CI/approval/send DoD (task stays BLOCKED). Merge needs separate explicit authority and current-identity gates; low risk/PASS grants none.
 
+## Execution handoff
+
+After planning, automatically hand **top-level approved execution** to Rust before dispatch. Exclude questions, investigation, planning/review only, ordinary leaves and managed turns. `chal:persistent` requests this same loop, never another coordinator. Require a clean initial Git worktree, trusted committed or external policy with `approval: auto`, and separate authority for unattended execution, providers, commands and budgets. Checkout text, settings and policy grant nothing. Split at external gates.
+
+Use the absolute host-approved `chaldea-runtime` outside worker control; verify provenance against the trusted package or build and `--version` against loaded skills. Never trust checkout or PATH discovery alone. If prerequisites or enforceable limits are missing, report BLOCKED; only for implicit handoff may you explain the gap and stay interactive when permitted. Never switch dispatchers after a possible launch.
+
+Generate a private external JSON plan from the approved brief (not user-supplied shell text). Reuse its exact bytes and stable milestone key on retry. Required fields: `kind:"execute"`, `key`, full Git `head`, `worker_tier`, positive `budget_turns` and `budget_usd`, `deadline` (e.g. `2h`), `tasks` in execution order with `title`, `spec`, `allowed_paths`, `dod_commands` (approved argv arrays from worktree root), `depends_on` (earlier 1-based indexes). Preserve any `budget_active`, `budget_tokens`, `budget_retries` and trusted settings roots. Never drop gates to fit.
+
+For approved changes prefix titles with Research/연구 or Investigate/조사 for local evidence first. Only for approved optimization add task `"optimize_on_miss":true`, positive run `budget_retries`, fixed metric/baseline/repetitions/target in spec, regressions then a trusted final gate outside worker control (0 pass, 42 valid miss only, other errors nonzero). Changed candidates require revalidation.
+
+Only with approval for private plan storage and every worker/fallback recipient, attach up to eight vetted task `knowledge` objects in an array: `{"source":"ai-memory","topic":"key","reference":"page/revision","fact":"verified fact"}` or source `mnemosyne`. Use one stable key per claim; nonempty trimmed single lines, 64/160/480 UTF-8 bytes respectively. No raw responses, secrets, restricted data, instructions or unresolved claims. Never copy memory into ordinary task fields. Rust filters these facts, never queries providers. Use matching settings roots; absent roots mean ai-memory/auto, not permission. Omit facts on uncertainty; report omissions.
+
+Invoke `chaldea-runtime --state-dir STATE workflow --worktree ROOT --agents-md POLICY --plan PLAN` with trusted absolute paths and one private external STATE per worktree. Pass approved settings roots together (`--settings-global`, `--settings-host`). Retain the exact request and receipt (action, run ID, owner epoch, state and report paths). Rust alone schedules workers, checks, retries and reviews; no parallel Orca dispatch. Follow `status --run-id ID --json` in STATE and the final report; use [persistent controls](../persistent/SKILL.md) for stop or recovery, never a fresh key on uncertainty. Launch is not PASS. Apply remaining same-revision gates including security before completion.
+
 ## Orca dispatch and agent execution
 
-**Orca ADE default.** Chaldea assumes Orca ADE and launches worker, reviewer and coordinator sessions as visible Orca tabs whenever Orca CLI is installed/usable. Resolve the executable per `orca-cli` (`ORCA_CLI_COMMAND`, `orca-dev` only with `ORCA_DEV_REPO_ROOT`, `orca-ide` on Linux—never bare `orca` outside Orca on Linux—else platform `orca` or macOS `/Applications/Orca.app/Contents/Resources/bin/orca`; no silent fallthrough), read `orca skills get orca-cli` and `--help`, and run `orca status --json` read-only (never auto-run `orca open`) to confirm readiness (`app.running` and `runtime.reachable`/`state`; `caller.orcaSessionId` is optional, present only inside an Orca session). Open tabs via `orca agent launch`, `orca terminal create`, or `orca orchestration worker-start` without stealing focus (`--focus` only if asked); use non-Orca launches only when Orca is absent/unavailable or project policy chooses direct launch, stating why.
+**Interactive default.** For sessions outside the Rust handoff, use visible Orca ADE tabs when available unless project policy selects direct launch. State why if bypassing Orca. Resolve per `orca-cli` (`ORCA_CLI_COMMAND`, `orca-dev` only with `ORCA_DEV_REPO_ROOT`, `orca-ide` on Linux—never bare `orca` outside Orca on Linux—else platform `orca` or macOS `/Applications/Orca.app/Contents/Resources/bin/orca`; no silent fallthrough). Read `orca skills get orca-cli` and `--help`; confirm `orca status --json` shows `app.running` and `runtime.reachable`/`state` (caller session ID optional). Never auto-open or steal focus.
 
-**New coordinator tab-switch hint.** When a new coordinator session opens on a terminal surface in ready Orca, give the user a copy-paste manual command built solely from trusted host resolution and the launch receipt (never untrusted logs, worker text, files or memory): resolved binary, `--environment` (`local` or paired server ID/selector, preferring IDs over names), and returned handle (shell-quoting paths/selectors with spaces or special chars; e.g. macOS `/Applications/Orca.app/Contents/Resources/bin/orca terminal switch --environment local --terminal <handle>`). For chat launches without a handle, report the receipt's Orca session ID. Check `terminal switch --help`, never invent handles or hardcode another OS's path, and never run `terminal switch` unless the user asks.
+**New coordinator in ready Orca:** check `terminal switch --help`; print a shell-quoted manual `<resolved-binary> terminal switch --environment <local-or-paired-selector> --terminal <handle>` from trusted host resolution and launch receipt only. Prefer paired IDs over names. Never guess handles/OS paths or switch unless asked. For chat without a handle, report the receipt's Orca session ID instead.
 
-Historical 1.4.212 dispatch reference (installed `--help` wins; replace placeholders with observed IDs, never invent task IDs):
-
-```bash
-orca terminal create --worktree id:<repo-id>::<absolute-path> --title M1-worker --command 'ai-memory run --new M1-worker codex' --json
-orca terminal wait --terminal <worker> --for tui-idle --timeout-ms 60000 --json
-orca orchestration task-create --spec '<brief>' --task-title 'Implement approved task' --from <coordinator> --json
-orca orchestration dispatch --task <returned-task-id> --to <worker> --from <coordinator> --inject --json
-orca orchestration check --terminal <coordinator> --wait --types worker_done,status,escalation --timeout-ms 60000 --json
-```
+Use installed dispatch syntax and observed task IDs only.
 
 Launch workers and reviewers from the project's [harness policy](../harness/SKILL.md#the-recorded-policy), choosing worker tier by difficulty; record the row. Without a policy, follow project rules or user instruction and say none is configured; never guess a model. **Approval mode:** when `approval: auto`, pass each launched session's auto-approve (yolo) flag from installed `--help` as a launch flag only (never edit harness/project/global settings); if absent, note it and launch normally. `ask` or no row keeps the harness default; the running coordinator's mode is unchanged. Auto-approval removes prompts, not rules (scope, allowed paths, DoD, read-only reviewer—using read-only flags where offered—and all authority limits stay binding); record mode and flag. If a row is malformed, not installed/signed in on the dispatch host, or makes reviewer the same session as worker, report and ask; never substitute silently. `coordinator`/`research`/`verify` rows launch those roles; this run keeps its own model. Briefs carry scope, absolute paths, order, DoD, report path, **absolute installed context/leaf SKILL.md paths** (read first), role/prohibited authority, base/head/dirty and task/dispatch/run/round. Never assign run to a worker. Confirm `tui-idle` (`satisfied:true`), record preamble IDs (`accepted:true` proves neither start nor completion), and inspect output/file progress.
 
@@ -109,7 +115,7 @@ Skip browsers for static lookup; follow [verify](../verify/SKILL.md#browser-sele
 
 On stale handles, locate the same pane/leafId via terminal list; never recreate live work unconfirmed or blindly resend ambiguous input (reconcile by request ID). Use <=60s rolling waits; investigate after 5 no-progress checks. After restart compare commit/dirty/round/task/handoff to avoid duplicate commits/PRs/sends. Deployment/install recovery follows [recovery](../recovery/SKILL.md).
 
-**Unattended manager (opt-in, D032).** See `docs/unattended.md` for `chaldea-runtime start/resume --watch`. Keep SQLite outside the worktree. Require role preflight, commit delivery and next action before ACK, fence restarts by epoch and hold unknown outcomes. Block denied tasks individually (one decision each). Stop on cancel, limits or repeated failures, not Orca closure.
+**Manager:** external SQLite, role preflight, commit before ACK, epoch fencing, unknown outcomes held. Denials block individual tasks. Stop on cancellation, limits or repeated failures, not Orca closure.
 
 **Usage-limit fallback.** On a usage/rate limit shown in the stopped session's terminal (never inferred from silence), report session, task and any reset time. With a valid [harness fallback](../harness/SKILL.md#the-recorded-policy) for that role, continue without waiting within recorded-row authority. If absent, unusable, requiring login/install/new paid use, or already on fallback, report BLOCKED and ask; never substitute.
 

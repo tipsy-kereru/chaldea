@@ -24,7 +24,8 @@ struct Options {
     version: String,
     project: PathBuf,
     skills: Option<PathBuf>,
-    legacy_python: Option<fsops::RetirementDir>,
+    legacy_python: Option<fsops::PinnedDir>,
+    runtime: Option<fsops::PinnedDir>,
     check: bool,
 }
 
@@ -47,6 +48,8 @@ impl Options {
             .arg(Arg::new("project").long("project").value_parser(OsStringValueParser::new()).default_value(".").help("Existing target project directory"))
             .arg(Arg::new("target").long("target").value_parser(["agents", "claude"]).default_value("agents"))
             .arg(Arg::new("skills-dir").long("skills-dir").value_parser(OsStringValueParser::new()).help("Override the target skill root"))
+            .arg(Arg::new("runtime-dir").long("runtime-dir").value_name("ABS").value_parser(OsStringValueParser::new())
+                .conflicts_with("project-state-only").help("Install the packaged runtime in a separate, existing trusted absolute directory"))
             .arg(Arg::new("legacy-python-root").long("legacy-python-root").value_parser(OsStringValueParser::new())
                 .conflicts_with("project-state-only").help("Back up and retire verified scripts in this separate, stopped Chaldea v0.12.0 Python package"))
             .arg(Arg::new("check").long("check").action(ArgAction::SetTrue).help("Read-only installation comparison"))
@@ -94,7 +97,22 @@ impl Options {
                         .any(|c| c == std::path::Component::ParentDir),
                     "Use a retired package path without '..' components"
                 );
-                fsops::RetirementDir::pin(&absolute(Path::new(value))?)
+                fsops::PinnedDir::pin(&absolute(Path::new(value))?)
+            })
+            .transpose()?;
+        let runtime = args
+            .get_one::<OsString>("runtime-dir")
+            .map(|value| {
+                let path = Path::new(value);
+                ensure!(
+                    path.is_absolute()
+                        && !path
+                            .components()
+                            .any(|c| c == std::path::Component::ParentDir),
+                    "--runtime-dir requires an absolute path without '..' components"
+                );
+                fsops::PinnedDir::pin(&absolute(path)?)
+                    .with_context(|| format!("Invalid runtime directory: {}", path.display()))
             })
             .transpose()?;
         Ok(Self {
@@ -103,28 +121,48 @@ impl Options {
             project,
             skills,
             legacy_python,
+            runtime,
             check: args.get_flag("check"),
         })
+    }
+
+    fn pinned_dirs(&self) -> impl Iterator<Item = &fsops::PinnedDir> {
+        self.legacy_python.iter().chain(&self.runtime)
+    }
+
+    fn check_pins(&self) -> Result<()> {
+        self.pinned_dirs().try_for_each(fsops::PinnedDir::check)
     }
 
     fn plan(&self) -> Result<Plan> {
         inspect(&self.package.join("VERSION"))?;
         let mut files = package::plan_files(self)?;
         let migration = Migration::plan(&self.project, self.skills.as_deref())?;
-        if let Some(pinned) = &self.legacy_python {
-            let root = &pinned.path;
+        let separate = |root: &Path, other: &Path| -> Result<()> {
+            ensure!(
+                !fsops::contains_directory(root, other)? && !fsops::contains_directory(other, root)?,
+                "Installation directories must be separate: {} and {}",
+                root.display(),
+                other.display()
+            );
+            Ok(())
+        };
+        for pinned in self.pinned_dirs() {
             pinned.check()?;
             for other in [&self.package, &self.project, self.skills.as_ref().unwrap()] {
-                ensure!(
-                    !fsops::contains_directory(root, other)?
-                        && !fsops::contains_directory(other, root)?,
-                    "Retired Python package must be separate from source, project and skills: {}",
-                    root.display()
-                );
+                separate(&pinned.path, other)?;
             }
-            package::plan_python_cleanup(pinned, &self.version, &mut files)?;
-            pinned.check()?;
         }
+        if let Some(runtime) = &self.runtime {
+            if let Some(legacy) = &self.legacy_python {
+                separate(&runtime.path, &legacy.path)?;
+            }
+            package::plan_runtime(self, &runtime.path, &mut files)?;
+        }
+        if let Some(pinned) = &self.legacy_python {
+            package::plan_python_cleanup(pinned, &self.version, &mut files)?;
+        }
+        self.check_pins()?;
         Ok(Plan { files, migration })
     }
 
@@ -133,7 +171,7 @@ impl Options {
         let mut locks = Vec::new();
         for root in std::iter::once(&self.project)
             .chain(self.skills.as_ref())
-            .chain(self.legacy_python.as_ref().map(|d| &d.path))
+            .chain(self.pinned_dirs().map(|d| &d.path))
         {
             for name in LOCKS {
                 let lock = root.join(name);
@@ -170,11 +208,10 @@ impl Options {
             }
             for lock in &locks {
                 inspect(lock)?;
-                let retired = self
-                    .legacy_python
-                    .as_ref()
-                    .filter(|root| lock.parent() == Some(root.path.as_path()));
-                let acquired = match retired {
+                let pinned = self
+                    .pinned_dirs()
+                    .find(|root| lock.parent() == Some(root.path.as_path()));
+                let acquired = match pinned {
                     Some(root) => root.lock(lock, true),
                     None => fs::create_dir(lock),
                 };
@@ -187,24 +224,22 @@ impl Options {
                     }
                     return Err(e.into());
                 }
-                held.push((lock, retired));
+                held.push((lock, pinned));
             }
             // All plans used for writes are rebuilt with the project and shared-root locks held.
             let plan = self.plan()?;
             #[cfg(test)]
             tests::inject(tests::Event::LockedPlan)?;
-            if let Some(root) = &self.legacy_python {
-                root.check()?;
-            }
+            self.check_pins()?;
             if plan.is_empty() {
                 return Ok(false);
             }
-            plan.apply(out, err, self.legacy_python.as_ref())?;
+            plan.apply(out, err, self)?;
             Ok(true)
         })();
         let mut failures = Vec::new();
-        for (lock, retired) in held.into_iter().rev() {
-            let release = match retired {
+        for (lock, pinned) in held.into_iter().rev() {
+            let release = match pinned {
                 Some(root) => root.lock(lock, false).map_err(anyhow::Error::from),
                 None => inspect(lock).and_then(|_| Ok(fs::remove_dir(lock)?)),
             };
@@ -243,18 +278,27 @@ struct Change {
     path: PathBuf,
     old: Option<Vec<u8>>,
     new: Option<Vec<u8>>,
-    retired_parent: Option<fsops::RetirementDir>,
+    install_mode: Option<Permissions>,
+    retired_parent: Option<fsops::PinnedDir>,
 }
 
 impl Change {
-    fn apply(&self, stamp: &str, out: &mut dyn Write) -> Result<Option<Permissions>> {
+    fn apply(
+        &self,
+        stamp: &str,
+        out: &mut dyn Write,
+        pinned: Option<&fsops::PinnedDir>,
+    ) -> Result<Option<Permissions>> {
+        if let Some(root) = pinned {
+            root.check()?;
+        }
         let path = &self.path;
         let local;
         let retirement = if let Some(parent) = self.retired_parent.as_ref() {
             parent.check()?;
             Some(parent)
         } else if self.new.is_none() {
-            local = fsops::RetirementDir::pin(path.parent().unwrap())?;
+            local = fsops::PinnedDir::pin(path.parent().unwrap())?;
             Some(&local)
         } else {
             None
@@ -264,7 +308,7 @@ impl Change {
             "File changed after preflight: {}",
             path.display()
         );
-        if self.old.is_none() {
+        if self.old.is_none() && pinned.is_none() {
             fs::create_dir_all(path.parent().unwrap())?;
         }
         let mode = if let Some(bytes) = &self.old {
@@ -324,7 +368,8 @@ impl Change {
                 path,
                 self.old.as_deref(),
                 self.new.as_deref(),
-                mode.as_ref()
+                self.install_mode.as_ref().or(mode.as_ref()),
+                pinned
             )?,
             "File changed after preflight: {}",
             path.display()
@@ -332,7 +377,12 @@ impl Change {
         Ok(mode)
     }
 
-    fn rollback(&self, mode: Option<&Permissions>, err: &mut dyn Write) -> Result<()> {
+    fn rollback(
+        &self,
+        mode: Option<&Permissions>,
+        err: &mut dyn Write,
+        pinned: Option<&fsops::PinnedDir>,
+    ) -> Result<()> {
         if let Some(parent) = &self.retired_parent {
             return parent.restore(
                 &self.path,
@@ -341,7 +391,13 @@ impl Change {
                 SystemTime::now(),
             );
         }
-        if !update_if_unchanged(&self.path, self.new.as_deref(), self.old.as_deref(), mode)? {
+        if !update_if_unchanged(
+            &self.path,
+            self.new.as_deref(),
+            self.old.as_deref(),
+            mode,
+            pinned,
+        )? {
             writeln!(
                 err,
                 "ROLLBACK_SKIPPED: concurrent change: {}",
@@ -393,12 +449,7 @@ impl Plan {
         Ok(0)
     }
 
-    fn apply(
-        &self,
-        out: &mut dyn Write,
-        err: &mut dyn Write,
-        root: Option<&fsops::RetirementDir>,
-    ) -> Result<()> {
+    fn apply(&self, out: &mut dyn Write, err: &mut dyn Write, options: &Options) -> Result<()> {
         if let Some(migration) = &self.migration {
             migration.apply()?;
         }
@@ -416,13 +467,17 @@ impl Plan {
             let now = DateTime::<Utc>::from(SystemTime::now());
             let stamp = now.format("%Y%m%dT%H%M%S.%6fZ").to_string();
             for change in &self.files {
-                if let (Some(root), Some(_)) = (root, &change.retired_parent) {
+                if let (Some(root), Some(_)) = (&options.legacy_python, &change.retired_parent) {
                     root.check()?;
                 }
+                let runtime = options
+                    .runtime
+                    .as_ref()
+                    .filter(|dir| change.path.parent() == Some(dir.path.as_path()));
                 let mode = change
-                    .apply(&stamp, out)
+                    .apply(&stamp, out, runtime)
                     .with_context(|| change.path.display().to_string())?;
-                written.push((change, mode));
+                written.push((change, mode, runtime));
                 #[cfg(test)]
                 if change.retired_parent.is_some() {
                     tests::inject(tests::Event::AfterRetirement)?;
@@ -434,14 +489,11 @@ impl Plan {
                 };
                 writeln!(out, "{status}: {}", change.path.display())?;
             }
-            if let Some(root) = root {
-                root.check()?;
-            }
-            Ok(())
+            options.check_pins()
         })();
         if result.is_err() {
-            for (change, mode) in written.into_iter().rev() {
-                if let Err(e) = change.rollback(mode.as_ref(), err) {
+            for (change, mode, runtime) in written.into_iter().rev() {
+                if let Err(e) = change.rollback(mode.as_ref(), err, runtime) {
                     let _ = writeln!(err, "ROLLBACK_FAILED: {}: {e:#}", change.path.display());
                 }
             }

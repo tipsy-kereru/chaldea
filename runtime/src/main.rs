@@ -1,4 +1,5 @@
-//! Command-line interface for the optional single-host unattended run manager.
+//! Command-line interface for the single-host Chaldea run manager.
+mod workflow;
 use anyhow::{ensure, Context, Result};
 use chaldea_runtime::adapters::{
     parse_harness_policy, probe_agy_capabilities, probe_claude_capabilities,
@@ -30,7 +31,8 @@ use uuid::Uuid;
 #[derive(Parser)]
 #[command(
     name = "chaldea-runtime",
-    about = "Optional single-host unattended run manager for Chaldea (Issue #9 / D032)"
+    version,
+    about = "Single-host workflow and unattended run manager for Chaldea"
 )]
 struct Cli {
     /// External state directory (must reside outside the repository/worktree)
@@ -78,6 +80,8 @@ fn duration_seconds(value: &str) -> Result<i64, &'static str> {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Hand off a top-level execution plan to a detached supervisor, or rejoin it
+    Workflow(workflow::Options),
     /// Persist an approved run and optionally watch it
     Start {
         #[arg(long)]
@@ -359,6 +363,14 @@ impl ManagerOptions {
         base_rev: &str,
     ) -> Result<UnattendedSupervisor<'a>> {
         let policy = load_baseline_policy(agents_md, worktree, base_rev, &self.worker_tier)?;
+        self.with_policy(store, policy)
+    }
+
+    fn with_policy<'a>(
+        &self,
+        store: &'a StateStore,
+        policy: RuntimePolicy,
+    ) -> Result<UnattendedSupervisor<'a>> {
         let interval = Duration::try_from_secs_f64(self.stability_seconds)?;
         let mut adapters: HashMap<String, Box<dyn HarnessAdapter>> = HashMap::new();
         adapters.insert(
@@ -454,7 +466,16 @@ fn print_status(store: &StateStore, run_id: &str, snap: &Value) -> Result<()> {
 fn main() -> Result<ExitCode> {
     let cli = Cli::parse();
     let state_dir = cli.state_dir.unwrap_or_else(default_state_dir);
-    // Only start may create a database. Every other run command must recheck isolation first.
+    if matches!(
+        &cli.command,
+        Command::Start { .. } | Command::Resume { .. } | Command::Workflow(_)
+    ) {
+        ensure!(
+            std::env::var_os("CHALDEA_MANAGED_TURN").is_none(),
+            "A managed turn cannot start or resume another manager"
+        );
+    }
+    // Existing-run commands recheck isolation before acting.
     let existing = |id: &str| -> Result<(StateStore, RunRecord)> {
         let store = StateStore::open(&state_dir, &[], DEFAULT_DB_FILENAME, false)?;
         let run = store.validate_run_isolation(id, &[])?;
@@ -463,6 +484,7 @@ fn main() -> Result<ExitCode> {
     // Keep the manager lock through reconciliation, dispatch and final output.
     let _manager_lock;
     let output = match cli.command {
+        Command::Workflow(options) => return workflow::launch(options, &state_dir),
         Command::Preflight {
             worktree,
             harness,
@@ -526,6 +548,7 @@ fn main() -> Result<ExitCode> {
                 worktree.display()
             );
             let store = StateStore::new(&state_dir, &forbidden)?;
+            let entry = store.entry_lock(&id)?;
             let supervisor = if let Some(path) = agents_md {
                 _manager_lock = store.manager_lock(&id)?;
                 Some(manager.supervisor(&store, &path, &worktree, &snap.rev_id)?)
@@ -550,6 +573,7 @@ fn main() -> Result<ExitCode> {
                     retries: budget_retries,
                 },
             )?;
+            drop(entry);
             if let Some(supervisor) = supervisor {
                 run_manager(&store, supervisor, &id, &owner, None)?
             } else {
@@ -577,7 +601,8 @@ fn main() -> Result<ExitCode> {
             event_id,
         } => {
             let (store, _) = existing(&run_id)?;
-            _manager_lock = store.manager_lock(&run_id)?;
+            let _entry = store.entry_lock(&run_id)?;
+            let _lease = store.manager_lock(&run_id)?;
             let changed = store.await_event(&run_id, task_id, &kind, &event_id)?;
             json!({"changed": changed})
         }
@@ -638,6 +663,10 @@ fn main() -> Result<ExitCode> {
             manager,
         } => {
             let (store, run) = existing(&run_id)?;
+            ensure!(
+                !store.is_workflow(&run_id)?,
+                "Use workflow --resume-only with the approved plan"
+            );
             _manager_lock = store.manager_lock(&run_id)?;
             let supervisor = manager.supervisor(
                 &store,

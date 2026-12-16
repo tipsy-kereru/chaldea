@@ -7,7 +7,7 @@ mod limits;
 pub use limits::RunLimits;
 mod metrics;
 mod retry;
-pub(crate) use retry::FailureClass;
+pub(crate) use retry::{FailureClass, RetryPlan};
 mod waits;
 use anyhow::{ensure, Context, Result};
 use rusqlite::{
@@ -24,6 +24,12 @@ use std::time::Duration;
 use wait_timeout::ChildExt;
 
 pub const DEFAULT_DB_FILENAME: &str = "chaldea-runtime.sqlite3";
+
+pub struct WorkflowApproval<'a> {
+    pub sha256: &'a str,
+    pub resume_only: bool,
+    pub clean_baseline: bool,
+}
 #[derive(Debug, PartialEq)]
 pub(crate) enum Wake {
     Changed,
@@ -577,6 +583,40 @@ impl StateStore {
         db_filename: &str,
         create_if_missing: bool,
     ) -> Result<Self> {
+        let store = Self::prepare(state_dir, forbidden_roots, db_filename, create_if_missing)?;
+        if create_if_missing {
+            store.initialize()?;
+        }
+        Ok(store)
+    }
+
+    /// Keep WAL sidecars alive across ticks. Otherwise the last short-lived
+    /// connection can delete them while another launcher or status reader opens them.
+    pub fn open_workflow(
+        state_dir: &Path,
+        forbidden_roots: &[&Path],
+        resume_only: bool,
+    ) -> Result<(Self, impl Drop)> {
+        let store = Self::prepare(
+            state_dir,
+            forbidden_roots,
+            DEFAULT_DB_FILENAME,
+            !resume_only,
+        )?;
+        let wal = if resume_only {
+            store.connect()?
+        } else {
+            store.initialize()?
+        };
+        Ok((store, wal))
+    }
+
+    fn prepare(
+        state_dir: &Path,
+        forbidden_roots: &[&Path],
+        db_filename: &str,
+        create_if_missing: bool,
+    ) -> Result<Self> {
         ensure!(
             !db_filename.contains(['/', '\\', '\0'])
                 && Path::new(db_filename).file_name() == Some(db_filename.as_ref())
@@ -589,8 +629,8 @@ impl StateStore {
             db_path: state_dir.join(db_filename),
             state_dir,
         };
-        store.check_paths()?;
         if !create_if_missing {
+            store.check_paths()?;
             ensure!(
                 store.db_path.is_file(),
                 InvariantViolationError(format!(
@@ -601,21 +641,26 @@ impl StateStore {
             return Ok(store);
         }
         fs::create_dir_all(&store.state_dir)?;
-        store.check_paths()?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&store.state_dir, fs::Permissions::from_mode(0o700))?;
-        }
-        store
-            .connect_with_flags(OpenFlags::SQLITE_OPEN_CREATE)?
-            .execute_batch(SCHEMA)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&store.db_path, fs::Permissions::from_mode(0o600))?;
-        }
         Ok(store)
+    }
+
+    fn initialize(&self) -> Result<Connection> {
+        // Two first launches must not race the initial transition to WAL.
+        let _schema = self.entry_lock("schema")?;
+        self.check_paths()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&self.state_dir, fs::Permissions::from_mode(0o700))?;
+        }
+        let conn = self.connect_with_flags(OpenFlags::SQLITE_OPEN_CREATE)?;
+        conn.execute_batch(SCHEMA)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&self.db_path, fs::Permissions::from_mode(0o600))?;
+        }
+        Ok(conn)
     }
 
     fn check_paths(&self) -> Result<()> {
@@ -623,7 +668,7 @@ impl StateStore {
         for suffix in SQLITE_SUFFIXES {
             let path = sqlite_path(&self.db_path, suffix);
             ensure!(
-                !is_link(&path)?,
+                !is_link(&path).with_context(|| format!("Cannot inspect {}", path.display()))?,
                 StatePathSecurityError(format!(
                     "SQLite file must not be a symlink/junction: {}",
                     path.display()
@@ -658,16 +703,31 @@ impl StateStore {
         #[cfg(not(unix))]
         let dir = tempfile::tempdir()?;
         let db = resolve(dir.path())?.join("state");
-        for suffix in ["", "-wal", "-journal"] {
+        // Capture the WAL before the main file. The last manager may checkpoint
+        // and unlink it during observation; never pair a pre-checkpoint DB with no WAL.
+        for suffix in ["-wal", "-journal", ""] {
             let source = sqlite_path(&self.db_path, suffix);
-            if !suffix.is_empty() && !source.try_exists()? {
-                continue;
+            let copy = || -> Result<()> {
+                ensure!(
+                    fs::symlink_metadata(&source)?.is_file(),
+                    StatePathSecurityError(format!(
+                        "Not a regular SQLite file: {}",
+                        source.display()
+                    ))
+                );
+                fs::copy(&source, sqlite_path(&db, suffix))?;
+                Ok(())
+            };
+            if let Err(error) = copy() {
+                if !suffix.is_empty()
+                    && error
+                        .downcast_ref::<std::io::Error>()
+                        .is_some_and(|e| e.kind() == ErrorKind::NotFound)
+                {
+                    continue;
+                }
+                return Err(error);
             }
-            ensure!(
-                source.is_file(),
-                StatePathSecurityError(format!("Not a regular SQLite file: {}", source.display()))
-            );
-            fs::copy(source, sqlite_path(&db, suffix))?;
         }
         let conn = Connection::open_with_flags(
             db,
@@ -786,22 +846,32 @@ impl StateStore {
             .join(format!("manager-{:x}.lock", Sha256::digest(id.as_bytes())))
     }
 
-    // The OS releases this lock on exit. A clock or a quiet model cannot prove death.
-    pub fn manager_lock(&self, id: &str) -> Result<fs::File> {
-        let path = self.manager_path(id);
+    fn open_lock(path: PathBuf) -> Result<fs::File> {
         reject_link_ancestors(&path)?;
-        let file = fs::OpenOptions::new()
+        Ok(fs::OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
-            .open(path)?;
+            .open(path)?)
+    }
+
+    /// Serialize short handoffs only. Never wait for a running manager to exit.
+    pub fn entry_lock(&self, id: &str) -> Result<fs::File> {
+        let file = Self::open_lock(self.manager_path(id).with_extension("entry"))?;
+        file.lock()?;
+        Ok(file)
+    }
+
+    // The OS releases this lock on exit. A clock or a quiet model cannot prove death.
+    pub fn manager_lock(&self, id: &str) -> Result<fs::File> {
+        let file = Self::open_lock(self.manager_path(id))?;
         file.try_lock()
             .context("Cannot claim manager lock; another supervisor may be active")?;
         Ok(file)
     }
 
-    pub(crate) fn manager_present(&self, id: &str) -> Result<bool> {
+    pub fn manager_present(&self, id: &str) -> Result<bool> {
         let path = self.manager_path(id);
         reject_link_ancestors(&path)?;
         let file = match fs::File::open(path) {
@@ -855,6 +925,119 @@ impl StateStore {
         settings: Option<(&Path, &Path)>,
         limits: RunLimits,
     ) -> Result<RunRecord> {
+        self.admit_run(
+            run_id,
+            repo_root,
+            worktree_path,
+            base_rev,
+            tasks,
+            budget_max_turns,
+            budget_max_usd,
+            owner_id,
+            settings,
+            limits,
+            None,
+        )
+        .map(|(run, _)| run)
+    }
+
+    pub fn is_workflow(&self, id: &str) -> Result<bool> {
+        Self::workflow_bound(&self.connect()?, id)
+    }
+
+    fn workflow_bound(conn: &Connection, id: &str) -> Result<bool> {
+        Ok(has_table(conn, "workflow_runs")?
+            && conn
+                .prepare("SELECT 1 FROM workflow_runs WHERE run_id=?")?
+                .exists([id])?)
+    }
+
+    fn worker_started(conn: &Connection, id: &str) -> Result<bool> {
+        Ok(conn
+            .prepare(
+                "SELECT 1 FROM attempts a JOIN outbox_actions o USING(run_id,action_id)
+             WHERE a.run_id=? AND a.role='worker' AND a.pid IS NOT NULL
+             AND a.status IN ('dispatched','exited') AND o.status <> 'failed'",
+            )?
+            .exists([id])?)
+    }
+
+    // Worker edits can change the dirty digest, never the repository or approved commit.
+    fn approved_checkout(conn: &Connection, run: &RunRecord, rev: &str) -> Result<bool> {
+        let tree = Path::new(&run.worktree_path);
+        Ok(
+            rev.split_once(':').map(|p| p.0) == run.base_rev.split_once(':').map(|p| p.0)
+                && validate_state_dir(tree, &[]).is_ok_and(|path| path == tree)
+                && resolve_git_common_root(tree).as_deref() == Some(Path::new(&run.repo_root))
+                && (rev == run.base_rev || Self::worker_started(conn, &run.run_id)?),
+        )
+    }
+
+    pub(crate) fn workflow_baseline_matches(
+        &self,
+        run: &RunRecord,
+        observed: Option<&str>,
+    ) -> Result<bool> {
+        let conn = self.connect()?;
+        if !Self::workflow_bound(&conn, &run.run_id)? {
+            return Ok(true);
+        }
+        if let Some(rev) = observed {
+            return Self::approved_checkout(&conn, run, rev);
+        }
+        let disk = crate::disk_gate::snapshot_worktree(Path::new(&run.worktree_path))?;
+        Ok(disk.git_ok && Self::approved_checkout(&conn, run, &disk.rev_id)?)
+    }
+
+    fn require_candidate(conn: &Connection, run: &RunRecord, expected: &str) -> Result<()> {
+        let disk = crate::disk_gate::snapshot_worktree(Path::new(&run.worktree_path))?;
+        ensure!(
+            disk.git_ok
+                && disk.rev_id == expected
+                && (!Self::workflow_bound(conn, &run.run_id)?
+                    || Self::approved_checkout(conn, run, &disk.rev_id)?),
+            "Worktree, Git root or candidate changed"
+        );
+        Ok(())
+    }
+
+    fn authorize_launch(conn: &Connection, run: &RunRecord, attempt: &AttemptRecord) -> Result<()> {
+        if Self::workflow_bound(conn, &run.run_id)? {
+            let act = action(conn, &run.run_id, attempt.action_id)?;
+            let rev = act.payload["launchRev"]
+                .as_str()
+                .context("Missing workflow launch baseline")?;
+            Self::require_candidate(conn, run, rev)?;
+        }
+        ensure!(
+            launch_allowed(run) && limits::stop(conn, &run.run_id, None)?.is_none(),
+            "Run stopped before launch"
+        );
+        Ok(())
+    }
+
+    pub fn needs_reconciliation(&self, id: &str) -> Result<bool> {
+        Ok(self.connect()?.prepare(
+            "SELECT 1 FROM attempts WHERE run_id=? AND status IN ('reserved','starting','sending','dispatched')"
+        )?.exists([id])?)
+    }
+
+    /// Return (run, created). Compare the approved input and insert its binding under
+    /// the same write lock as tasks, so a duplicate request can never renew a budget.
+    pub fn admit_run(
+        &self,
+        run_id: &str,
+        repo_root: &Path,
+        worktree_path: &Path,
+        base_rev: &str,
+        tasks: &[TaskSpec],
+        budget_max_turns: i64,
+        budget_max_usd: f64,
+        owner_id: &str,
+        settings: Option<(&Path, &Path)>,
+        limits: RunLimits,
+        workflow: Option<WorkflowApproval<'_>>,
+    ) -> Result<(RunRecord, bool)> {
         ensure!(
             !tasks.is_empty(),
             InvariantViolationError("At least one task is required to create a run".into())
@@ -870,12 +1053,45 @@ impl StateStore {
             .map(|(g, h)| settings_roots(g, h, &repo, &worktree))
             .transpose()?;
         self.transaction(|conn| {
+            let tree = worktree.to_str().context("Invalid worktree path")?;
+            if let Some(approval) = &workflow {
+                if let Some(hash) = conn.query_row(
+                    "SELECT approval_sha256 FROM workflow_runs WHERE run_id=?", [run_id],
+                    |r| r.get::<_,String>(0)).optional()? {
+                    let existing = run(conn,run_id)?;
+                    ensure!(hash == approval.sha256 && existing.worktree_path == tree
+                        && Path::new(&existing.repo_root) == repo,
+                        "Workflow repository, plan or policy changed; reconcile the original approval first");
+                    // A pending writer must still be audited, even if its startup changed disk.
+                    ensure!(existing.active_writer_attempt_id.is_some()
+                        || (approval.clean_baseline && existing.base_rev == base_rev)
+                        || Self::worker_started(conn, run_id)?,
+                        "Workflow checkout changed before its first worker");
+                    return Ok((existing,false));
+                }
+                ensure!(!approval.resume_only, "No matching workflow to resume");
+                ensure!(approval.clean_baseline, "New workflows require a clean approved checkout");
+            }
+            // Legacy manual runs can coexist with each other, not with an active workflow.
+            if workflow.is_some() || has_table(conn, "workflow_runs")? {
+                let other: Option<String> = conn.query_row(
+                    "SELECT r.run_id FROM runs r LEFT JOIN workflow_runs w USING(run_id)
+                     WHERE r.worktree_path=? AND (? OR w.run_id IS NOT NULL)
+                     AND r.status IN ('active','budgetExhausted') LIMIT 1",
+                    (tree, workflow.is_some()), |row| row.get(0)).optional()?;
+                if let Some(other) = other {
+                    anyhow::bail!("Worktree already has an unfinished run: {other}; reconcile it first");
+                }
+            }
             let created = conn.query_row("INSERT INTO runs
                 (run_id,repo_root,worktree_path,base_rev,budget_max_turns,budget_max_usd,status,owner_id,lease_heartbeat_at,created_at,updated_at)
                 VALUES (?1,?2,?3,?4,?5,?6,'active',?7,?8,?8,?8) RETURNING *",
                 params![run_id, repo.to_str().context("Invalid repo path")?, worktree.to_str().context("Invalid worktree path")?,
                     base_rev, budget_max_turns, budget_max_usd, owner_id, utc_now()], run_row)?;
             limits::persist(conn,&created,limits)?;
+            if let Some(approval) = workflow {
+                conn.execute("INSERT INTO workflow_runs(run_id,approval_sha256) VALUES (?,?)", (run_id,approval.sha256))?;
+            }
             if let Some((global,host)) = roots {
                 conn.execute("INSERT INTO run_settings(run_id,global_root,host_root) VALUES (?,?,?)",
                     (run_id,global.to_str().context("Invalid global settings path")?,host.to_str().context("Invalid host settings path")?))?;
@@ -887,7 +1103,7 @@ impl StateStore {
                 insert.execute(params![run_id, t.task_id, t.title, t.spec, serde_json::to_string(&t.allowed_paths)?,
                     serde_json::to_string(&t.dod_commands)?, serde_json::to_string(&t.depends_on)?])?;
             }
-            Ok(created)
+            Ok((created,true))
         })
     }
 
@@ -1057,11 +1273,7 @@ impl StateStore {
                     .is_none(),
                 "Worktree occupied before DoD"
             );
-            let disk = crate::disk_gate::snapshot_worktree(Path::new(&run.worktree_path))?;
-            ensure!(
-                disk.git_ok && disk.rev_id == rev,
-                "Worktree changed before DoD"
-            );
+            Self::require_candidate(conn, &run, rev).context("Worktree changed before DoD")?;
             // Commit-independent: even a rollback or dead manager cannot free a live child.
             permit.protect_verification(verification_marker(&self.state_dir, &run))?;
             ensure!(
@@ -1204,12 +1416,21 @@ impl StateStore {
         attempt: &AttemptRecord,
         epoch: i64,
         rev: &str,
+        plan: &crate::strategy::TurnPlan,
     ) -> Result<()> {
         self.mutate(&attempt.run_id, Some(epoch), |conn, _| {
-            conn.execute("UPDATE outbox_actions SET payload_json=json_set(payload_json,'$.launchRev',?1)
+            let updated = conn.execute("UPDATE outbox_actions SET payload_json=json_set(payload_json,'$.launchRev',?1)
                 WHERE run_id=?2 AND attempt_id=?3 AND status='dispatchedUnknown'
                 AND EXISTS (SELECT 1 FROM attempts WHERE run_id=?2 AND attempt_id=?3 AND status='reserved')",
                 (rev,&attempt.run_id,attempt.attempt_id))?;
+            anyhow::ensure!(updated == 1, "expected one reserved dispatch");
+            // Legacy action payloads can contain caller-provided fields. Keep receipts separate.
+            conn.execute_batch("CREATE TABLE IF NOT EXISTS turn_plans(
+                run_id TEXT NOT NULL, attempt_id INTEGER NOT NULL, plan TEXT NOT NULL,
+                PRIMARY KEY(run_id,attempt_id),
+                FOREIGN KEY(run_id,attempt_id) REFERENCES attempts(run_id,attempt_id))")?;
+            conn.execute("INSERT INTO turn_plans VALUES (?,?,?)",
+                (&attempt.run_id,attempt.attempt_id,serde_json::to_string(plan)?))?;
             Ok(())
         })
     }
@@ -1238,11 +1459,7 @@ impl StateStore {
             Ok(())
         })?;
         self.mutate(&attempt.run_id, Some(epoch), |conn, run| {
-            let result = if launch_allowed(&run) && limits::stop(conn,&run.run_id,None)?.is_none() {
-                spawn()
-            } else {
-                Err(anyhow::anyhow!("Run stopped before spawn"))
-            };
+            let result = Self::authorize_launch(conn, &run, attempt).and_then(|_| spawn());
             let (child, pid, marker) = match result {
                 Ok(value) => value,
                 Err(err) => {
@@ -1310,15 +1527,11 @@ impl StateStore {
                 )? == 1,
                 "Stale stdin intent"
             );
-            let written =
-                if launch_allowed(&run) && limits::stop(conn, &run.run_id, None)?.is_none() {
-                    first_write().and_then(|n| {
-                        ensure!(n > 0, "No prompt bytes written");
-                        Ok(n)
-                    })
-                } else {
-                    Err(anyhow::anyhow!("Run stopped at stdin handoff"))
-                };
+            let written = Self::authorize_launch(conn, &run, attempt).and_then(|_| {
+                let n = first_write()?;
+                ensure!(n > 0, "No prompt bytes written");
+                Ok(n)
+            });
             if written.is_err() {
                 conn.execute(
                     "UPDATE attempts SET status='starting' WHERE run_id=? AND attempt_id=?",
@@ -1705,6 +1918,17 @@ impl StateStore {
                 .exists((run_id, task_id))?,
             InvariantViolationError(format!("Unknown task {task_id} in run {run_id}"))
         );
+        if matches!(
+            outcome,
+            DeliveryOutcome::DiskVerified | DeliveryOutcome::ReviewerPass
+        ) && Self::workflow_bound(conn, run_id)?
+        {
+            Self::require_candidate(
+                conn,
+                &run,
+                options.rev.context("Missing workflow candidate")?,
+            )?;
+        }
         let mut fields =
             json!({"epoch":epoch,"deliveryId":delivery_id,"taskId":task_id,"payload":outcome});
         apply_delivery(conn, &run, task_id, outcome, &options, &now, &mut fields)?;
@@ -3386,8 +3610,10 @@ mod tests {
         let (tmp, store) = start(&[spec(1)], 4, 0.0)?;
         Connection::open(&store.db_path)?.execute_batch("PRAGMA journal_mode=DELETE;")?;
         let moved = tmp.path().join("repo/state");
-        fs::rename(&store.state_dir, &moved)?;
+        fs::create_dir(&moved)?;
         let db = moved.join(DEFAULT_DB_FILENAME);
+        // Move just the rollback database, without the external initialization lock.
+        fs::rename(&store.db_path, &db)?;
         let before = fs::read(&db)?;
         let reopened = StateStore::open(&moved, &[], DEFAULT_DB_FILENAME, false)?;
         assert!(reopened

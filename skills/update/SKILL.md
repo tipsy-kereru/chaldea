@@ -1,7 +1,7 @@
 ---
 name: update
 description: "Inspect installed Chaldea versions read-only or upgrade explicitly approved targets from pinned source, comparing versions before same-scope migration and separating portable checks, native discovery, and new-session loading without automatic downgrade."
-metadata: {"version": "0.30.0"}
+metadata: {"version": "0.37.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -9,7 +9,7 @@ metadata: {"version": "0.30.0"}
 
 Invocation: logical `chal:update`; native `/chal:update`; portable `chal-update`. Accept English and Korean requests. Select the user's explicit response language, otherwise the current request's language; preserve machine fields and identifiers.
 
-This skill is not an update daemon, hook, or new CLI. Installed `metadata.version` and the [0.30.0 installation reference](https://github.com/tipsy-kereru/chaldea/blob/v0.30.0/docs/install.md#0-version-pinned-installation-and-upgrades) prove neither the latest release nor publication of v0.30.0. Use actual selected remote-tag/checkout instructions. Approved local development source is not a published release.
+This skill is not an update daemon, hook, or new CLI. Installed `metadata.version` and the [0.37.0 installation reference](https://github.com/tipsy-kereru/chaldea/blob/v0.37.0/docs/install.md#0-version-pinned-installation-and-upgrades) prove neither the latest release nor publication of v0.37.0. Use actual selected remote-tag/checkout instructions. Approved local development source is not a published release.
 
 ## Request and authority
 
@@ -21,7 +21,7 @@ Before changing names or paths, compare the managed AGENTS declaration, all actu
 
 Approval does not include new MCP/hooks/servers, switching plugin/portable mode, global authentication/external settings, provider transfer, or automatic merge. Reuse existing approved SSH/HTTPS GitHub authentication without inspecting/outputting keys/tokens.
 
-At a version check, follow the [optional Ponytail companion check](https://github.com/tipsy-kereru/chaldea/blob/v0.30.0/docs/install.md#ponytail-companion-check) and, for an installed pstack, the [pstack companion check](https://github.com/tipsy-kereru/chaldea/blob/v0.30.0/docs/install.md#pstack-companion-check) (or the same sections in the selected checkout). Reuse unchanged comparisons less than a week old. Report the installed and candidate versions per harness; offer an update only for a confirmed older copy. Neither companion is installed or upgraded on Chaldea authority. Lean is not a companion: a version check reports elan and the stable Lean toolchain against their latest releases, and an approved upgrade also upgrades them with the [Lean toolchain procedure](https://github.com/tipsy-kereru/chaldea/blob/v0.30.0/docs/install.md#6-lean-toolchain) (D022).
+At a version check, follow the [optional Ponytail companion check](https://github.com/tipsy-kereru/chaldea/blob/v0.37.0/docs/install.md#ponytail-companion-check) and, for an installed pstack, the [pstack companion check](https://github.com/tipsy-kereru/chaldea/blob/v0.37.0/docs/install.md#pstack-companion-check) (or the same sections in the selected checkout). Reuse unchanged comparisons less than a week old. Report the installed and candidate versions per harness; offer an update only for a confirmed older copy. Neither companion is installed or upgraded on Chaldea authority. Lean is not a companion: a version check reports elan and the stable Lean toolchain against their latest releases, and an approved upgrade also upgrades them with the [Lean toolchain procedure](https://github.com/tipsy-kereru/chaldea/blob/v0.37.0/docs/install.md#6-lean-toolchain) (D022).
 
 ## 1. Select an actual release
 
@@ -31,7 +31,7 @@ Use an explicitly approved exact tag; otherwise query remote tags read-only:
 git ls-remote --tags --refs git@github.com:tipsy-kereru/chaldea.git
 ```
 
-Among stable `refs/tags/vMAJOR.MINOR.PATCH` names with no unnecessary leading zeros, compare three integer components and choose the greatest SemVer: `v0.30.0 > v0.9.9`, not lexical/date/output order. Exclude `-rc`/`-beta`/`+build` by default; `--refs` omits peeled `^{}` rows. Actual remote tags do not require GitHub Release entries. Never substitute main for the latest release.
+Among stable `refs/tags/vMAJOR.MINOR.PATCH` names with no unnecessary leading zeros, compare three integer components and choose the greatest SemVer: `v0.37.0 > v0.9.9`, not lexical/date/output order. Exclude `-rc`/`-beta`/`+build` by default; `--refs` omits peeled `^{}` rows. Actual remote tags do not require GitHub Release entries. Never substitute main for the latest release.
 
 Network/authentication failure or no tags means unconfirmed. Cached links/old local versions cannot establish latest. An already approved HTTPS URL is acceptable; never bypass SSH host-key verification. Lookup-only requests end with current/candidate/difference/confirmation limits. A lower target is not an automatic upgrade: stop without writing. Explicit downgrade approval and target compatibility/recovery guidance are prerequisites to any separately authorized recovery; do not invent force flags or bypass installer refusal.
 
@@ -43,18 +43,21 @@ For a Rust checkout, prepare the pinned installer before checking it: build with
 
 ```bash
 git clone --branch <selected-tag> --single-branch git@github.com:tipsy-kereru/chaldea.git <unused-checkout>
-# Run subsequent commands with cwd=<unused-checkout>.
+# In the pinned checkout:
 git describe --tags --exact-match
+# For all installer calls switch to the verified matching extracted archive
+# root (required for --runtime-dir), or use the built skills-only checkout.
+bash install.sh --help
 bash install.sh --version
 ```
 
-Compare the selected tag's peeled commit with HEAD; `describe` alone is insufficient when multiple tags share a commit. Confirm VERSION, selected tag, installer version, and every catalog skill's metadata; disagreement blocks writes. Read selected-checkout installation section 0, change record, VERSION, and actual installer/environment contract. Source metadata 0.30.0 does not create an unpublished tag. For an explicitly approved local source, record actual path/revision/dirty identity and apply the same checks without claiming a release. If private web docs cannot be read, use approved local checkout materials.
+Compare the selected tag's peeled commit with HEAD; `describe` alone is insufficient when multiple tags share a commit. Confirm VERSION, selected tag, installer version, and every catalog skill's metadata; disagreement blocks writes. Read selected-checkout installation section 0, change record, VERSION, and actual installer/environment contract. Source metadata 0.37.0 does not create an unpublished tag. For an explicitly approved local source, record actual path/revision/dirty identity and apply the same checks without claiming a release. If private web docs cannot be read, use approved local checkout materials.
 
 ## 3. Upgrade only the selected mode and scope
 
 ### Portable
 
-Read actual installer help; use only supported arguments. From pinned-checkout cwd keep the same project/target/skills-root for all commands:
+Use the same installer cwd as for `--version`, supported arguments and identical project/target/skills-root:
 
 ```bash
 bash install.sh --project <project> --target <agents-or-claude> --skills-dir <actual-skills-root> --check
@@ -71,33 +74,17 @@ bash install.sh --project <project> --target <agents-or-claude> --skills-dir <ac
 
 Check mode is read-only, including migration and lock-file handling. The installer preflights numeric no-downgrade against managed declarations and all owned current/legacy metadata before writes. Missing AGENTS version is not permission to overwrite newer skills.
 
+Only with explicit approval for runtime placement, pass `--runtime-dir ABS` on both checks and apply. Use an existing trusted absolute directory outside worker control, disjoint from source, project, skills and legacy roots. Replacement requires an authorized stop, reconciled work and an external SQLite backup. Use the verified matching platform package's `bin/chaldea-runtime` (`.exe` on Windows). Confirm installed bytes and receipt against that package, then `--version` against loaded skills. No PATH edit, service, startup registration or execution approval.
+
 The Python v0.12.0 installer copied no scripts into portable roots. For an explicitly approved, stopped, separate v0.12.0 package only, include `--legacy-python-root <retired-package>` in all three commands above. Review `LEGACY_MANAGED` paths, require exact ownership hashes and preserve the reported backups. Follow the selected Rust guide's Python retirement procedure; never infer this path or delete Python files by extension.
 
-The installer updates catalog-owned skills/bundled respond LICENSE and managed AGENTS content, with narrowly bounded migration:
-
-- Legacy owned `milestone-loop` → canonical `run`; `i-have-adhd` → `respond`; every `caldea-<canonical-name>` → that canonical skill. `caldea-update` is genuinely legacy and migrates to `chal-update`, not a current portable name. New portable paths are `chal-<name>/SKILL.md`.
-- Recognize owner identifier `caldea-workflow:managed-skill:v1` only as legacy ownership input; write the ownership comment identified by `chaldea:managed-skill:v1`. Recognize one valid legacy AGENTS block only as migration input; regenerate canonical markers/declaration/routes. Old slash commands are not aliases; add no shims.
-- In the approved project root only, migrate a single `.caldea` or `.calidea` regular file/directory to `.chaldea`. Preserve exact original bytes at `<original>-backup`, then `.1`, `.2`, etc. without clobbering. Thus `.caldea` has `.caldea-backup`; `.calidea` has `.calidea-backup`. Both legacy roots, occupied destination, symlinks, or special nodes are preflight conflicts before any writes.
-- Preserve opaque state/user-file contents unchanged; regenerate only managed recorded references. Do not invent `.json`/state-file aliases or recursively replace brand strings, rename source/configuration, or touch unapproved projects/homes.
+Update catalog-owned `chal-<name>/SKILL.md`, bundled respond LICENSE and managed AGENTS markers, version and routes. Apply [init's bounded migration](../init/SKILL.md#bounded-project-state-and-owned-name-migration) only to catalog-listed legacy names and the approved project's single `.caldea` or `.calidea` → `.chaldea`. Preserve original bytes in nonclobbering backups. Reject both legacy roots together, an occupied destination, symlinks or special nodes before writes. No arbitrary rewrites, aliases or shims.
 
 Preserve bytes outside AGENTS markers, other markers, authority/DoD, unmanaged user files, and external integrations. Matching installs preserve bytes and mtimes. Preserve actual backups, rollback on partial failure, shared-root concurrency protection, and interoperable legacy/current locks at the project and selected skill root. Never bypass unowned same-name files/symlinks by deleting, forcing, or inserting owner markers. Path changes require actual discovery and user-approved scope. Record actual backup paths, cwd/exits, recovery results, and remaining differences. Manual restoration covers only the approved change.
 
 ### Native plugin
 
-Read actual harness plugin help/official guidance and the selected tag's manifest; update plugin `chal` (display/product Chaldea) through supported pinned-version procedures in the approved existing plugin scope. Do not use portable installation as native evidence or expand into global/other-project scope. Apply the same version-first, no-downgrade, ownership/conflict/backup protections and only bounded same-approved-project state migration described above; no arbitrary source/config renaming.
-
-If managed AGENTS points to an old plugin path/version, follow [init](../init/SKILL.md)'s native merge rules to update actual native routes/version only, preserving outside bytes and authority. Logical `chal:<name>` resolves to observed plugin-root `skills/<name>/SKILL.md`; native invocation is `/chal:<name>`. Native-only must **not** install portable skills or require portable check. Unobservable source identity/native discovery remains unconfirmed/BLOCKED. Mode switches or a second portable installation are not automatic.
-
-For approved bounded project-state migration, first compare actual plugin metadata and refuse newer/conflicting installations, then use selected-source cwd and the dedicated helper:
-
-```bash
-bash install.sh --project <approved-project> --project-state-only --check
-# Only when needed and approved:
-bash install.sh --project <approved-project> --project-state-only
-bash install.sh --project <approved-project> --project-state-only --check
-```
-
-Read actual help first. This mode checks managed AGENTS declarations and uses exact state backups/rollback plus legacy/current project locks, but never changes AGENTS or resolves/creates a skills/home root. It is not portable installation; omit `--target`/`--skills-dir`, which do not select native destinations here. Its read-only check uses 0=match/no migration, 1=migration drift, 2=conflict. Native metadata inspection and separate precise AGENTS merging remain required; helper success does not establish plugin discovery/loading.
+Follow [init's native procedure](../init/SKILL.md#4-pinned-source-and-agents-initialization) with actual harness help and the pinned manifest. Update `chal` only in its approved existing scope, never via portable install/check. Compare actual plugin metadata first; refuse newer versions and conflicts. Preserve ownership, backups, rollback and project locks. For approved state migration only, use the selected source's `--project-state-only` check → necessary apply → check, without portable or runtime flags. Separately merge only managed AGENTS routes/version using observed plugin paths; preserve outside bytes and authority. Missing identity or discovery remains unconfirmed/BLOCKED.
 
 ## 4. Actual loading and completion
 

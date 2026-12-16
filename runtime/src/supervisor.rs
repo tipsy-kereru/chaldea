@@ -8,6 +8,7 @@ use crate::process_fence::verify_process_exited;
 use crate::resources::{Limits, Permit};
 use crate::scheduler::Scheduler;
 use crate::store::{validate_state_dir, StateStore, MAX_REVIEW_ROUNDS};
+use crate::strategy::TurnPlan;
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -32,14 +33,17 @@ pub struct UnattendedSupervisor<'a> {
     pub adapters: HashMap<String, Box<dyn HarnessAdapter>>,
     policy: RuntimePolicy,
     stability_interval: Duration,
+    metric_tasks: Option<(String, Vec<i64>)>,
+    knowledge: Option<(String, std::collections::BTreeMap<i64, Vec<crate::knowledge::Record>>)>,
 }
 
 // This runtime enforces its own gates. Never present an additional requirement
 // as satisfied just because it was included in a prompt.
-fn preferences(store: &StateStore, run: &RunRecord) -> Result<(String, Option<Limits>)> {
+fn preferences(store: &StateStore, run: &RunRecord) -> Result<(String, Option<Limits>, crate::knowledge::Policy)> {
     let Some((host, mut view)) = store.settings(run)? else {
-        return Ok((String::new(), None));
+        return Ok((String::new(), None, crate::knowledge::Policy::resolve(&Default::default())?));
     };
+    let recall = crate::knowledge::Policy::resolve(&view)?;
     let limits = Limits::take(host, &mut view);
     let mut text = String::new();
     for (key, item) in view {
@@ -56,11 +60,11 @@ fn preferences(store: &StateStore, run: &RunRecord) -> Result<(String, Option<Li
                 ()
             }
             "max_rounds" if item.value == MAX_REVIEW_ROUNDS => (),
-            "browser" | "recall" | "helpers" | "model_provider" => (),
+            "browser" | "recall" | "memory_sources" | "helpers" | "model_provider" => (),
             _ => anyhow::bail!("Unattended runtime cannot enforce {key}"),
         }
     }
-    Ok((text, Some(limits)))
+    Ok((text, Some(limits), recall))
 }
 
 fn terminal(status: &str) -> bool {
@@ -178,7 +182,23 @@ impl<'a> UnattendedSupervisor<'a> {
             adapters,
             policy,
             stability_interval,
+            metric_tasks: None,
+            knowledge: None,
         }
+    }
+
+    /// Rebound from the same fingerprinted workflow plan on every recovery.
+    pub fn bind_metric_tasks(&mut self, run_id: &str, tasks: Vec<i64>) {
+        self.metric_tasks = Some((run_id.into(), tasks));
+    }
+
+    /// Coordinator-approved worker facts from this workflow, never general provider access.
+    pub fn bind_knowledge(
+        &mut self,
+        id: &str,
+        facts: std::collections::BTreeMap<i64, Vec<crate::knowledge::Record>>,
+    ) {
+        self.knowledge = Some((id.to_owned(), facts));
     }
 
     /// Acquire the new lease before reconciling sends. Never infer exit from silence.
@@ -343,7 +363,11 @@ impl<'a> UnattendedSupervisor<'a> {
                         gate.attempt_id = 0;
                         if let Some(note) = failure {
                             notes.push(note);
-                        } else if reported && !scheduler.held_task_ids(run_id)?.contains(&tid) {
+                        } else if reported
+                            && crate::store::launch_allowed(&self.store.get_run(run_id)?)
+                            && self.store.limit_reason(run_id, None)?.is_none()
+                            && !scheduler.held_task_ids(run_id)?.contains(&tid)
+                        {
                             notes.push(gate.verify_and_enqueue_review(root, &after)?);
                         }
                     }
@@ -457,7 +481,16 @@ impl<'a> UnattendedSupervisor<'a> {
             notes.push(gate.retry_verification(root, &disk, stable)?);
             return Ok(true);
         }
-        let (prefs, limits) = preferences(store, run)?;
+        if !store.workflow_baseline_matches(run, None)? {
+            gate.block(
+                "candidate_changed",
+                &run.base_rev,
+                "Workflow checkout changed before preflight",
+            )?;
+            notes.push("Blocked unapproved workflow checkout".into());
+            return Ok(true);
+        }
+        let (prefs, limits, recall) = preferences(store, run)?;
         let permit = match Permit::reserve(limits.as_ref(), role) {
             Err(error) if gate.defer_capacity(&error)? => {
                 notes.push(format!("Task {tid} waiting for host capacity"));
@@ -513,7 +546,8 @@ impl<'a> UnattendedSupervisor<'a> {
         // the baseline and dispatch, attributing its writes to this attempt.
         let reservation = gate.dispatch(action.action_id, binding, || {
             let baseline = snapshot_worktree(root);
-            let (_, fresh) = preferences(store, run)?;
+            let (_, fresh, sources) = preferences(store, run)?;
+            ensure!(sources == recall, "Recall settings changed before launch");
             ensure!(fresh == limits, "Resource limits changed before launch");
             permit.check(fresh.as_ref())?;
             Ok(baseline)
@@ -538,6 +572,17 @@ impl<'a> UnattendedSupervisor<'a> {
                 return Ok(true);
             }
         };
+        // The checkout may change while watch waits for a decision or capacity.
+        if !store.workflow_baseline_matches(run, Some(&before.rev_id))? {
+            store.abort_launch(
+                &attempt,
+                epoch,
+                "candidate_changed",
+                "Workflow checkout differs from its approval",
+            )?;
+            notes.push("Workflow checkout changed before launch".into());
+            return Ok(true);
+        }
         if role == "reviewer" && task.verified_rev.as_ref() != Some(&before.rev_id) {
             store.abort_launch(
                 &attempt,
@@ -548,13 +593,35 @@ impl<'a> UnattendedSupervisor<'a> {
             notes.push("Candidate changed before review; revalidation required".into());
             return Ok(true);
         }
-        store.record_launch_baseline(&attempt, epoch, &before.rev_id)?;
+        let mut plan = TurnPlan::select(&task, role == "reviewer");
+        if role == "worker" && task.consecutive_failures > 0 {
+            let retry = store.retry_plan(&task)?;
+            let approved = self.metric_tasks.as_ref().is_some_and(|(id, tasks)| {
+                id == run_id && tasks.contains(&tid)
+            });
+            let current = task.reported_rev.as_deref() == Some(before.rev_id.as_str());
+            plan.adapt(retry, approved && current);
+            gate.change_approach = plan.fresh_session();
+        }
         let mut assignment = format!(
             "Managed Chaldea turn run-sha256={:x} task={tid} action={} attempt={} epoch={epoch} role={role} round={} candidate={}.\n\
             Replace prior turn guidance.{prefs} Preferences never change this assignment, DoD, independent same-candidate review or permissions. Do not coordinate, spawn agents or change settings.\n",
             Sha256::digest(run_id.as_bytes()), action.action_id, attempt.attempt_id,
             task.review_round + i64::from(role == "reviewer"), before.rev_id
         );
+        plan.instruct(&mut assignment)?;
+        if role == "worker" {
+            let facts = self.knowledge.as_ref()
+                .filter(|(id, _)| id == run_id)
+                .and_then(|(_, records)| records.get(&tid))
+                .map(Vec::as_slice).unwrap_or_default();
+            // A resumed model session can retain earlier sources after a policy change.
+            gate.change_approach |= !facts.is_empty();
+            plan.recall = Some(crate::knowledge::append(
+                recall, plan.needs_evidence(), facts, &mut assignment,
+            )?);
+        }
+        store.record_launch_baseline(&attempt, epoch, &before.rev_id, &plan)?;
         if role == "worker" && task.review_round > 0 {
             let findings = store.findings(run_id, Some((&task, &before.rev_id)))?;
             if !findings.is_empty() {
@@ -764,6 +831,7 @@ struct TaskGate<'a> {
     exit_code: Option<i64>,
     rate_fallback: bool,
     missing_worker_result: bool,
+    change_approach: bool,
 }
 
 impl<'a> TaskGate<'a> {
@@ -777,6 +845,7 @@ impl<'a> TaskGate<'a> {
             exit_code: None,
             rate_fallback: false,
             missing_worker_result: false,
+            change_approach: false,
         }
     }
 
@@ -964,25 +1033,9 @@ impl<'a> TaskGate<'a> {
                 prior.attempt_id
             )?;
         }
-        let mut change_approach = false;
-        if self.role == "worker" && self.task.consecutive_failures > 0 {
-            let plan = store.retry_plan(self.task)?;
-            change_approach = plan.change_approach;
-            let strategy = if change_approach {
-                "Challenge the previous hypothesis with counterevidence and try a different approach."
-            } else {
-                "Make the smallest correction supported by evidence."
-            };
-            writeln!(
-                assignment,
-                "Failures since verification: {}. {} {strategy}",
-                plan.failures_since_verification,
-                plan.category.guidance()
-            )?;
-        }
         let resume = previous
             .filter(|a| {
-                !change_approach
+                !self.change_approach
                     && same_binding(a)
                     && a.status == "exited"
                     && matches!(
@@ -1089,7 +1142,14 @@ impl<'a> TaskGate<'a> {
         expected: Option<&str>,
     ) -> Result<Option<WorktreeSnapshot>> {
         let reason = match snapshot_worktree(root) {
-            Ok(after) if after.git_ok && expected == Some(after.rev_id.as_str()) => {
+            Ok(after)
+                if after.git_ok
+                    && expected == Some(after.rev_id.as_str())
+                    && self.store.workflow_baseline_matches(
+                        &self.store.get_run(&self.task.run_id)?,
+                        Some(&after.rev_id),
+                    )? =>
+            {
                 return Ok(Some(after))
             }
             Ok(after) => {
@@ -1119,7 +1179,16 @@ impl<'a> TaskGate<'a> {
         after: &WorktreeSnapshot,
         recovered: bool,
     ) -> Result<Option<String>> {
-        let violations = check_allowed_paths(root, before, after, &self.task.allowed_paths, false)?;
+        let mut violations =
+            check_allowed_paths(root, before, after, &self.task.allowed_paths, false)?;
+        if violations.is_empty()
+            && !self.store.workflow_baseline_matches(
+                &self.store.get_run(&self.task.run_id)?,
+                Some(&after.rev_id),
+            )?
+        {
+            violations.push("workflow checkout identity".into());
+        }
         if violations.is_empty() {
             return Ok(None);
         }
@@ -1358,12 +1427,21 @@ impl<'a> TaskGate<'a> {
             .as_deref()
             .filter(|s| !s.is_empty())
             .unwrap_or("dod-failed");
+        // DoD stops at the first nonzero exit; an audit failure omits that result.
+        let category = if dod.results.len() >= 2
+            && dod.results.len() == self.task.dod_commands.len()
+            && dod.results.last().is_some_and(|c| c.exit_code == 42)
+        {
+            crate::store::FailureClass::FinalCheck42
+        } else {
+            crate::store::FailureClass::from_dod(dod)
+        };
         let receipt = self.store.record_classified_failure(
             &self.task.run_id,
             self.epoch,
             self.task.task_id,
             signature,
-            crate::store::FailureClass::from_dod(dod),
+            category,
         );
         if receipt.is_err() {
             if let Some(permit) = &mut permit {
@@ -1398,7 +1476,7 @@ impl<'a> TaskGate<'a> {
             Duration::from_secs(300),
             Some(&after.rev_id),
             || {
-                let (_, limits) = preferences(self.store, &run)?;
+                let (_, limits, _) = preferences(self.store, &run)?;
                 Permit::reserve(limits.as_ref(), "dod")
             },
             |cmd, permit| {
@@ -1886,7 +1964,7 @@ mod tests {
             Some((&global, &host)),
         )?;
         let mut sup = f.supervisor(policy(), [script("claude", fix), script("codex", pass)]);
-        let (_, limits) = preferences(&f.store, &run)?;
+        let (_, limits, _) = preferences(&f.store, &run)?;
         let occupied = Permit::reserve(limits.as_ref(), "worker")?;
         let denied = sup.step_once(id, 1).unwrap_err();
         assert!(denied.to_string().contains("worker slot"), "{denied}");
@@ -1932,6 +2010,95 @@ mod tests {
     }
 
     #[test]
+    fn live_workflow_rechecks_head_before_turns_and_repository_at_dod_and_review() -> Result<()> {
+        fn replace_checkout(root: &Path) -> Result<()> {
+            let original = root.with_file_name("relocated");
+            let rev = snapshot_worktree(root)?.rev_id;
+            fs::rename(root, &original)?;
+            git(
+                &original,
+                &[
+                    "worktree",
+                    "add",
+                    "--detach",
+                    root.to_str().unwrap(),
+                    "HEAD",
+                ],
+            )?;
+            fs::copy(original.join("calc.rs"), root.join("calc.rs"))?;
+            assert_eq!(snapshot_worktree(root)?.rev_id, rev);
+            Ok(())
+        }
+        for stage in ["worker", "dod", "reviewer", "verdict"] {
+            let f = Fixture::new()?;
+            let base = snapshot_worktree(&f.repo)?;
+            f.store.admit_run(
+                stage,
+                &f.repo,
+                &f.repo,
+                &base.rev_id,
+                &[calc_task()],
+                6,
+                2.0,
+                "sup",
+                None,
+                Default::default(),
+                Some(crate::store::WorkflowApproval {
+                    sha256: "approved",
+                    resume_only: false,
+                    clean_baseline: true,
+                }),
+            )?;
+            let attempt = f.interrupted_worker(stage, None)?;
+            f.store
+                .reconcile_action(stage, 1, attempt.action_id, Some(true), 0.0)?;
+            fs::write(
+                f.repo.join("calc.rs"),
+                "pub const fn add(a:i32,b:i32)->i32 { a+b }\n",
+            )?;
+            let disk = snapshot_worktree(&f.repo)?;
+            let task = f.store.get_task(stage, 1)?;
+            let mut gate = TaskGate::new(&f.store, 1, &task, "worker");
+            gate.attempt_id = attempt.attempt_id;
+            gate.worker_exited(&disk, stage != "worker", true, None)?;
+            let reviewer = script("codex", |req| {
+                replace_checkout(Path::new(&req.run.worktree_path))?;
+                pass(req)
+            });
+            let calls = reviewer.calls.clone();
+            let mut sup = f.supervisor(
+                policy(),
+                [script("claude", |_| panic!("unapproved turn")), reviewer],
+            );
+            if matches!(stage, "reviewer" | "verdict") {
+                sup.step_once(stage, 1)?;
+                assert_eq!(f.store.get_task(stage, 1)?.status, TaskStatus::Verified);
+            }
+            match stage {
+                "worker" | "reviewer" => {
+                    git(
+                        &f.repo,
+                        &["commit", "--allow-empty", "-m", "different HEAD"],
+                    )?;
+                }
+                "dod" => replace_checkout(&f.repo)?,
+                _ => (),
+            }
+            sup.step_once(stage, 1)?;
+            assert_eq!(calls.get(), usize::from(stage == "verdict"));
+            let current = f.store.get_task(stage, 1)?;
+            assert_eq!(current.status, TaskStatus::BlockedDecision, "{stage}");
+            assert!(current.pass_rev.is_none());
+            if stage == "dod" {
+                assert!(!f._dir.path().join("calc.rmeta").exists());
+                assert!(current.verified_rev.is_none());
+            }
+            assert_eq!(f.store.get_run(stage)?.completions, 0);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn dod_retry_preserves_report_after_normal_exit_and_recovery() -> Result<()> {
         for scenario in ["normal", "restart", "changed", "marker", "concurrent"] {
             let f = Fixture::new()?;
@@ -1959,7 +2126,7 @@ mod tests {
             };
             start(&f)?;
             let other = start(&peer)?;
-            let (_, limits) = preferences(&peer.store, &other)?;
+            let (_, limits, _) = preferences(&peer.store, &other)?;
             let occupied = (scenario != "marker")
                 .then(|| Permit::reserve(limits.as_ref(), "worker"))
                 .transpose()?;
@@ -2328,7 +2495,7 @@ mod tests {
         gate.attempt_id = attempt.attempt_id;
         gate.worker_exited(&disk, true, true, None)?;
         let rev = disk.rev_id;
-        let (_, limits) = preferences(&f.store, &run)?;
+        let (_, limits, _) = preferences(&f.store, &run)?;
         let mut permit = Permit::reserve(limits.as_ref(), "dod")?;
         let mut command = git_command();
         command
@@ -2436,15 +2603,24 @@ mod tests {
         let worker = script("claude", |req| {
             let brief = req.assignment.unwrap();
             assert!(brief.contains("role=worker round=0") && brief.contains("mode=supervised"));
+            assert!(brief.contains("Managed chal:debug") && !brief.contains("Managed chal:review"));
+            assert!(brief.contains("graph evidence") && !brief.contains("history evidence"));
             fix(req)
         });
         let reviewer = script("codex", |req| {
             let brief = req.assignment.unwrap();
             assert!(brief.contains("role=reviewer round=1") && brief.contains("mode=off"));
+            assert!(brief.contains("Managed chal:review") && !brief.contains("Managed chal:debug"));
+            assert!(!brief.contains("graph evidence") && !brief.contains("history evidence"));
             assert!(brief.contains(req.task.verified_rev.as_deref().unwrap()));
             pass(req)
         });
         let mut sup = f.supervisor(policy(), [worker, reviewer]);
+        let records = serde_json::from_value(json!([
+            {"source":"mnemosyne","topic":"path","reference":"node1","fact":"graph evidence"},
+            {"source":"ai-memory","topic":"path","reference":"page1","fact":"history evidence"}
+        ]))?;
+        sup.bind_knowledge(id, [(1, records)].into());
         let project = f.repo.join(".chaldea-settings.json");
         fs::write(&project, r#"{"version":1,"required_gates":["security"]}"#)?;
         let error = sup.step_once(id, 1).unwrap_err();
@@ -2460,7 +2636,7 @@ mod tests {
             assert!(sup.step_once(id, 1).is_err());
             assert_eq!(f.store.get_run(id)?.turns_used, 0);
         }
-        fs::write(&cfg, r#"{"version":1,"mode":"supervised"}"#)?;
+        fs::write(&cfg, r#"{"version":1,"mode":"supervised","memory_sources":"mnemosyne"}"#)?;
         sup.step_once(id, 1)?;
         let verified = f.store.get_task(id, 1)?.verified_rev;
         let charged = f.store.get_run(id)?.turns_used;
@@ -2828,6 +3004,75 @@ mod tests {
     }
 
     #[test]
+    fn metric_miss_needs_approval_and_passing_regressions_across_takeover() -> Result<()> {
+        for (id, approved, early, expected) in [
+            ("measured", true, false, "optimize"),
+            ("unapproved", false, false, "debug"),
+            ("regression", true, true, "debug"),
+            ("changed", true, false, "debug"),
+            ("unchanged", true, false, "optimize"),
+        ] {
+            let f = Fixture::new()?;
+            let mut t = task(1, "calc.rs");
+            t.title = "Research addition".into();
+            t.spec = "Preserve addition; reduce calc.rs from over 80 bytes to at most 80.".into();
+            let size = vec!["git".into(), "-c".into(),
+                "alias.size=!test $(wc -c <calc.rs) -le 80 || exit 42".into(), "size".into()];
+            t.dod_commands = vec![vec!["git".into(), "diff".into(), "--check".into()], size];
+            if early {
+                t.dod_commands.reverse();
+            }
+            f.start(id, &[t], 6, 2.0)?;
+            let first = script("claude", |req| {
+                fs::write(Path::new(&req.run.worktree_path).join("calc.rs"),
+                    format!("// {}\npub const fn add(a:i32,b:i32)->i32 {{a+b}}\n", "long".repeat(30)))?;
+                Ok(TurnResult { reported: true, session_id: Some("first".into()), ..completed("baseline") })
+            });
+            f.supervisor(policy(), [first]).step_once(id, 1)?;
+            let repair = script("claude", |req| {
+                let resume = req.resume_session_id;
+                assert_eq!(resume.is_none(), !matches!(req.run.run_id.as_str(), "unapproved" | "regression"));
+                let mut result = fix(req)?;
+                if let Some(session) = resume {
+                    result.session_id = Some(session.into());
+                }
+                Ok(result)
+            });
+            let fallback = matches!(id, "changed" | "unchanged");
+            let mut sup = if fallback {
+                let limited = script("claude", |req| {
+                    if req.run.run_id == "changed" {
+                        fs::write(Path::new(&req.run.worktree_path).join("calc.rs"), "partial\n")?;
+                    }
+                    rate_limit(req)
+                });
+                f.supervisor(both_fallbacks(), [limited, script("fb-w", fix), script("codex", pass)])
+            } else {
+                f.supervisor(policy(), [repair, script("codex", pass)])
+            };
+            if approved {
+                sup.bind_metric_tasks(id, vec![1]);
+            }
+            let epoch = sup.resume_and_reconcile(id, "replacement")?.epoch;
+            sup.run_until_idle(id, epoch, 5)?;
+            let state = crate::orca_bridge::observe_run_snapshot(&f.store, id, false, None)?;
+            let plans = &state["metrics"]["turn_plans"];
+            assert_eq!(plans[0]["plan"]["evidence"], "research");
+            assert_eq!(plans[0]["plan"]["leaf"], "implement");
+            assert_eq!(plans[1]["plan"]["evidence"], "investigate");
+            if fallback {
+                assert_eq!(plans[1]["plan"]["leaf"], "optimize");
+            }
+            let last_worker = 1 + usize::from(fallback);
+            assert_eq!(plans[last_worker]["plan"]["leaf"], expected, "{id}");
+            assert_eq!(plans[last_worker + 1]["plan"]["leaf"], "review");
+            assert!(plans[last_worker + 1]["plan"].get("evidence").is_none());
+            f.review(id)?;
+        }
+        Ok(())
+    }
+
+    #[test]
     fn repeated_compile_failure_changes_strategy_then_verification_clears_episode() -> Result<()> {
         let f = Fixture::new()?;
         let id = "compiler";
@@ -2864,10 +3109,26 @@ mod tests {
         let state = snapshot()?;
         assert_eq!(state["retry_plans"][0]["category"], "compile");
         assert_eq!(state["retry_plans"][0]["failures_since_verification"], 2);
+        let earlier = f.store.list_attempts(id)?;
         let epoch = sup.resume_and_reconcile(id, "replacement")?.epoch;
         sup.run_until_idle(id, epoch, 6)?;
         assert_eq!(f.store.get_run(id)?.status, RunStatus::Completed);
-        assert_eq!(snapshot()?["retry_plans"], json!([]));
+        let final_state = snapshot()?;
+        assert_eq!(final_state["retry_plans"], json!([]));
+        let run = f.store.get_run(id)?;
+        let actions = f.store.list_outbox(id)?;
+        for n in [0, 2] {
+            let (_, metrics) = f.store.execution_metrics(&run, &earlier[..n], &actions)?;
+            assert_eq!(metrics["turn_plans"], json!(&state["metrics"]["turn_plans"].as_array().unwrap()[..n]));
+        }
+        let plans = &final_state["metrics"]["turn_plans"];
+        assert_eq!(plans[1]["plan"]["reason"], "failed_check");
+        assert_eq!(plans[1]["plan"]["retry"]["change_approach"], false);
+        assert_eq!(plans[2]["plan"]["retry"]["change_approach"], true);
+        assert_eq!(plans[2]["plan"]["retry"]["category"], "compile");
+        assert_eq!(plans[2]["plan"]["evidence"], "research");
+        assert!(plans[3]["plan"].get("retry").is_none());
+        assert_eq!(plans[3]["plan"]["leaf"], "review");
         f.review(id)
     }
 
@@ -3980,6 +4241,24 @@ mod tests {
     }
 
     #[test]
+    fn capped_repair_does_not_hide_a_fresh_independent_worker() -> Result<()> {
+        let f = Fixture::new()?;
+        let id = "capped-repair";
+        let mut repair = calc_task();
+        repair.task_id = 2;
+        f.store.create_limited_run(
+            id, &f.repo, &f.repo, "base", &[task(1, "other.rs"), repair], 8, 2.0, "mgr", None,
+            crate::store::RunLimits { retries: Some(0), ..Default::default() },
+        )?;
+        f.store.schedule_action(id, 1, 2, ActionKind::WorkerTurn, None, None)?;
+        let worker = script("claude", |_| Ok(TurnResult { reported: true, ..completed("report") }));
+        f.supervisor(policy(), [worker]).step_once(id, 1)?;
+        let scheduler = Scheduler::new(&f.store);
+        assert_eq!(scheduler.pick_next_ready_task(id)?.unwrap().task_id, 2);
+        assert_eq!(scheduler.schedule_next_independent_worker(id, 1)?.unwrap().task_id, 1);
+        Ok(())
+    }
+    #[test]
     fn watch_capped_fallback_leaves_first_attempts_runnable() -> Result<()> {
         let f = Fixture::new()?;
         let id = "capped";
@@ -4407,6 +4686,7 @@ mod tests {
                         &attempt,
                         1,
                         &snapshot_worktree(&f.repo)?.rev_id,
+                        &TurnPlan::select(&task, role == "reviewer"),
                     )?;
                     let mut child = f.store.launch(&attempt, 1, || {
                         let child = if matches!(

@@ -325,3 +325,19 @@ Decisions D001–D011 describe the authority and interfaces at the time of each 
 - Read versioned JSON without creating files. Preview a single validated override or reset against the original bytes. Show scope, target, old and new values, including inherited results. Only a confirmed, currently authorized non-reviewer control can save. On a conflict, reload and obtain fresh confirmation rather than replaying an edit.
 - Hold all participating roots stable and exclude independent writers for the duration of a save. Without host evidence of this coordination, stay read-only: a rename cannot fence an arbitrary editor. Use distinct, existing roots for writes. Lock all persistent layers and revalidate their bytes and the live session before changing one key. A reset can remove the selected scope's extra requirement, never a mandatory gate or another scope's contribution.
 - Read a coherent snapshot across cooperating saves. Hold shared locks through collection and reject a newly appeared writer marker, even if the file contents changed back. Reads never create locks. Keep roots stable and Windows `.lock` files in place; do not delete them between saves or include them in version control. Resolve again after a conflict, never treat it as a missing layer.
+
+## D035 — Automatic handoff of authorized execution
+
+- From 0.31.0 `chal:run` hands an approved top-level execution plan to the matching local Rust manager before dispatch. This changes D032's manual invocation and archive packaging, not the requirement for unattended authority. Planning, questions, standalone review and children are not launch triggers. A settings mode is not consent.
+- One private state root, one stable worktree/key identity and one manager lock. Bind the plan, policy and settings at creation. Attach or reconcile, never duplicate work or renew the budget. Startup recovery is resume-only. A receipt is not completion; the coordinator still checks the reviewed identity, additional gates and delivery authority.
+- Ship the executable with the platform archive and retain the runtime-only artifact. No service, hook, PATH change, model purchase, automatic merge or machine-wide installation.
+
+## D036 — Explicit persistence and engine installation
+
+- `chal:persistent` is a supervised entry to the same `chal:run`, not a second loop or permission to run. The matching Rust engine is required for this explicit mode.
+- In a verified platform package the optional portable runtime destination joins the install transaction. Check the version and digest without executing the source or destination. Preserve the legacy Python identity independently of the current skill catalog.
+
+## D037 — Evidence selection does not grant provider access
+
+- Refine the default memory policy: `memory_sources` selects ai-memory (default), Mnemosyne, both or off independently of helper availability. A trusted project overrides global preference, not authorization. `recall` controls timing, never scope.
+- The coordinator performs authorized read-only recall, rechecks claims and records actual provenance. Managed workers receive only permitted, task-bound facts. No automatic provider execution in the Rust manager, raw memory in status, reviewer history or automatic writes. Missing context blocks only work that requires it.

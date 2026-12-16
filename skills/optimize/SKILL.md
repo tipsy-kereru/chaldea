@@ -1,7 +1,7 @@
 ---
 name: optimize
 description: "Improve one approved metric over a bounded series of measured attempts: fix the procedure, repeat the baseline, change one thing per attempt, keep only gains beyond run-to-run variation, and use paper-moon's loop when it is installed."
-metadata: {"version": "0.30.0"}
+metadata: {"version": "0.37.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -46,6 +46,9 @@ A run fails when its command exits non-zero or prints no metric. "Better" follow
 5. **Record** one row: attempt, hypothesis, files, every run value as printed, checks, and keep or revert with the reason.
 6. **Stop** when the current best's worst run meets the target as the user stated it, at the maximum attempts or another limit, or after three reverts in a row. Do not continue past a stop.
 
+## Managed target
+
+Only for an approved threshold miss after regressions passed. Use the fixed metric, baseline and target in the brief. Propose one mechanism, change only that and report the hypothesis. Never alter the benchmark or thresholds. The manager runs regressions and the target gate; do not start a nested loop, claim measurements or promote a failed candidate. Stop if the experiment is unspecified.
 ## 4. Report and hand off
 
 Report the stop reason, the fixed procedure, the baseline, the attempt table, the current best against the baseline, the remaining attempts, unverified items and `context_end`. A stop short of the target is reported as not reached. Return the kept candidate, or the unchanged baseline, to [verify](../verify/SKILL.md) and independent [review](../review/SKILL.md); the measurements are evidence for that review, not a PASS. A candidate on a paper-moon branch is handed off as that branch and its commits. Bringing it into the working tree or another branch is a separate step after review, within existing authority.
