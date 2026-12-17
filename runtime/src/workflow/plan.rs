@@ -1,5 +1,6 @@
 use anyhow::{ensure, Context, Result};
 use chaldea_runtime::{knowledge::Record, models::TaskSpec, store::RunLimits};
+use chaldea_settings::handoff::Config;
 use serde::de::{value::MapAccessDeserializer, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use std::collections::BTreeMap;
@@ -93,10 +94,27 @@ fn safe_path(path: &str) -> bool {
         })
 }
 
-pub(super) fn parse(bytes: &[u8]) -> Result<Plan> {
-    let Object(mut input): Object<Input> = serde_json::from_slice(bytes)?;
-    ensure!(input.kind == "execute", "expected an execute plan");
-    let key = input.key;
+impl Plan {
+    pub(super) fn validate_handoff(&self, key: &str, host: &Config) -> Result<()> {
+        ensure!(self.key == key, "Plan key differs from requested handoff");
+        ensure!(
+            self.budget_turns <= host.budget_turns
+                && self.budget_usd <= host.budget_usd
+                && self
+                    .limits
+                    .deadline_secs
+                    .is_some_and(|n| n <= host.deadline_secs)
+                && self
+                    .limits
+                    .retries
+                    .is_some_and(|n| n <= host.budget_retries),
+            "Plan exceeds host limits or lacks an explicit retry budget"
+        );
+        Ok(())
+    }
+}
+
+pub(super) fn validate_key(key: &str) -> Result<()> {
     ensure!(
         (1..=128).contains(&key.len())
             && key.as_bytes()[0].is_ascii_alphanumeric()
@@ -105,6 +123,14 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Plan> {
                 .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)),
         "invalid workflow key"
     );
+    Ok(())
+}
+
+pub(super) fn parse(bytes: &[u8]) -> Result<Plan> {
+    let Object(mut input): Object<Input> = serde_json::from_slice(bytes)?;
+    ensure!(input.kind == "execute", "expected an execute plan");
+    let key = input.key;
+    validate_key(&key)?;
     ensure!(
         matches!(input.head.len(), 40 | 64) && input.head.bytes().all(|b| b.is_ascii_hexdigit()),
         "expected a full Git head SHA"
@@ -273,6 +299,37 @@ mod tests {
             "tasks":[{"title":"Fix", "spec":"Fix addition", "allowed_paths":["calc.rs"],
                       "dod_commands":[["git","diff","--check"]]}]
         })
+    }
+
+    #[test]
+    fn handoff_requires_matching_key_and_explicit_limits_within_host_caps() -> Result<()> {
+        let host = Config {
+            worktree: "tree".into(),
+            budget_turns: 6,
+            budget_usd: 2.0,
+            deadline_secs: 900,
+            budget_retries: 0,
+            settings_global: None,
+            settings_host: None,
+        };
+        let check =
+            |input: &Value| parse(&serde_json::to_vec(input)?)?.validate_handoff("issue-42", &host);
+        let mut input = plan();
+        assert!(check(&input).is_err());
+        input["budget_retries"] = json!(0);
+        check(&input)?;
+        for (field, value) in [
+            ("key", json!("Issue-42")),
+            ("budget_turns", json!(7)),
+            ("budget_usd", json!(2.01)),
+            ("deadline", json!("901s")),
+            ("budget_retries", json!(1)),
+        ] {
+            let mut changed = input.clone();
+            changed[field] = value;
+            assert!(check(&changed).is_err(), "{field}");
+        }
+        Ok(())
     }
 
     #[test]

@@ -10,6 +10,9 @@ use chaldea_runtime::{
     orca_bridge::observe_run_snapshot,
     store::{resolve_git_common_root, validate_state_dir, StateStore, WorkflowApproval},
 };
+use chaldea_settings::handoff::{
+    approved_policy, binding_path, disjoint, load, open_regular, Binding,
+};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -42,9 +45,99 @@ pub(super) struct Options {
     settings_host: Option<PathBuf>,
 }
 
+#[derive(clap::Args)]
+pub(super) struct Handoff {
+    /// Absolute root of the approved Git worktree
+    #[arg(long)]
+    worktree: PathBuf,
+    /// Run this private plan; omit to print the verified binding without starting anything
+    #[arg(long)]
+    key: Option<String>,
+    /// Never create a run
+    #[arg(long, requires = "key")]
+    resume_only: bool,
+    /// Stay attached to a host process supervisor instead of detaching
+    #[arg(long, requires = "key")]
+    foreground: bool,
+}
+
+enum Source<'a> {
+    Workflow(&'a Options),
+    Bound {
+        bin: &'a Path,
+        binding: &'a Binding,
+        key: &'a str,
+    },
+}
+
+fn check_common_root(bin: &Path, binding: &Binding, repo: &Path) -> Result<()> {
+    for dir in [bin, &binding.host]
+        .into_iter()
+        .chain(binding.config.settings_global.as_deref())
+        .chain(binding.config.settings_host.as_deref())
+    {
+        disjoint(dir, repo)?;
+    }
+    Ok(())
+}
+
+pub(super) fn handoff(options: Handoff) -> Result<ExitCode> {
+    ensure!(
+        options.worktree.is_absolute(),
+        "Expected absolute --worktree"
+    );
+    if let Some(key) = &options.key {
+        plan::validate_key(key)?;
+    }
+    let exe = env::current_exe()?;
+    ensure!(
+        exe.ends_with(format!("chaldea-runtime{}", env::consts::EXE_SUFFIX)),
+        "Expected the installed runtime"
+    );
+    let bin = exe.parent().context("Missing runtime directory")?;
+    let binding = load(bin, &options.worktree)?;
+    let tree = &binding.config.worktree;
+    let Some(key) = options.key else {
+        // Linked worktrees can share a worker-writable root outside this checkout.
+        // Establish isolation before the coordinator writes a private plan.
+        let git = tree.join(".git");
+        if git.is_file() || git.join("commondir").try_exists()? {
+            let repo = resolve_git_common_root(tree).context("Cannot resolve Git common root")?;
+            check_common_root(bin, &binding, &repo)?;
+        }
+        println!("{}", serde_json::to_string(&binding)?);
+        return Ok(ExitCode::SUCCESS);
+    };
+    launch_manager(options.foreground, || {
+        supervise(
+            &binding.host.join("state"),
+            tree,
+            &binding.host.join("plans").join(format!("{key}.json")),
+            Source::Bound {
+                bin,
+                binding: &binding,
+                key: &key,
+            },
+            options.resume_only,
+        )
+    })
+}
+
 pub(super) fn launch(options: Options, state_dir: &Path) -> Result<ExitCode> {
-    if options.foreground {
-        if let Err(error) = supervise(options, state_dir) {
+    launch_manager(options.foreground, || {
+        supervise(
+            state_dir,
+            &options.worktree,
+            &options.plan,
+            Source::Workflow(&options),
+            options.resume_only,
+        )
+    })
+}
+
+fn launch_manager(foreground: bool, run: impl FnOnce() -> Result<()>) -> Result<ExitCode> {
+    if foreground {
+        if let Err(error) = run() {
             // The detached launcher has a single response pipe, not the caller's terminal.
             let _ = writeln!(io::stdout(), "{}", json!({"error":format!("{error:#}")}));
             return Err(error);
@@ -131,53 +224,97 @@ fn acknowledge(store: &StateStore, run: &RunRecord, action: &str) -> Result<()> 
     Ok(())
 }
 
-fn supervise(options: Options, state_dir: &Path) -> Result<()> {
-    let tree = validate_state_dir(&options.worktree, &[])?;
+fn supervise(
+    state_dir: &Path,
+    worktree: &Path,
+    plan_path: &Path,
+    source: Source<'_>,
+    resume_only: bool,
+) -> Result<()> {
+    let tree = validate_state_dir(worktree, &[])?;
     let repo = resolve_git_common_root(&tree).context("Expected a Git worktree")?;
-    let plan_path = validate_state_dir(&options.plan, &[&tree, &repo])?;
-    ensure!(plan_path.is_file(), "Expected a regular coordinator plan");
+    let file = match &source {
+        Source::Workflow(_) => {
+            ensure!(
+                tree.join(".git").try_exists()?,
+                "Expected a Git worktree root"
+            );
+            let exe = env::current_exe()?;
+            let bin = exe.parent().context("Missing runtime directory")?;
+            let receipt = binding_path(bin, &tree)?;
+            ensure!(
+                matches!(fs::symlink_metadata(receipt), Err(e) if e.kind() == io::ErrorKind::NotFound),
+                "Registered or unreadable workflow binding: use handoff"
+            );
+            let path = validate_state_dir(plan_path, &[&tree, &repo])?;
+            ensure!(path.is_file(), "Expected a regular coordinator plan");
+            fs::File::open(path)?
+        }
+        Source::Bound { bin, binding, .. } => {
+            check_common_root(bin, binding, &repo)?;
+            open_regular(plan_path)?
+        }
+    };
     const MAX_PLAN: u64 = 1024 * 1024;
     let mut bytes = Vec::new();
-    fs::File::open(plan_path)?
-        .take(MAX_PLAN + 1)
-        .read_to_end(&mut bytes)?;
+    file.take(MAX_PLAN + 1).read_to_end(&mut bytes)?;
     ensure!(
         bytes.len() <= MAX_PLAN as usize,
         "Workflow plan exceeds 1 MiB"
     );
     let plan = plan::parse(&bytes)?;
+    if let Source::Bound { binding, key, .. } = &source {
+        plan.validate_handoff(key, &binding.config)?;
+    }
     let snapshot = snapshot_worktree(&tree)?;
     ensure!(
         snapshot.git_ok && snapshot.head_sha == plan.head,
         "Workflow HEAD differs from approved baseline"
     );
-    let policy = load_baseline_policy(
-        &options.agents_md,
-        &tree,
-        &snapshot.rev_id,
-        &plan.worker_tier,
-    )?;
+    let (policy, settings, check_auth) = match source {
+        Source::Workflow(options) => (
+            load_baseline_policy(
+                &options.agents_md,
+                &tree,
+                &snapshot.rev_id,
+                &plan.worker_tier,
+            )?,
+            options
+                .settings_global
+                .as_deref()
+                .zip(options.settings_host.as_deref()),
+            options.check_auth,
+        ),
+        Source::Bound { binding, .. } => {
+            let config = &binding.config;
+            (
+                approved_policy(binding, &plan.worker_tier)?,
+                config
+                    .settings_global
+                    .as_deref()
+                    .zip(config.settings_host.as_deref()),
+                false,
+            )
+        }
+    };
     ensure!(
         policy.approval == "auto",
         "Workflow requires explicit unattended approval: auto"
     );
-    let settings = options
-        .settings_global
-        .as_deref()
-        .zip(options.settings_host.as_deref());
     let id = format!(
         "wf-{:x}",
         Sha256::digest(serde_json::to_vec(&(&tree, &plan.key))?)
     );
     let mut hash = Sha256::new();
+    if let Source::Bound { binding, .. } = source {
+        // Preserve legacy fingerprints, but never adopt a bound run via direct workflow.
+        hash.update(b"chaldea-handoff-v1");
+        hash.update(serde_json::to_vec(binding)?);
+    }
     hash.update(Sha256::digest(&bytes));
-    hash.update(serde_json::to_vec(&(
-        &policy,
-        settings,
-        options.check_auth,
-    ))?);
+    hash.update(serde_json::to_vec(&(&policy, settings, check_auth))?);
     let fingerprint = format!("{:x}", hash.finalize());
-    let (store, _wal) = StateStore::open_workflow(state_dir, &[&tree, &repo], options.resume_only)
+    let (store, _wal) = StateStore::open_workflow(state_dir, &[&tree, &repo], resume_only)
         .context("Cannot open workflow state")?;
     let owner = owner_id(None);
     let entry = store
@@ -197,7 +334,7 @@ fn supervise(options: Options, state_dir: &Path) -> Result<()> {
             plan.limits,
             Some(WorkflowApproval {
                 sha256: &fingerprint,
-                resume_only: options.resume_only,
+                resume_only,
                 clean_baseline: snapshot.changed_paths.is_empty(),
             }),
         )
@@ -224,7 +361,7 @@ fn supervise(options: Options, state_dir: &Path) -> Result<()> {
         watch: true,
         worker_tier: plan.worker_tier,
         stability_seconds: 5.0,
-        check_auth: options.check_auth,
+        check_auth,
     };
     let mut supervisor = manager.with_policy(&store, policy)?;
     supervisor.bind_metric_tasks(&id, plan.metric_tasks);

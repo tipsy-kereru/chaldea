@@ -6,8 +6,8 @@ pub mod claude;
 pub mod codex;
 mod omp;
 mod omp_command;
+pub use chaldea_settings::policy_parser;
 pub(crate) use omp_command::validate_binding as validate_omp_binding;
-pub mod policy_parser;
 pub mod preflight;
 mod stream;
 mod turn;
@@ -20,7 +20,7 @@ use serde_json::Value;
 use std::path::Path;
 
 pub use child::Captured;
-pub use policy_parser::{parse_harness_policy, PolicyParseError};
+pub use policy_parser::{parse_harness_policy, PolicyParseError, RoleBinding, RuntimePolicy};
 pub use preflight::{
     probe_agy_capabilities, probe_claude_capabilities, probe_codex_capabilities,
     probe_omp_capabilities, resolve_binary, run_capture,
@@ -56,36 +56,6 @@ pub struct TurnResult {
     pub rate_limit_reset: Option<String>,
     pub summary: String,
     pub raw_output: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RoleBinding {
-    pub harness: String,
-    pub model: String,
-    pub effort: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RuntimePolicy {
-    pub coordinator: RoleBinding,
-    pub worker: RoleBinding,
-    pub reviewer: RoleBinding,
-    pub worker_fallback: Option<RoleBinding>,
-    pub reviewer_fallback: Option<RoleBinding>,
-    pub approval: String,
-}
-
-impl Default for RuntimePolicy {
-    fn default() -> Self {
-        Self {
-            coordinator: RoleBinding::default(),
-            worker: RoleBinding::default(),
-            reviewer: RoleBinding::default(),
-            worker_fallback: None,
-            reviewer_fallback: None,
-            approval: "ask".into(),
-        }
-    }
 }
 
 #[derive(Clone, Copy)]

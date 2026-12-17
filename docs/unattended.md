@@ -2,11 +2,21 @@
 
 ## Automatic workflow handoff
 
-For an authorized implementation or fix, `chal:run` turns the approved plan into a private JSON file and invokes `workflow` **before** dispatch. Users do not have to compose a second task specification or run `start` and `resume`. This is a coordinator action, not a prompt hook. Questions, research, review-only work and managed children never start a workflow. The installer never starts a process.
+For an authorized implementation or fix, `chal:run` turns the approved plan into a private JSON file and invokes the supervisor **before** dispatch. Users do not have to compose a second task specification or run `start` and `resume`. This is a coordinator action, not a prompt hook. Questions, research, review-only work and managed children never start a workflow. The installer never starts a manager.
+
+In ordinary OMP and standalone sessions with a [registered host](install.md#registering-a-workflow-host), first verify the approved executable independently. Use the same worktree root and absolute executable for both calls:
+
+```bash
+"$bin/chaldea-runtime" handoff --worktree /work/example
+# After validating the brief and saving HOST/plans/issue-42.json:
+"$bin/chaldea-runtime" handoff --worktree /work/example --key issue-42
+```
+
+The first call returns the binding and ceilings without dispatch. Linked worktrees require read-only Git common-root resolution before saving any plan. The second call uses `HOST/AGENTS.md`, `HOST/state` and the registered settings roots; it cannot override them. Supply explicit retry, turn, cost and deadline limits within the ceilings. For interrupted work reuse the same key, registration and bytes **with `--resume-only`**; a missing run must not seed another. The installed engine refuses direct `workflow` for a registered worktree, including a damaged receipt. Reconcile unfinished runs before changing the registration; do not switch binaries to bypass it.
 
 Use a trusted matching executable, a private plan and state directory outside worker-writable trees, a clean committed or trusted external [harness policy](../skills/harness/SKILL.md) with `approval: auto`, and separately authorized providers, commands, unattended operation and limits. The caller controls those paths and the environment. Neither the policy flag nor JSON text grants authority. Commands run with the manager's privileges; do not accept a plan from a checkout, model output or a worker without validating it against the approved brief. If permissions, tools or required checks cannot be represented, stay interactive when permitted or report the blocker. Do not run a second dispatcher.
 
-Start from a clean approved Git worktree; use interactive handling for pre-existing edits. A matching recovery may contain the worker's edits. Submit only nodes allowed to proceed without another external gate. Substitute the actual full HEAD, approved key, limits and argv below. The compiled task IDs are one-based, in order. `depends_on` can reference only earlier tasks. `budget_active` (duration), `budget_tokens` and `budget_retries` are optional. Keep the original bytes, including whitespace, for recovery.
+Start from a clean approved Git worktree; use interactive handling for pre-existing edits. A matching recovery may contain the worker's edits. Submit only nodes allowed to proceed without another external gate. Substitute the actual full HEAD, approved key, limits and argv below. The compiled task IDs are one-based, in order. `depends_on` can reference only earlier tasks. `budget_active` (duration) and `budget_tokens` are optional. Only unregistered `workflow` may omit `budget_retries`. Keep the original bytes, including whitespace, for recovery.
 
 ```json
 {
@@ -15,6 +25,7 @@ Start from a clean approved Git worktree; use interactive handling for pre-exist
   "head": "0123456789abcdef0123456789abcdef01234567",
   "worker_tier": "standard",
   "budget_turns": 6,
+  "budget_retries": 2,
   "budget_usd": 5,
   "deadline": "2h",
   "tasks": [{
@@ -26,6 +37,8 @@ Start from a clean approved Git worktree; use interactive handling for pre-exist
   }]
 }
 ```
+
+Only for a separately authorized **unregistered** setup, supply all paths explicitly:
 
 ```bash
 chaldea-runtime --state-dir /private/state workflow --worktree /project --agents-md /project/AGENTS.md --plan /private/issue-42.json

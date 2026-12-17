@@ -5,6 +5,7 @@ mod state;
 mod tests;
 
 use anyhow::{bail, ensure, Context, Result};
+use chaldea_settings::handoff;
 use chrono::{DateTime, Utc};
 use clap::{builder::OsStringValueParser, Arg, ArgAction, Command};
 use fsops::{absolute, backup_file, home, inspect, read_file, same_path, update_if_unchanged};
@@ -26,6 +27,7 @@ struct Options {
     skills: Option<PathBuf>,
     legacy_python: Option<fsops::PinnedDir>,
     runtime: Option<fsops::PinnedDir>,
+    workflow_host: Option<fsops::PinnedDir>,
     check: bool,
 }
 
@@ -50,6 +52,8 @@ impl Options {
             .arg(Arg::new("skills-dir").long("skills-dir").value_parser(OsStringValueParser::new()).help("Override the target skill root"))
             .arg(Arg::new("runtime-dir").long("runtime-dir").value_name("ABS").value_parser(OsStringValueParser::new())
                 .conflicts_with("project-state-only").help("Install the packaged runtime in a separate, existing trusted absolute directory"))
+            .arg(Arg::new("workflow-host").long("workflow-host").value_name("ABS").value_parser(OsStringValueParser::new())
+                .requires("runtime-dir").conflicts_with("project-state-only").help("Bind the runtime to an existing private workflow host for this worktree"))
             .arg(Arg::new("legacy-python-root").long("legacy-python-root").value_parser(OsStringValueParser::new())
                 .conflicts_with("project-state-only").help("Back up and retire verified scripts in this separate, stopped Chaldea v0.12.0 Python package"))
             .arg(Arg::new("check").long("check").action(ArgAction::SetTrue).help("Read-only installation comparison"))
@@ -100,28 +104,30 @@ impl Options {
                 fsops::PinnedDir::pin(&absolute(Path::new(value))?)
             })
             .transpose()?;
-        let runtime = args
-            .get_one::<OsString>("runtime-dir")
-            .map(|value| {
-                let path = Path::new(value);
-                ensure!(
-                    path.is_absolute()
-                        && !path
-                            .components()
-                            .any(|c| c == std::path::Component::ParentDir),
-                    "--runtime-dir requires an absolute path without '..' components"
-                );
-                fsops::PinnedDir::pin(&absolute(path)?)
-                    .with_context(|| format!("Invalid runtime directory: {}", path.display()))
-            })
-            .transpose()?;
+        let trusted_dir = |name: &str| {
+            args.get_one::<OsString>(name)
+                .map(|value| {
+                    let path = Path::new(value);
+                    ensure!(
+                        path.is_absolute()
+                            && !path
+                                .components()
+                                .any(|c| c == std::path::Component::ParentDir),
+                        "--{name} requires an absolute path without '..' components"
+                    );
+                    fsops::PinnedDir::pin(&absolute(path)?)
+                        .with_context(|| format!("Invalid --{name} directory: {}", path.display()))
+                })
+                .transpose()
+        };
         Ok(Self {
             package,
             version,
             project,
             skills,
             legacy_python,
-            runtime,
+            runtime: trusted_dir("runtime-dir")?,
+            workflow_host: trusted_dir("workflow-host")?,
             check: args.get_flag("check"),
         })
     }
@@ -131,7 +137,10 @@ impl Options {
     }
 
     fn check_pins(&self) -> Result<()> {
-        self.pinned_dirs().try_for_each(fsops::PinnedDir::check)
+        // The host is read-only: pin its identity, but never create installer locks there.
+        self.pinned_dirs()
+            .chain(&self.workflow_host)
+            .try_for_each(fsops::PinnedDir::check)
     }
 
     fn plan(&self) -> Result<Plan> {
@@ -140,7 +149,8 @@ impl Options {
         let migration = Migration::plan(&self.project, self.skills.as_deref())?;
         let separate = |root: &Path, other: &Path| -> Result<()> {
             ensure!(
-                !fsops::contains_directory(root, other)? && !fsops::contains_directory(other, root)?,
+                !fsops::contains_directory(root, other)?
+                    && !fsops::contains_directory(other, root)?,
                 "Installation directories must be separate: {} and {}",
                 root.display(),
                 other.display()
@@ -153,21 +163,41 @@ impl Options {
                 separate(&pinned.path, other)?;
             }
         }
+        let mut binding = None;
         if let Some(runtime) = &self.runtime {
             if let Some(legacy) = &self.legacy_python {
                 separate(&runtime.path, &legacy.path)?;
             }
-            package::plan_runtime(self, &runtime.path, &mut files)?;
+            binding = package::plan_runtime(self, &runtime.path, &mut files)?;
+            if let Some(approved) = &binding {
+                let config = &approved.config;
+                handoff::disjoint(&runtime.path, &config.worktree)?;
+                for private in std::iter::once(&approved.host)
+                    .chain(&config.settings_global)
+                    .chain(&config.settings_host)
+                {
+                    for other in [&self.package, self.skills.as_ref().unwrap()]
+                        .into_iter()
+                        .chain(self.pinned_dirs().map(|d| &d.path))
+                    {
+                        separate(private, other)?;
+                    }
+                }
+            }
         }
         if let Some(pinned) = &self.legacy_python {
             package::plan_python_cleanup(pinned, &self.version, &mut files)?;
         }
         self.check_pins()?;
-        Ok(Plan { files, migration })
+        Ok(Plan {
+            files,
+            migration,
+            binding,
+        })
     }
 
     fn execute(&self, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8> {
-        let plan = self.plan()?;
+        let mut plan = self.plan()?;
         let mut locks = Vec::new();
         for root in std::iter::once(&self.project)
             .chain(self.skills.as_ref())
@@ -188,6 +218,7 @@ impl Options {
         if self.check {
             return plan.check(out, self.skills.is_none());
         }
+        let preflight = plan.binding.take();
         drop(plan);
         locks.sort();
         let mut created = Vec::new();
@@ -230,9 +261,20 @@ impl Options {
             let plan = self.plan()?;
             #[cfg(test)]
             tests::inject(tests::Event::LockedPlan)?;
+            ensure!(
+                plan.binding == preflight,
+                "Workflow binding changed after preflight"
+            );
             self.check_pins()?;
             if plan.is_empty() {
+                plan.check_binding(self)?;
                 return Ok(false);
+            }
+            if let Some(binding) = &plan.binding {
+                ensure!(
+                    handoff::prepare(&binding.host, &binding.runtime_sha256)? == *binding,
+                    "Workflow host changed after locked planning"
+                );
             }
             plan.apply(out, err, self)?;
             Ok(true)
@@ -411,11 +453,23 @@ impl Change {
 struct Plan {
     files: Vec<Change>,
     migration: Option<Migration>,
+    binding: Option<handoff::Binding>,
 }
 
 impl Plan {
     fn is_empty(&self) -> bool {
         self.files.is_empty() && self.migration.is_none()
+    }
+
+    fn check_binding(&self, options: &Options) -> Result<()> {
+        if let Some(binding) = &self.binding {
+            let bin = &options.runtime.as_ref().unwrap().path;
+            ensure!(
+                handoff::load(bin, &binding.config.worktree)? == *binding,
+                "Workflow binding changed during installation"
+            );
+        }
+        Ok(())
     }
 
     fn check(&self, out: &mut dyn Write, state_only: bool) -> Result<u8> {
@@ -489,6 +543,7 @@ impl Plan {
                 };
                 writeln!(out, "{status}: {}", change.path.display())?;
             }
+            self.check_binding(options)?;
             options.check_pins()
         })();
         if result.is_err() {

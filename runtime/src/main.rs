@@ -80,6 +80,8 @@ fn duration_seconds(value: &str) -> Result<i64, &'static str> {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Discover the installed private workflow binding, or run its approved plan by key
+    Handoff(workflow::Handoff),
     /// Hand off a top-level execution plan to a detached supervisor, or rejoin it
     Workflow(workflow::Options),
     /// Persist an approved run and optionally watch it
@@ -465,10 +467,14 @@ fn print_status(store: &StateStore, run_id: &str, snap: &Value) -> Result<()> {
 
 fn main() -> Result<ExitCode> {
     let cli = Cli::parse();
-    let state_dir = cli.state_dir.unwrap_or_else(default_state_dir);
+    ensure!(
+        cli.state_dir.is_none() || !matches!(cli.command, Command::Handoff(_)),
+        "Handoff uses the bound host state; --state-dir is not allowed"
+    );
+    let state_dir = std::cell::LazyCell::new(|| cli.state_dir.unwrap_or_else(default_state_dir));
     if matches!(
         &cli.command,
-        Command::Start { .. } | Command::Resume { .. } | Command::Workflow(_)
+        Command::Start { .. } | Command::Resume { .. } | Command::Workflow(_) | Command::Handoff(_)
     ) {
         ensure!(
             std::env::var_os("CHALDEA_MANAGED_TURN").is_none(),
@@ -484,6 +490,7 @@ fn main() -> Result<ExitCode> {
     // Keep the manager lock through reconciliation, dispatch and final output.
     let _manager_lock;
     let output = match cli.command {
+        Command::Handoff(options) => return workflow::handoff(options),
         Command::Workflow(options) => return workflow::launch(options, &state_dir),
         Command::Preflight {
             worktree,
@@ -665,7 +672,7 @@ fn main() -> Result<ExitCode> {
             let (store, run) = existing(&run_id)?;
             ensure!(
                 !store.is_workflow(&run_id)?,
-                "Use workflow --resume-only with the approved plan"
+                "Use the original handoff or workflow command with --resume-only"
             );
             _manager_lock = store.manager_lock(&run_id)?;
             let supervisor = manager.supervisor(

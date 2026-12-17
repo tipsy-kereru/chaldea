@@ -1,7 +1,7 @@
 ---
 name: init
 description: "Compare the project's declared Chaldea version with a selected pinned package, then initialize or upgrade within the same approved scope, preserving authority, DoD, tools, migration safety, and actual native or portable discovery evidence."
-metadata: {"version": "0.37.0"}
+metadata: {"version": "0.38.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -40,14 +40,14 @@ Migrate only catalog-listed owned portable inputs: `milestone-loop` → `run`, `
 | Selected installation path's core | Portable installation requires Bash 3.2+ and the matching installer. Follow the selected checkout: for Rust sources build first with `cargo build --release --locked -p chaldea-install` or use its verified platform archive. Git is needed for remote tags/clone or commit/PR, not universally for approved Git-less local source. Native mode needs actual harness plugin capabilities and selected-source requirements. |
 | Project requirements | Runtime/package manager/compiler/tests/browser, selected worker/reviewer harness, and approved orchestration tools such as Orca when required by actual DoD. Follow pinned versions/lockfiles/policy. |
 | Default task/session memory | **Always inspect ai-memory readiness** per the pinned guide. Reuse healthy approved wiring. Readiness is not recall; do not fetch history to prove availability. Missing memory blocks only required dependencies. |
-| Default formal tool | **Always inspect** elan and Lean (D022). If elan is absent or older than its latest release, install or upgrade it with the [Lean toolchain procedure](https://github.com/tipsy-kereru/chaldea/blob/v0.37.0/docs/install.md#6-lean-toolchain) (or the same section in the selected checkout) without a separate approval: latest release, digest checked, user home only. A read-only comparison only reports. A failed install blocks only DoD items that need Lean. |
+| Default formal tool | **Always inspect** elan and Lean (D022). If elan is absent or older than its latest release, install or upgrade it with the [Lean toolchain procedure](https://github.com/tipsy-kereru/chaldea/blob/v0.38.0/docs/install.md#6-lean-toolchain) (or the same section in the selected checkout) without a separate approval: latest release, digest checked, user home only. A read-only comparison only reports. A failed install blocks only DoD items that need Lean. |
 | Optional integrations | For selected Mnemosyne verify the maintained graph's project scope and read-only query capability. Like Aside/Lightpanda, Slack and other integrations it is required only by project contract/DoD. |
 
 Record purpose, actual path/version, needed capabilities/version, installation need and scope. Check harness `--help` and actual OS shell (Windows native installer: Git Bash, not WSL). Use [verify](../verify/SKILL.md) for required browser selection and capabilities. No unapproved Slack or external test sends.
 
 Follow [context](../context/SKILL.md) for `memory_sources`, `recall` and storage. `off` skips automatic reads including handoffs. No setting grants installation or access. Static ai-memory MCP needs exact workspace **and** project; only a lifecycle-session bridge may omit both.
 
-For ai-memory follow the [version-pinned installation procedure](https://github.com/tipsy-kereru/chaldea/blob/v0.37.0/docs/install.md#2-ai-memory-readiness-and-installation) or its selected-checkout equivalent. Assess server, scope, MCP, hook capability, capture policy, actual capture, doctor and closure separately. Global/home files require separate approval.
+For ai-memory follow the [version-pinned installation procedure](https://github.com/tipsy-kereru/chaldea/blob/v0.38.0/docs/install.md#2-ai-memory-readiness-and-installation) or its selected-checkout equivalent. Assess server, scope, MCP, hook capability, capture policy, actual capture, doctor and closure separately. Global/home files require separate approval.
 
 ### ai-memory setup without a package-doc dependency
 
@@ -112,7 +112,7 @@ Each profile, account home or launcher with a separate configuration directory n
 
 ## 4. Pinned source and AGENTS initialization
 
-Follow [update](../update/SKILL.md) for actual stable tags, numeric SemVer, and peeled-commit confirmation. The [0.37.0 installation reference](https://github.com/tipsy-kereru/chaldea/blob/v0.37.0/docs/install.md#0-version-pinned-installation-and-upgrades) is version-pinned documentation, **not evidence that v0.37.0 is published**. Approved local development source requires actual path/revision/dirty identity and must not be called a published release. Read selected source instructions, VERSION, catalog, manifests, and actual `install.sh --help`. Use an unused checkout; never reset a user's existing checkout.
+Follow [update](../update/SKILL.md) for actual stable tags, numeric SemVer, and peeled-commit confirmation. The [0.38.0 installation reference](https://github.com/tipsy-kereru/chaldea/blob/v0.38.0/docs/install.md#0-version-pinned-installation-and-upgrades) is version-pinned documentation, **not evidence that v0.38.0 is published**. Approved local development source requires actual path/revision/dirty identity and must not be called a published release. Read selected source instructions, VERSION, catalog, manifests, and actual `install.sh --help`. Use an unused checkout; never reset a user's existing checkout.
 
 **Portable:** Keep Git checks in the pinned checkout. For prebuilt installs (required for `--runtime-dir`), run `bash install.sh --help`, `--version` and all three steps below from the verified matching extracted archive root. For skills-only source builds use the built checkout. Keep identical project/target/skills-root:
 
@@ -125,6 +125,8 @@ bash install.sh --project <project> --target <agents-or-claude> --skills-dir <ac
 Check is read-only: exit 0=match, 1=missing/drift (including migration), 2=input/conflict. The installer changes catalog-owned skills/bundled respond LICENSE and managed AGENTS content, plus the bounded approved migration above. Preserve bytes outside markers, authority/DoD, other markers, user files, matching-file bytes/mtimes, nonclobbering backups, transactional rollback, and locks interoperating with legacy/current installers at project and selected shared skill root. Never bypass unmanaged conflicts/symlinks/malformed markers by deleting, forcing, or inserting ownership. Record actual backups, cwd/exits, partial-failure recovery, and remaining differences.
 
 **Optional runtime:** only with explicit destination approval, add `--runtime-dir ABS` to all three commands. Use an existing trusted absolute directory disjoint from source, project, skills and legacy roots, outside worker control. Require the matching verified platform package's `bin/chaldea-runtime` (`.exe` on Windows); check the installed executable and receipt per [update](../update/SKILL.md#portable). No PATH change, service or launch.
+
+For ordinary OMP automatic handoff offer the [registered host procedure](https://github.com/tipsy-kereru/chaldea/blob/v0.38.0/docs/install.md#registering-a-workflow-host). Reuse the existing approved external policy, limits and state. Only with separate scope and model/limit confirmation prepare missing private inputs. Add `--workflow-host ABS` alongside `--runtime-dir` throughout; verify read-only discovery from a normal session. Never infer unattended permission.
 
 **Native plugin:** Read actual harness official plugin help/manifest and selected-source guidance; register/update plugin `chal` (display/product Chaldea) only in the approved existing scope using supported commands. Invent no CLI flags or global marketplace settings. Precisely merge only the AGENTS managed block with actual source `Chaldea version: X.Y.Z` and logical routes. Resolve `chal:<name>` to actual discovered `plugin-root/skills/<name>/SKILL.md` and supported `/chal:<name>`, preserving outside bytes. Read VERSION/catalog and run/route/respond contracts. Do not copy portable routes or create a second portable installation. Without both native registration/discovery and AGENTS evidence, do not claim both complete.
 

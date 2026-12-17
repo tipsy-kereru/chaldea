@@ -59,4 +59,29 @@ example : delivery 0 100 = .started := by decide
 example : delivery 1 100 = .sendIntent := by decide
 example : delivery 100 100 = .sent := by decide
 
+-- Discovery is read-only. Matching host evidence cannot promote an unapproved
+-- or managed request, nor can a resume request seed a second run.
+inductive Handoff where
+  | inspect | execute | resume
+  deriving DecidableEq
+
+def mayDispatch (request : Handoff) (approved managed matched bounded existing : Bool) : Bool :=
+  approved && !managed && matched && bounded &&
+    match request with
+    | .inspect => false
+    | .execute => true
+    | .resume => existing
+
+theorem handoff_requires_authority (r : Handoff) (a m h b e : Bool)
+    (ok : mayDispatch r a m h b e = true) :
+    a = true ∧ m = false ∧ h = true ∧ b = true ∧ r ≠ .inspect := by
+  cases r <;> cases a <;> cases m <;> cases h <;> cases b <;> simp_all [mayDispatch]
+
+theorem recovery_never_seeds (a m h b : Bool) :
+    mayDispatch .resume a m h b false = false := by simp [mayDispatch]
+
+example : mayDispatch .execute true false true true false = true := by decide
+example : mayDispatch .resume true false true true true = true := by decide
+example : mayDispatch .execute true false false true false = false := by decide
+
 end Chaldea.Runtime.Launch

@@ -1,10 +1,11 @@
 [package]
 name = "chaldea-install"
-version = "0.37.0"
+version = "0.38.0"
 edition = "2021"
 
 [dependencies]
 anyhow = "1"
+chaldea-settings = { path = "../settings" }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 clap = { version = "4", features = ["string"] }
 getrandom = { version = "0.4", features = ["std"] }

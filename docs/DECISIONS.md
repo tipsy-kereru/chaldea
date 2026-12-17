@@ -341,3 +341,9 @@ Decisions D001–D011 describe the authority and interfaces at the time of each 
 
 - Refine the default memory policy: `memory_sources` selects ai-memory (default), Mnemosyne, both or off independently of helper availability. A trusted project overrides global preference, not authorization. `recall` controls timing, never scope.
 - The coordinator performs authorized read-only recall, rechecks claims and records actual provenance. Managed workers receive only permitted, task-bound facts. No automatic provider execution in the Rust manager, raw memory in status, reviewer history or automatic writes. Missing context blocks only work that requires it.
+
+## D038 — Bind automatic handoff to an approved worktree
+
+- Ordinary OMP and standalone sessions share one coordinator contract, not executable instructions in the checkout, a new prompt hook or a second scheduler. `--workflow-host` is opt-in with `--runtime-dir`. The installer pins the engine, external policy and host configuration in a per-worktree receipt outside worker control.
+- `handoff` without a key only inspects. A keyed invocation checks the registered ceilings and private plan, then uses the existing workflow lease, task checks and independent review. Recovery cannot seed a new run. Neither successful discovery nor `approval: auto` grants authority.
+- Keep direct `workflow` for separately approved unregistered environments, not to bypass a registration conflict. No automatic installation, provider setup, background service or upgrade of a custom launcher.

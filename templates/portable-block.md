@@ -5,7 +5,7 @@ Chaldea means Continuous Hands-off Agentic Loop for Development, Evaluation & As
 Actual portable skill root (JSON path): {skill_root}.
 Logical chal:<name> resolves to chal-<name>/SKILL.md in this root (chal:run -> chal-run). The native plugin `chal` provides /chal:<name>. Portable discovery, native registration and this block are separate evidence.
 ### Routing
-- Workflow requests (including “칼데아로 진행”, “이 작업 실행”, milestone implementation) and chal:run: read chal-run, the single workflow owner. Apply its automatic Rust handoff only to authorized top-level execution, never to questions or child turns.
+- Workflow requests (including “칼데아로 진행”, “이 작업 실행”, milestone implementation) and chal:run: read chal-run, the single workflow owner. Ordinary OMP and standalone share its registered Rust handoff after planning. Verify the private installation before using any hint; never launch for questions, reviews or child turns.
 - chal:persistent / 지속모드: read chal-persistent for explicitly requested supervised execution or recovery under chal-run.
 - chal:route <query>: read chal-route, select the relevant leaf, execute it.
 - chal:discover: interview one question at a time before planning an unclear goal; discovery brief only, no implementation or authority.

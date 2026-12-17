@@ -1,6 +1,7 @@
 use crate::fsops::{read_file, same_path};
 use crate::{Change, Options};
 use anyhow::{bail, ensure, Context, Result};
+use chaldea_settings::handoff;
 use regex::{Captures, Regex};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -251,42 +252,72 @@ pub const RUNTIME: &str = if cfg!(windows) {
 };
 pub const RECEIPT: &str = "chaldea-runtime.sha256";
 
-fn runtime_version<'a>(receipt: &'a [u8], bytes: &[u8], path: &Path) -> Result<&'a str> {
+fn runtime_receipt<'a>(receipt: &'a [u8], bytes: &[u8], path: &Path) -> Result<(&'a str, &'a str)> {
     let (version, digest) = std::str::from_utf8(receipt)?
-        .split_once(' ')
+        .strip_suffix('\n')
+        .and_then(|line| line.split_once(' '))
         .with_context(|| format!("Invalid runtime receipt for {}", path.display()))?;
     ensure!(
-        valid_version(version) && digest == format!("{:x}\n", Sha256::digest(bytes)),
+        valid_version(version) && digest == format!("{:x}", Sha256::digest(bytes)),
         "Invalid receipt or modified runtime: {}",
         path.display()
     );
-    Ok(version)
+    Ok((version, digest))
 }
 
-pub fn plan_runtime(options: &Options, root: &Path, files: &mut Vec<Change>) -> Result<()> {
+pub fn plan_runtime(
+    options: &Options,
+    root: &Path,
+    files: &mut Vec<Change>,
+) -> Result<Option<handoff::Binding>> {
     let bin = options.package.join("bin");
     let source = bin.join(RUNTIME);
     let bytes = required(&source)?;
     let receipt = required(&bin.join(RECEIPT))?;
+    let (version, digest) = runtime_receipt(&receipt, &bytes, &source)?;
     ensure!(
-        runtime_version(&receipt, &bytes, &source)? == options.version
+        version == options.version
             && std::str::from_utf8(&required(&options.package.join("VERSION"))?)?.trim()
                 == options.version,
         "Runtime receipt does not match package VERSION: {}",
         source.display()
     );
 
+    let binding = if let Some(host) = &options.workflow_host {
+        host.check()?;
+        let approved = handoff::prepare(&host.path, digest)?;
+        ensure!(
+            approved.version == version,
+            "Workflow binding requires a matching installer and runtime version"
+        );
+        Some(approved)
+    } else {
+        None
+    };
+
     let path = root.join(RUNTIME);
     let marker = root.join(RECEIPT);
-    let old = read_file(&path)?;
-    let old_receipt = read_file(&marker)?;
+    let (old, old_receipt) = if binding.is_some() {
+        // Use the supervisor's file checks before offering a workflow install.
+        let old = if crate::fsops::inspect(&path)?.is_some() {
+            use std::io::Read;
+            let mut binary = Vec::new();
+            handoff::open_regular(&path)?.read_to_end(&mut binary)?;
+            Some(binary)
+        } else {
+            None
+        };
+        (old, handoff::read_receipt(&marker)?)
+    } else {
+        (read_file(&path)?, read_file(&marker)?)
+    };
     let binary_changed = old.as_deref() != Some(bytes.as_slice());
     let receipt_changed = old_receipt.as_deref() != Some(receipt.as_slice());
     if binary_changed || receipt_changed {
         match (&old, &old_receipt) {
             (None, None) => {}
             (Some(binary), Some(proof)) => {
-                let installed = runtime_version(proof, binary, &path)?;
+                let (installed, _) = runtime_receipt(proof, binary, &path)?;
                 refuse_downgrade(installed, &options.version, path.display())?;
             }
             _ => bail!(
@@ -324,7 +355,41 @@ pub fn plan_runtime(options: &Options, root: &Path, files: &mut Vec<Change>) -> 
             retired_parent: None,
         });
     }
-    Ok(())
+    if let Some(approved) = &binding {
+        let worktree = &approved.config.worktree;
+        ensure!(
+            crate::fsops::contains_directory(worktree, &options.project)?,
+            "--project must be inside the approved workflow worktree"
+        );
+        let path = handoff::binding_path(root, worktree)?;
+        let old = handoff::read_receipt(&path)?;
+        if let Some(bytes) = &old {
+            let previous = handoff::decode(bytes)
+                .with_context(|| format!("Invalid workflow receipt: {}", path.display()))?;
+            ensure!(
+                valid_version(&previous.version)
+                    && previous.host == approved.host
+                    && previous.config.worktree == *worktree,
+                "Preserving foreign workflow receipt: {}",
+                path.display()
+            );
+            refuse_downgrade(&previous.version, &options.version, path.display())?;
+        }
+        let new = handoff::encode(approved)?;
+        if old.as_ref() != Some(&new) {
+            files.push(Change {
+                path,
+                old,
+                new: Some(new),
+                #[cfg(unix)]
+                install_mode: Some(std::os::unix::fs::PermissionsExt::from_mode(0o600)),
+                #[cfg(not(unix))]
+                install_mode: None,
+                retired_parent: None,
+            });
+        }
+    }
+    Ok(binding)
 }
 
 // v0.12.0 shipped Python in the source package, never under portable skill roots.
@@ -428,9 +493,43 @@ pub fn plan_files(options: &Options) -> Result<Vec<Change>> {
     );
     let original = read_file(&agents)?;
     let template = String::from_utf8(required(&package.join("templates/portable-block.md"))?)?;
-    let snippet = template
+    let mut snippet = template
         .replace("{version}", version)
         .replace("{skill_root}", &serde_json::to_string(root)?);
+    if options.workflow_host.is_some() {
+        const HINT: &str = "Workflow engine hint (JSON path):";
+        let executable = options.runtime.as_ref().unwrap().path.join(RUNTIME);
+        for path in [root, &executable] {
+            let path = path.to_str().context("Invalid workflow routing path")?;
+            ensure!(
+                !path.contains("<!--")
+                    && !path.contains("-->")
+                    && !path
+                        .chars()
+                        .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')),
+                "Unsafe workflow routing path"
+            );
+        }
+        let end = snippet
+            .find(END)
+            .context("Missing managed AGENTS end marker")?;
+        ensure!(
+            snippet[..end].ends_with('\n')
+                && !snippet.contains(HINT)
+                && snippet
+                    .lines()
+                    .any(|line| line.strip_prefix("Chaldea version: ") == Some(version.as_str())),
+            "Invalid workflow routing template"
+        );
+        snippet.insert_str(
+            end,
+            &format!("{HINT} {}.\n", serde_json::to_string(&executable)?),
+        );
+        ensure!(
+            snippet.trim_end_matches(['\r', '\n']).len() <= 4500,
+            "Workflow routing block exceeds 4500 bytes"
+        );
+    }
     ensure!(
         managed_block(&snippet, version)? == Some(0..snippet.len()) && snippet.ends_with('\n'),
         "Invalid portable block template."

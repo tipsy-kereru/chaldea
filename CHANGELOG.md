@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.38.0 - 2026-12-16
+
+- Register one trusted workflow host per worktree with the portable installer. Ordinary OMP and standalone `chal:run` can now use the same pinned Rust engine, policy, limits and recovery key without a separate launcher or hook. Registration and inspection never dispatch tasks.
+
 ## 0.37.0 - 2026-12-16
 
 - Exercise source-filtered detached workflow execution through worker, required checks, review and stopped reattachment, plus accelerated 24- and 48-hour recovery, waiting and expiry without model calls.

@@ -1,7 +1,7 @@
 ---
 name: route
 description: "Classify English or Korean user/agent requests and explicit chal leaf invocations, then read and execute the selected skill within actual authority, distinguishing read-only research, leaf work, coordinated runs, version checks, and source development."
-metadata: {"version": "0.37.0"}
+metadata: {"version": "0.38.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -23,7 +23,7 @@ Execute the selected skill; do not just recommend it. Routing draws on pstack re
 |---|---|---|
 | Initialize project / 프로젝트 초기화 / `chal:init`, connect AGENTS, prepare required tools, compare/update installed version | [init](../init/SKILL.md) | Missing declaration means legacy/unrecorded version; compare target and run needed update in the same task. Lookup-only stays read-only. Classify before generic run/update. |
 | `chal:persistent` / `chal-persistent`; keep running after disconnect / 연결이 끊겨도 계속 실행해; persistent status, stop or recovery / 지속 실행 상태·중지·복구 | [persistent](../persistent/SKILL.md) | Before generic run. Only `chal:run` owns execution; never downgrade explicit persistence. |
-| Run with Chaldea / 칼데아 워크플로우로 작업을 진행해; development → verification → review → next approved node | [run](../run/SKILL.md) | Start only with no existing coordinator and actual coordination authority. |
+| Run with Chaldea / 칼데아 워크플로우로 작업을 진행해; development → verification → review → next approved node | [run](../run/SKILL.md) | Only an authorized top-level coordinator starts work. Ordinary OMP uses the same registered handoff as standalone. |
 | Investigate state/structure/possible causes/callers/material; explain only / 수정하지 마 | [investigate](../investigate/SKILL.md) | Read-only; the word "bug" alone does not authorize a debug fix. |
 | Unclear idea/goal before planning; interview me / 만들기 전에 인터뷰해 / brainstorm whether and what to build | [discover](../discover/SKILL.md) | One question at a time; output is a discovery brief only. No implementation, commit, or new authority. |
 | Which harness/model do coordinator, workers or reviewer use; choose or recommend them / 하네스·모델 정해줘, 추천해줘 | [harness](../harness/SKILL.md) | A lookup is read-only. Saving needs AGENTS write authority and explicit confirmation of the final table. Launches nothing. |
@@ -37,7 +37,7 @@ Execute the selected skill; do not just recommend it. Routing draws on pstack re
 | Diff defect judgment / trust-boundary review / finding disposition | [review](../review/SKILL.md) / [security-review](../security-review/SKILL.md) / [review-triage](../review-triage/SKILL.md) | Reviewers remain read-only. |
 | Mandatory CI lookup / risk approval / recovery or stale session cleanup (`남은 세션 정리`) / evaluation | [ci-gate](../ci-gate/SKILL.md) / [risk](../risk/SKILL.md) / [recovery](../recovery/SKILL.md) / [review-eval](../review-eval/SKILL.md) | Preserve leaf boundaries; prior-run sessions need read-only listing and explicit confirmation. |
 | Check version / 새 버전 있나 / explicitly approved installed-copy upgrade | [update](../update/SKILL.md) | Lookup read-only; upgrades only on explicitly approved targets. |
-| Implement/develop Chaldea source version 0.37.0 | implement, or run for coordinated work | No home/installed-copy modification through update. |
+| Implement/develop Chaldea source version 0.38.0 | implement, or run for coordinated work | No home/installed-copy modification through update. |
 | Change response presentation only | [respond](../respond/SKILL.md) | No change to authority, defects, or mandatory reporting. |
 | `chal:settings`, `chal:mode`, `chal:status` | Host settings controls, not skill names | Use only a verified host control. Otherwise report unavailable; never emulate a save by editing files, forwarding prompt text or launching a run. |
 | Explicit `chal:<leaf>` or `/chal:<leaf>` | Corresponding leaf body | Actual caller authority takes precedence over query text. |

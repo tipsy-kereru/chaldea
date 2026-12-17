@@ -1,6 +1,36 @@
-use super::{RoleBinding, RuntimePolicy};
 use anyhow::{ensure, Result};
+use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, fs, path::Path};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoleBinding {
+    pub harness: String,
+    pub model: String,
+    pub effort: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuntimePolicy {
+    pub coordinator: RoleBinding,
+    pub worker: RoleBinding,
+    pub reviewer: RoleBinding,
+    pub worker_fallback: Option<RoleBinding>,
+    pub reviewer_fallback: Option<RoleBinding>,
+    pub approval: String,
+}
+
+impl Default for RuntimePolicy {
+    fn default() -> Self {
+        Self {
+            coordinator: RoleBinding::default(),
+            worker: RoleBinding::default(),
+            reviewer: RoleBinding::default(),
+            worker_fallback: None,
+            reviewer_fallback: None,
+            approval: "ask".into(),
+        }
+    }
+}
 
 const START: &str = "<!-- chaldea-harness:start -->";
 const END: &str = "<!-- chaldea-harness:end -->";
@@ -18,19 +48,20 @@ const OPTIONAL: &[&str] = &["research", "verify", "worker fallback", "reviewer f
 pub struct PolicyParseError(pub String);
 
 pub fn parse_harness_policy(agents_md_path: &Path, worker_tier: &str) -> Result<RuntimePolicy> {
+    policy_from_bytes(&fs::read(agents_md_path)?, worker_tier)
+}
+
+pub fn policy_from_bytes(bytes: &[u8], worker_tier: &str) -> Result<RuntimePolicy> {
     ensure!(
         matches!(worker_tier, "light" | "standard" | "hard"),
         PolicyParseError(format!("Invalid worker tier: {worker_tier}"))
     );
-    let text = fs::read_to_string(agents_md_path)?;
+    let text = std::str::from_utf8(bytes)?;
     let starts = text.matches(START).count();
     let ends = text.matches(END).count();
     ensure!(
         starts != 0 || ends != 0,
-        PolicyParseError(format!(
-            "No chaldea-harness policy block found in {}",
-            agents_md_path.display()
-        ))
+        PolicyParseError("No chaldea-harness policy block found".into())
     );
     ensure!(
         starts == 1 && ends == 1,

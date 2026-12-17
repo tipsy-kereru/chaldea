@@ -10,7 +10,7 @@ use std::path::{Component, Path};
 
 const LIMIT: usize = 64 * 1024;
 
-pub(crate) fn read(path: &Path) -> Result<Option<Vec<u8>>> {
+pub fn read(path: &Path) -> Result<Option<Vec<u8>>> {
     let (parent, name) = split(path)?;
     let Some(dir) = optional(Directory::pin(parent))? else {
         return Ok(None);
@@ -145,7 +145,7 @@ fn optional<T>(result: io::Result<T>) -> io::Result<Option<T>> {
     }
 }
 
-fn split(path: &Path) -> Result<(&Path, &str)> {
+fn validate_path(path: &Path) -> Result<()> {
     ensure!(path.is_absolute(), "settings path must be absolute");
     for component in path.components() {
         match component {
@@ -179,6 +179,24 @@ fn split(path: &Path) -> Result<(&Path, &str)> {
             _ => anyhow::bail!("invalid settings path component"),
         }
     }
+    Ok(())
+}
+
+pub(crate) fn check_directory(path: &Path) -> Result<()> {
+    validate_path(path)?;
+    Directory::pin(path)?;
+    Ok(())
+}
+
+pub fn open_regular(path: &Path) -> Result<File> {
+    let (parent, name) = split(path)?;
+    let file = Directory::pin(parent)?.open(name)?;
+    checked_len(&file)?;
+    Ok(file)
+}
+
+fn split(path: &Path) -> Result<(&Path, &str)> {
+    validate_path(path)?;
     let name = path.file_name().context("missing settings filename")?;
     ensure!(
         path.as_os_str()

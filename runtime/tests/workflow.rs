@@ -7,10 +7,12 @@ use chaldea_runtime::{
     process_fence::get_process_start_marker,
     store::{StateStore, DEFAULT_DB_FILENAME},
 };
+use chaldea_settings::handoff::{binding_path, encode, prepare, Binding};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
     env, fs,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
     time::{Duration, Instant},
@@ -46,6 +48,7 @@ fn refused(cmd: &mut Command) -> Result<()> {
 struct Fixture {
     root: TempDir,
     approved: Value,
+    state: &'static str,
 }
 
 impl Fixture {
@@ -92,11 +95,57 @@ impl Fixture {
         let plan = NamedTempFile::new_in(root.path())?;
         serde_json::to_writer(plan.as_file(), &approved)?;
         plan.persist_noclobber(root.path().join("plan.json"))?;
-        Ok(Self { root, approved })
+        Ok(Self {
+            root,
+            approved,
+            state: "state",
+        })
     }
 
-    fn cli(&self, command: &str) -> Command {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_chaldea-runtime"));
+    fn install_handoff(&mut self) -> Result<(PathBuf, Binding)> {
+        let root = self.root.path().canonicalize()?;
+        let bin = root.join("bin");
+        let host = root.join("private");
+        self.state = "private/state";
+        fs::create_dir(&bin)?;
+        fs::create_dir(&host)?;
+        fs::create_dir(host.join("plans"))?;
+        fs::create_dir(host.join("state"))?;
+        fs::create_dir(root.join("global"))?;
+        fs::create_dir(root.join("machine"))?;
+        fs::write(host.join("AGENTS.md"), POLICY)?;
+        fs::write(
+            host.join("workflow.json"),
+            serde_json::to_vec(&json!({
+                "worktree": root.join("repo"),
+                "budget_turns": 6, "budget_usd": 2.0, "budget_retries": 0, "deadline_secs": 120,
+                "settings_global": root.join("global"), "settings_host": root.join("machine"),
+            }))?,
+        )?;
+        self.approved["budget_retries"] = json!(0);
+        fs::write(
+            host.join("plans/issue-42.json"),
+            serde_json::to_vec(&self.approved)?,
+        )?;
+        let source = Path::new(env!("CARGO_BIN_EXE_chaldea-runtime"));
+        let exe = bin.join(source.file_name().unwrap());
+        fs::copy(source, &exe)?;
+        let mut hash = Sha256::new();
+        std::io::copy(&mut fs::File::open(&exe)?, &mut hash)?;
+        let binding = prepare(&host, &format!("{:x}", hash.finalize()))?;
+        fs::write(
+            bin.join("chaldea-runtime.sha256"),
+            format!("{} {}\n", binding.version, binding.runtime_sha256),
+        )?;
+        fs::write(
+            binding_path(&bin, &binding.config.worktree)?,
+            encode(&binding)?,
+        )?;
+        Ok((exe, binding))
+    }
+
+    fn runtime(&self, exe: &Path) -> Command {
+        let mut cmd = Command::new(exe);
         cmd.current_dir(self.root.path())
             .env_remove("CHALDEA_MANAGED_TURN")
             .env("ORCA_CLI_COMMAND", self.root.path().join("no-orca"))
@@ -104,8 +153,19 @@ impl Fixture {
             .env(
                 "GIT_CONFIG_GLOBAL",
                 self.root.path().join("no-global-config"),
-            )
-            .args(["--state-dir", "state", command]);
+            );
+        cmd
+    }
+
+    fn cli(&self, command: &str) -> Command {
+        let mut cmd = self.runtime(Path::new(env!("CARGO_BIN_EXE_chaldea-runtime")));
+        cmd.args(["--state-dir", self.state, command]);
+        cmd
+    }
+
+    fn handoff(&self, exe: &Path, tree: &Path) -> Command {
+        let mut cmd = self.runtime(exe);
+        cmd.args(["handoff", "--worktree"]).arg(tree);
         cmd
     }
 
@@ -124,7 +184,7 @@ impl Fixture {
 
     fn store(&self) -> Result<StateStore> {
         StateStore::open(
-            &self.root.path().join("state"),
+            &self.root.path().join(self.state),
             &[],
             DEFAULT_DB_FILENAME,
             false,
@@ -190,6 +250,169 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn handoff_discovers_without_git_or_state_and_refuses_drift() -> Result<()> {
+    let mut f = Fixture::new(POLICY)?;
+    let (exe, mut binding) = f.install_handoff()?;
+    let tree = &binding.config.worktree;
+    let discover = || f.handoff(&exe, tree);
+    let view = success(discover().env("PATH", ""))?;
+    assert_eq!(view, serde_json::to_value(&binding)?);
+    assert_eq!(
+        discover().arg("--resume-only").output()?.status.code(),
+        Some(2)
+    );
+    refused(
+        f.runtime(&exe)
+            .args(["--state-dir", "other", "handoff", "--worktree"])
+            .arg(tree),
+    )?;
+    refused(discover().env("CHALDEA_MANAGED_TURN", "1"))?;
+    refused(&mut f.handoff(&exe, Path::new("repo")))?;
+    refused(&mut f.handoff(&exe, f.root.path()))?;
+    let traversal = discover().args(["--key", "../issue-42"]).output()?;
+    assert!(!traversal.status.success());
+    assert!(String::from_utf8_lossy(&traversal.stderr).contains("invalid workflow key"));
+
+    let policy = binding.host.join("AGENTS.md");
+    fs::write(&policy, format!("{POLICY}\n"))?;
+    refused(&mut discover())?;
+    fs::write(policy, POLICY)?;
+    let config = binding.host.join("workflow.json");
+    let mut changed = binding.config.clone();
+    changed.budget_turns += 1;
+    fs::write(&config, serde_json::to_vec(&changed)?)?;
+    refused(&mut discover())?;
+    fs::write(config, serde_json::to_vec(&binding.config)?)?;
+
+    // Matching receipts must not substitute for hashing the actual installed executable.
+    let bin = exe.parent().unwrap();
+    binding.runtime_sha256 = "0".repeat(64);
+    fs::write(
+        bin.join("chaldea-runtime.sha256"),
+        format!("{} {}\n", binding.version, binding.runtime_sha256),
+    )?;
+    fs::write(binding_path(bin, tree)?, encode(&binding)?)?;
+    refused(&mut discover())?;
+    assert!(fs::read_dir(binding.host.join("state"))?.next().is_none());
+    Ok(())
+}
+
+#[test]
+fn handoff_rejects_private_roots_in_the_linked_checkouts_common_repository() -> Result<()> {
+    let mut f = Fixture::new(POLICY)?;
+    let (exe, binding) = f.install_handoff()?;
+    let primary = &binding.config.worktree;
+    let out = git_command()
+        .current_dir(primary)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", f.root.path().join("no-global-config"))
+        .args(["worktree", "add", "--detach", "../linked", "HEAD"])
+        .output()?;
+    ensure!(out.status.success(), "git worktree add: {out:?}");
+    let mut config = binding.config.clone();
+    config.worktree = primary.with_file_name("linked");
+    config.settings_global = Some(primary.clone());
+    fs::write(
+        binding.host.join("workflow.json"),
+        serde_json::to_vec(&config)?,
+    )?;
+    let linked = prepare(&binding.host, &binding.runtime_sha256)?;
+    fs::write(
+        binding_path(exe.parent().unwrap(), &config.worktree)?,
+        encode(&linked)?,
+    )?;
+    refused(&mut f.handoff(&exe, &config.worktree))?;
+    refused(
+        f.handoff(&exe, &config.worktree)
+            .args(["--key", "issue-42"]),
+    )?;
+    assert!(fs::read_dir(binding.host.join("state"))?.next().is_none());
+    Ok(())
+}
+
+#[test]
+fn direct_workflow_cannot_replace_a_registration_or_adopt_its_run() -> Result<()> {
+    let mut f = Fixture::new(POLICY)?;
+    let (exe, binding) = f.install_handoff()?;
+    let tree = &binding.config.worktree;
+    let receipt = binding_path(exe.parent().unwrap(), tree)?;
+    let direct = || {
+        let mut cmd = f.runtime(&exe);
+        cmd.args(["--state-dir", f.state, "workflow", "--worktree"])
+            .arg(tree)
+            .arg("--agents-md")
+            .arg(binding.host.join("AGENTS.md"))
+            .arg("--plan")
+            .arg(binding.host.join("plans/issue-42.json"))
+            .arg("--settings-global")
+            .arg(binding.config.settings_global.as_ref().unwrap())
+            .arg("--settings-host")
+            .arg(binding.config.settings_host.as_ref().unwrap());
+        cmd
+    };
+    refused(&mut direct())?;
+    fs::write(&receipt, b"invalid")?;
+    refused(&mut direct())?;
+    assert!(fs::read_dir(binding.host.join("state"))?.next().is_none());
+
+    fs::write(&receipt, encode(&binding)?)?;
+    let run = success(f.handoff(&exe, tree).args(["--key", "issue-42"]))?;
+    let id = run["run_id"].as_str().context("Missing run ID")?;
+    fs::remove_file(receipt)?;
+    refused(direct().arg("--resume-only"))?;
+    success(f.cli("cancel").args(["--run-id", id]))?;
+    f.until(id, |s| s["manager_present"] == false)?;
+    Ok(())
+}
+
+#[test]
+fn handoff_admits_only_the_bound_plan_and_rejoins_one_offline_manager() -> Result<()> {
+    // A checkout policy cannot substitute for the private approval.
+    let mut f = Fixture::new(&POLICY.replace("approval: auto", "approval: ask"))?;
+    let (exe, binding) = f.install_handoff()?;
+    let plan = binding.host.join("plans/issue-42.json");
+    let request = || {
+        let mut cmd = f.handoff(&exe, &binding.config.worktree);
+        cmd.args(["--key", "issue-42"]);
+        cmd
+    };
+    refused(request().env("CHALDEA_MANAGED_TURN", "1"))?;
+    refused(request().arg("--resume-only"))?;
+    for (field, value) in [("key", json!("another")), ("budget_retries", json!(1))] {
+        let mut changed = f.approved.clone();
+        changed[field] = value;
+        fs::write(&plan, serde_json::to_vec(&changed)?)?;
+        refused(request().arg("--foreground"))?;
+    }
+    fs::write(&plan, serde_json::to_vec(&f.approved)?)?;
+    let alias = binding.config.worktree.join(".git/shared-plan.json");
+    fs::hard_link(&plan, &alias)?;
+    refused(&mut request())?;
+    fs::remove_file(alias)?;
+    assert!(fs::read_dir(binding.host.join("state"))?.next().is_none());
+    let started = success(&mut request())?;
+    assert_eq!(started["action"], "started");
+    let id = started["run_id"].as_str().context("Missing run ID")?;
+    let held = f.until(id, |s| s["open_decisions"][0].is_object())?;
+    assert_eq!(held["turns_used"], 0);
+    assert_eq!(
+        held["open_decisions"][0]["requested_permission"],
+        "supported_unattended_adapter"
+    );
+    let attached = success(request().args(["--resume-only", "--foreground"]))?;
+    assert_eq!(attached["action"], "attached");
+    assert_eq!(attached["owner_id"], started["owner_id"]);
+    success(f.cli("cancel").args(["--run-id", id]))?;
+    f.until(id, |s| s["manager_present"] == false)?;
+    let stopped = success(request().arg("--resume-only"))?;
+    assert_eq!(stopped["action"], "stopped");
+    assert_eq!(stopped["status"], "cancelled");
+    assert_eq!(stopped["run_id"], id);
+    assert!(f.store()?.list_attempts(id)?.is_empty());
+    Ok(())
+}
+
+#[test]
 fn workflow_refuses_unapproved_inputs_before_creating_state() -> Result<()> {
     let ask = Fixture::new(&POLICY.replace("approval: auto", "approval: ask"))?;
     refused(&mut ask.workflow())?;
@@ -222,6 +445,37 @@ fn workflow_refuses_unapproved_inputs_before_creating_state() -> Result<()> {
         "repo/plan.json",
     ]))?;
     assert!(!f.root.path().join("state").exists());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn unregistered_workflow_accepts_a_unix_checkout_named_aux() -> Result<()> {
+    let f = Fixture::new(POLICY)?;
+    fs::rename(f.root.path().join("repo"), f.root.path().join("aux"))?;
+    let direct = || {
+        let mut cmd = f.cli("workflow");
+        cmd.args([
+            "--worktree",
+            "aux",
+            "--agents-md",
+            "aux/AGENTS.md",
+            "--plan",
+            "plan.json",
+        ]);
+        cmd
+    };
+    let run = success(&mut direct())?;
+    assert_eq!(run["action"], "started");
+    let id = run["run_id"].as_str().context("Missing run ID")?;
+    let attached = success(direct().arg("--resume-only"))?;
+    assert_eq!(attached["action"], "attached");
+    assert_eq!(attached["run_id"], id);
+    success(f.cli("cancel").args(["--run-id", id]))?;
+    f.until(id, |s| s["manager_present"] == false)?;
+    let stopped = success(direct().arg("--resume-only"))?;
+    assert_eq!(stopped["action"], "stopped");
+    assert_eq!(stopped["run_id"], id);
     Ok(())
 }
 
@@ -585,7 +839,10 @@ fn complete_offline(adaptive: bool) -> Result<()> {
     };
     let repo = root.join(name);
     fs::rename(root.join("repo"), &repo)?;
-    let child = root.join(format!("chaldea-experiment-child{}", env::consts::EXE_SUFFIX));
+    let child = root.join(format!(
+        "chaldea-experiment-child{}",
+        env::consts::EXE_SUFFIX
+    ));
     fs::copy(env!("CARGO_BIN_EXE_chaldea-experiments"), &child)?;
     for role in ["claude", "codex"] {
         #[cfg(windows)]
