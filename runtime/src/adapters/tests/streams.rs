@@ -1,8 +1,133 @@
 use super::super::{
     agy::parse_agy_stream_json, claude::parse_claude_stream_json, codex::parse_codex_jsonl,
-    stream::normalize_verdict,
+    stream::normalize_verdict, Event, Tool,
 };
 use serde_json::json;
+
+#[test]
+fn observations_use_closed_classes_not_raw_content() {
+    let claude = parse_claude_stream_json(
+        r#"{"type":"system","subtype":"compact_boundary"}
+        {"type":"assistant","message":{"content":[{"type":"tool_use","name":"Write","input":{"content":"private"}}]}}
+        {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"private","content":"private"}]}}
+        {"type":"result","permission_denials":[{"tool_name":"private_extension","tool_input":{"path":"private"}}]}"#,
+        "",
+        0,
+    );
+    assert_eq!(
+        claude.log.events,
+        [
+            Event::ContextCompacted,
+            Event::ModelResponded,
+            Event::ToolRequested(Tool::Write),
+            Event::ToolCompleted(Tool::Other),
+            Event::ToolDenied(Tool::Other),
+            Event::TurnFailed,
+        ]
+    );
+    assert!(!serde_json::to_string(&claude.log)
+        .unwrap()
+        .contains("private"));
+    let codex = parse_codex_jsonl(
+        r#"{"type":"item.started","item":{"type":"command_execution","command":"private"}}
+        {"type":"item.completed","item":{"type":"command_execution","exit_code":1}}
+        {"type":"item.completed","item":{"type":"file_change","status":"completed","changes":[{"path":"private"}]}}
+        {"type":"item.completed","item":{"type":"agent_message","text":"done"}}
+        {"type":"turn.completed","usage":{"input_tokens":2}}"#,
+        "",
+        0,
+    );
+    assert_eq!(
+        codex.log.events,
+        [
+            Event::ToolRequested(Tool::Shell),
+            Event::ToolFailed(Tool::Shell),
+            Event::ToolCompleted(Tool::Write),
+            Event::FileChanged,
+            Event::ModelResponded,
+            Event::TurnCompleted,
+        ]
+    );
+    let agy = parse_agy_stream_json(
+        r#"{"event":"step_update","step_update":{"step_index":1,"state":"RUNNING","step_type":"tool","tool_name":"write_file"}}
+        {"event":"step_update","step_update":{"step_index":1,"state":"RUNNING","step_type":"tool","tool_name":"write_file"}}
+        {"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool","tool_name":"write_file"}}
+        {"event":"result","result":{"status":"SUCCESS","response":"done"}}"#,
+        "",
+        0,
+    );
+    assert_eq!(
+        agy.log.events,
+        [
+            Event::ToolRequested(Tool::Write),
+            Event::ToolCompleted(Tool::Write),
+            Event::TurnCompleted,
+        ]
+    );
+}
+
+#[test]
+fn codex_declines_and_legacy_responses_are_observed_without_changing_verdicts() {
+    for response in [
+        r#"{"type":"item.completed","item":{"text":"VERDICT: PASS"}}"#,
+        r#"{"type":"message.completed","content":[{"text":"VERDICT: PASS"}]}"#,
+    ] {
+        let stream = format!(
+            "{}\n{response}",
+            r#"{"type":"item.completed","item":{"type":"file_change","status":"declined","changes":[{"path":"private"}]}}"#
+        );
+        let parsed = parse_codex_jsonl(&stream, "", 0);
+        assert_eq!(
+            parsed.log.events,
+            [Event::ToolDenied(Tool::Write), Event::ModelResponded]
+        );
+        assert!(!parsed.permission_denied);
+        assert_eq!(parsed.verdict.as_deref(), Some("pass"));
+    }
+}
+
+#[test]
+fn agy_repeated_step_snapshots_do_not_inflate_denials_or_overflow() {
+    let denied = r#"{"event":"step_update","step_update":{"step_index":2,"step_type":"tool","state":"ERROR","tool_name":"write_file","tool_info":{"error":"permission check failed"}}}"#;
+    let result = r#"{"event":"result","result":{"status":"SUCCESS","response":"VERDICT: PASS"}}"#;
+    let turn = parse_agy_stream_json(&format!("{denied}\n{denied}\n{result}"), "", 0);
+    assert_eq!(turn.permission_denials.len(), 1);
+    assert_eq!(
+        turn.log.events,
+        [Event::ToolDenied(Tool::Write), Event::TurnFailed]
+    );
+    assert!(turn.verdict.is_none());
+
+    let step = |index| {
+        format!(
+            r#"{{"event":"step_update","step_update":{{"step_index":{index},"step_type":"tool","state":"DONE"}}}}"#
+        )
+    };
+    let mut stream = (0..128).map(step).collect::<Vec<_>>();
+    stream.extend([step(1), step(127), step(128), step(128), result.into()]);
+    let turn = parse_agy_stream_json(&stream.join("\n"), "", 0);
+    assert_eq!(turn.log.dropped, 2);
+    assert_eq!(turn.verdict.as_deref(), Some("pass"));
+    let late = denied.replace("\"step_index\":2", "\"step_index\":129");
+    let turn = parse_agy_stream_json(
+        &format!("{}\n{late}\n{late}\n{result}", stream[..128].join("\n")),
+        "",
+        0,
+    );
+    assert_eq!(turn.permission_denials.len(), 1);
+    assert_eq!(turn.log.dropped, 2);
+    assert!(turn.verdict.is_none());
+}
+
+#[test]
+fn event_overflow_does_not_hide_final_verdict() {
+    let stream = "{\"type\":\"system\",\"subtype\":\"compact_boundary\"}\n".repeat(130)
+        + r#"{"type":"result","result":"VERDICT: PASS"}"#;
+    let turn = parse_claude_stream_json(&stream, "", 0);
+    assert_eq!(turn.log.events.len(), 128);
+    assert_eq!(turn.log.dropped, 3);
+    assert_eq!(turn.verdict.as_deref(), Some("pass"));
+}
 
 #[test]
 fn only_final_standalone_verdict_counts() {

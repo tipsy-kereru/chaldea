@@ -67,6 +67,7 @@ pub fn probe_claude_capabilities(role: &str, worktree: &Path, check_auth: bool) 
     probe(
         Harness::Claude,
         role,
+        role == "worker",
         worktree,
         None,
         check_auth,
@@ -77,6 +78,7 @@ pub fn probe_codex_capabilities(role: &str, worktree: &Path, check_auth: bool) -
     probe(
         Harness::Codex,
         role,
+        role == "worker",
         worktree,
         None,
         check_auth,
@@ -87,6 +89,7 @@ pub fn probe_agy_capabilities(role: &str, worktree: &Path, check_auth: bool) -> 
     probe(
         Harness::Agy,
         role,
+        role == "worker",
         worktree,
         None,
         check_auth,
@@ -98,6 +101,7 @@ pub fn probe_omp_capabilities(role: &str, worktree: &Path, check_auth: bool) -> 
     probe(
         Harness::Omp,
         role,
+        role == "worker",
         worktree,
         None,
         check_auth,
@@ -171,6 +175,7 @@ fn checked_output(result: Result<Captured>) -> Result<Captured, String> {
 pub(super) fn probe(
     kind: Harness,
     role: &str,
+    writable: bool,
     worktree: &Path,
     binary: Option<&str>,
     check_auth: bool,
@@ -184,6 +189,12 @@ pub(super) fn probe(
         reason,
         supports_unattended: ok,
     };
+    if !matches!(role, "worker" | "reviewer") {
+        return result(
+            false,
+            "Unsupported role; expected worker or reviewer".into(),
+        );
+    }
     if !worktree.is_dir() {
         return result(
             false,
@@ -195,12 +206,6 @@ pub(super) fn probe(
     };
     let mut run = |args: &[&str]| checked_output(runner(&bin, args, worktree));
     if kind == Harness::Omp {
-        if !matches!(role, "worker" | "reviewer") {
-            return result(
-                false,
-                "Unsupported omp role; expected worker or reviewer".into(),
-            );
-        }
         let version = match run(&["--version"]) {
             Ok(output) => output,
             Err(rc) => return result(false, format!("omp --version failed ({rc})")),
@@ -283,14 +288,26 @@ pub(super) fn probe(
             "glob",
         ],
     };
-    let extra: &[&str] = match (kind, role) {
-        (Harness::Claude, "reviewer") => &["--restricted", "--strict-mcp-config", "--tools"],
-        (Harness::Omp, "worker") => &["edit", "write"],
+    let extra: &[&str] = match (kind, writable) {
+        (Harness::Claude, true) => &[
+            "--restricted",
+            "--strict-mcp-config",
+            "--tools",
+            "--allowedTools",
+            "dontAsk",
+        ],
+        (Harness::Claude, false) => &["--restricted", "--strict-mcp-config", "--tools"],
+        (Harness::Omp, true) => &["edit", "write"],
         _ => &[],
     };
     let advertised = |flag: &str| {
         if kind == Harness::Omp {
             omp_advertises(&output.stdout, flag) || omp_advertises(&output.stderr, flag)
+        } else if kind == Harness::Claude {
+            [&output.stdout, &output.stderr].iter().any(|text| {
+                text.split(|c: char| c.is_whitespace() || ",\"()".contains(c))
+                    .any(|token| token == flag)
+            })
         } else {
             output.stdout.contains(flag) || output.stderr.contains(flag)
         }
@@ -325,11 +342,8 @@ pub(super) fn probe(
         );
     }
     if kind == Harness::Codex {
-        if role == "reviewer" && !advertised("read-only") {
-            return result(
-                false,
-                "Installed codex exec does not advertise read-only sandbox for reviewer".into(),
-            );
+        if !advertised("read-only") || (writable && !advertised("workspace-write")) {
+            return result(false, "Missing required Codex sandbox mode".into());
         }
         let resume = match run(&["exec", "resume", "--help"]) {
             Ok(output) => output,
@@ -373,8 +387,8 @@ pub(super) fn probe(
         }
     }
     result(true, match kind {
-        Harness::Claude => format!("claude verified for unattended role={role} (--permission-prompts none supported)"),
-        Harness::Codex => format!("codex exec verified for unattended role={role} (-s {})", if role == "reviewer" { "read-only" } else { "workspace-write" }),
+        Harness::Claude => format!("claude verified for unattended role={role} (restricted tools; {})", if writable { "path rules for authorized writes" } else { "read-only" }),
+        Harness::Codex => format!("codex exec verified for unattended role={role} (-s {})", if writable { "workspace-write" } else { "read-only" }),
         Harness::Agy => format!("agy verified for unattended role={role} (--settings deny rules + --sandbox supported)"),
         Harness::Omp => format!("omp verified for unattended role={role} (restricted built-in tools; authentication not checked)"),
     })
@@ -422,6 +436,7 @@ Built-in Tools (names accepted by --tools):
         probe(
             Harness::Omp,
             role,
+            role == "worker",
             Path::new("."),
             binary.to_str(),
             auth,

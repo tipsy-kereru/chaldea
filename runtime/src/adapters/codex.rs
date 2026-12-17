@@ -1,4 +1,5 @@
 use super::stream::{events, is_alias, validate_cli_token, ParsedTurn};
+use super::{Event, Tool};
 use anyhow::Result;
 use regex::Regex;
 use std::{path::Path, sync::LazyLock};
@@ -61,18 +62,55 @@ pub fn parse_codex_jsonl(stdout: &str, stderr: &str, exit_code: i64) -> ParsedTu
     for obj in events(stdout) {
         turn.session(&obj["thread_id"]);
         match obj["type"].as_str() {
-            Some("turn.completed") => turn.tokens(&obj["usage"]),
+            Some("turn.completed") => {
+                turn.saw_result = true;
+                turn.tokens(&obj["usage"]);
+            }
             Some(kind @ ("error" | "turn.failed")) => {
                 let error = if kind == "error" { &obj } else { &obj["error"] };
                 let message = error["message"].as_str().filter(|s| !s.trim().is_empty());
                 turn.errors.push(message.unwrap_or(kind).into());
             }
-            Some("item.completed" | "message.completed") => {
+            Some(kind @ ("item.started" | "item.completed" | "message.completed")) => {
                 let item = if obj["item"].is_object() {
                     &obj["item"]
                 } else {
                     &obj
                 };
+                let tool = match item["type"].as_str() {
+                    Some("command_execution") => Some(Tool::Shell),
+                    Some("file_change") => Some(Tool::Write),
+                    Some("web_search") => Some(Tool::Search),
+                    Some("mcp_tool_call" | "collab_tool_call" | "tool_call") => Some(Tool::Other),
+                    _ => None,
+                };
+                if kind == "item.started" {
+                    if let Some(tool) = tool {
+                        turn.log.push(Event::ToolRequested(tool));
+                    }
+                    continue;
+                }
+                if let Some(tool) = tool {
+                    if item["status"] == "declined" {
+                        turn.log.push(Event::ToolDenied(tool));
+                        continue;
+                    }
+                    let failed = item["status"] == "failed"
+                        || item["exit_code"].as_i64().is_some_and(|code| code != 0)
+                        || !item["error"].is_null();
+                    if failed {
+                        turn.log.push(Event::ToolFailed(tool));
+                    } else {
+                        turn.log.push(Event::ToolCompleted(tool));
+                        if tool == Tool::Write
+                            && item["status"] == "completed"
+                            && item["changes"].as_array().is_some_and(|v| !v.is_empty())
+                        {
+                            turn.log.push(Event::FileChanged);
+                        }
+                    }
+                    continue;
+                }
                 if item["type"] == "error" {
                     turn.errors
                         .push(item["message"].as_str().unwrap_or("error").into());
@@ -102,10 +140,14 @@ pub fn parse_codex_jsonl(stdout: &str, stderr: &str, exit_code: i64) -> ParsedTu
                         .filter_map(|p| p["text"].as_str())
                         .filter(|text| !text.trim().is_empty())
                         .collect();
-                    if !blocks.is_empty() {
-                        turn.text = blocks.join("\n").trim().into();
+                    if blocks.is_empty() {
+                        continue;
                     }
+                    turn.text = blocks.join("\n").trim().into();
+                } else {
+                    continue;
                 }
+                turn.log.push(Event::ModelResponded);
             }
             _ => {}
         }

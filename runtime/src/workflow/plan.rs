@@ -1,5 +1,7 @@
 use anyhow::{ensure, Context, Result};
-use chaldea_runtime::{knowledge::Record, models::TaskSpec, store::RunLimits};
+use chaldea_runtime::{
+    disk_gate::valid_allowed_path, knowledge::Record, models::TaskSpec, store::RunLimits,
+};
 use chaldea_settings::handoff::Config;
 use serde::de::{value::MapAccessDeserializer, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
@@ -76,22 +78,6 @@ struct Task {
     optimize_on_miss: bool,
     #[serde(default)]
     knowledge: Vec<Object<Record>>,
-}
-
-fn safe_path(path: &str) -> bool {
-    // D025 accepts either separator, leading ./, directory suffixes and anchored globs.
-    let mut path = path;
-    while let Some(rest) = path.strip_prefix("./").or_else(|| path.strip_prefix(".\\")) {
-        path = rest;
-    }
-    let path = path.strip_suffix(['/', '\\']).unwrap_or(path);
-    !path.contains(':')
-        && !path.contains(char::is_control)
-        && path.split(['/', '\\']).all(|part| {
-            !matches!(part.trim(), "" | "." | "..")
-                && !part.eq_ignore_ascii_case(".git")
-                && (!part.contains(['*', '?', '[']) || glob::Pattern::new(part).is_ok())
-        })
 }
 
 impl Plan {
@@ -179,7 +165,8 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Plan> {
             "task {task_id}: expected title and spec"
         );
         ensure!(
-            !task.allowed_paths.is_empty() && task.allowed_paths.iter().all(|p| safe_path(p)),
+            !task.allowed_paths.is_empty()
+                && task.allowed_paths.iter().all(|p| valid_allowed_path(p)),
             "task {task_id}: invalid allowed_paths"
         );
         ensure!(

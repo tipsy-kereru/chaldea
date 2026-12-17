@@ -4,6 +4,8 @@ pub mod agy;
 mod child;
 pub mod claude;
 pub mod codex;
+mod events;
+pub use events::{Event, EventLog, Execution, Tool, WritePolicy};
 mod omp;
 mod omp_command;
 pub use chaldea_settings::policy_parser;
@@ -51,6 +53,8 @@ pub struct TurnResult {
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
     pub observed_cost_usd: Option<f64>,
+    #[serde(default)]
+    pub execution: Option<Execution>,
     pub cost_usd: f64,
     pub permission_request: Option<Value>,
     pub rate_limit_reset: Option<String>,
@@ -132,6 +136,58 @@ enum Harness {
 }
 
 impl Harness {
+    fn writable(self, role: &str, approval: &str, paths: &[String]) -> bool {
+        role == "worker" && !paths.is_empty() && (self == Self::Codex || approval == "auto")
+    }
+
+    fn write_policy(
+        self,
+        role: &str,
+        approval: &str,
+        root: &Path,
+        paths: &[String],
+    ) -> Result<WritePolicy> {
+        anyhow::ensure!(
+            matches!(role, "worker" | "reviewer"),
+            "Invalid harness role"
+        );
+        if role == "reviewer" {
+            return Ok(WritePolicy::ReadOnly);
+        }
+        let writable = self.writable(role, approval, paths);
+        for path in paths {
+            anyhow::ensure!(
+                crate::disk_gate::valid_allowed_path(path),
+                "Invalid write scope"
+            );
+            let path = path.replace('\\', "/");
+            let path = path.trim_start_matches("./");
+            let prefix = path.split(['*', '?', '[']).next().unwrap();
+            let literal = if prefix.len() == path.len() {
+                path.trim_end_matches('/')
+            } else {
+                prefix.rsplit_once('/').map_or("", |(dir, _)| dir)
+            };
+            if !literal.is_empty() {
+                crate::disk_gate::parents_present(root, literal)?;
+                anyhow::ensure!(
+                    !crate::store::is_link(&root.join(literal))?,
+                    "Redirected write scope"
+                );
+            }
+            if writable && self == Self::Claude {
+                claude::check_pattern(path)?;
+            }
+        }
+        Ok(if !writable {
+            WritePolicy::ReadOnly
+        } else if self == Self::Claude {
+            WritePolicy::PathRules
+        } else {
+            WritePolicy::PostAudit
+        })
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::Claude => "claude",
@@ -177,8 +233,24 @@ macro_rules! adapter {
                 &self,
                 role: &str,
                 worktree: &Path,
-                _allowed_paths: &[String],
+                allowed_paths: &[String],
             ) -> PreflightResult {
+                let policy = match Harness::$kind.write_policy(
+                    role,
+                    &self.approval,
+                    worktree,
+                    allowed_paths,
+                ) {
+                    Ok(policy) => policy,
+                    Err(err) => {
+                        return PreflightResult {
+                            harness: self.name().into(),
+                            role: role.into(),
+                            reason: err.to_string(),
+                            ..Default::default()
+                        }
+                    }
+                };
                 if Harness::$kind == Harness::Omp && self.approval != "auto" {
                     return PreflightResult {
                         harness: "omp".into(),
@@ -190,6 +262,7 @@ macro_rules! adapter {
                 preflight::probe(
                     Harness::$kind,
                     role,
+                    policy != WritePolicy::ReadOnly,
                     worktree,
                     self.binary.as_deref(),
                     self.check_auth,

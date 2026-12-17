@@ -299,6 +299,21 @@ pub(crate) fn observe(
     Ok((stable, first, second))
 }
 
+// Plans and direct runtime launches must accept the same rooted D025 patterns.
+pub fn valid_allowed_path(mut path: &str) -> bool {
+    while let Some(rest) = path.strip_prefix("./").or_else(|| path.strip_prefix(".\\")) {
+        path = rest;
+    }
+    let path = path.strip_suffix(['/', '\\']).unwrap_or(path);
+    !path.contains(':')
+        && !path.chars().any(char::is_control)
+        && path.split(['/', '\\']).all(|part| {
+            !matches!(part.trim(), "" | "." | "..")
+                && !part.eq_ignore_ascii_case(".git")
+                && (!part.contains(['*', '?', '[']) || glob::Pattern::new(part).is_ok())
+        })
+}
+
 pub(crate) fn matches_allowed(rel: &str, pattern: &str) -> bool {
     let pattern = pattern.replace('\\', "/");
     let pattern = pattern.trim_start_matches("./");

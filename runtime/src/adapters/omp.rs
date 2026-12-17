@@ -1,4 +1,4 @@
-use super::ParsedTurn;
+use super::{Event as Observation, ParsedTurn, Tool};
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -41,6 +41,10 @@ struct Event<'a> {
     message: Value,
     #[serde(default)]
     error: Value,
+    #[serde(default)]
+    tool_name: Value,
+    #[serde(default)]
+    is_error: Value,
     #[serde(default = "legacy_terminal")]
     is_terminal: bool,
     #[serde(default = "legacy_terminal")]
@@ -85,12 +89,18 @@ fn parse_stream(stdout: &str, expected: &str) -> Option<ParsedTurn> {
         let event = event?;
         match event.kind {
             "session" | "" => return None,
-            "agent_start"
-            | "turn_start"
-            | "message_start"
-            | "message_update"
-            | "tool_execution_start"
-            | "tool_execution_end" => last = Value::Null,
+            "agent_start" | "turn_start" | "message_start" | "message_update" => last = Value::Null,
+            "tool_execution_start" | "tool_execution_end" => {
+                last = Value::Null;
+                let tool = Tool::classify(event.tool_name.as_str().unwrap_or_default());
+                turn.log.push(if event.kind == "tool_execution_start" {
+                    Observation::ToolRequested(tool)
+                } else if event.is_error == true {
+                    Observation::ToolFailed(tool)
+                } else {
+                    Observation::ToolCompleted(tool)
+                });
+            }
             "message_end" => {
                 last = Value::Null;
                 let message = event.message;
@@ -103,6 +113,7 @@ fn parse_stream(stdout: &str, expected: &str) -> Option<ParsedTurn> {
                     }
                 }
                 add_usage(&mut turn, &message["usage"])?;
+                turn.log.push(Observation::ModelResponded);
                 match message["stopReason"].as_str()? {
                     "toolUse" => {
                         message["content"].as_array()?;
@@ -198,7 +209,8 @@ mod tests {
     fn only_final_text_counts_and_usage_sums_completed_tool_rounds_once() {
         let body = r#"{"type":"message_end","message":{"role":"user","content":"VERDICT: PASS","usage":{"input":300}}}
             {"type":"message_end","message":{"role":"assistant","stopReason":"toolUse","content":[{"type":"text","text":"VERDICT: PASS"},{"type":"toolCall"}],"usage":{"input":10,"output":4,"cost":{"total":0.25}}}}
-            {"type":"tool_execution_end","isError":true,"error":"approval required; 429"}
+            {"type":"tool_execution_start","toolName":"edit","args":{"content":"private"}}
+            {"type":"tool_execution_end","toolName":"edit","isError":true,"error":"approval required; 429"}
             {"type":"message_end","message":{"role":"toolResult","isError":true,"errorMessage":"approval required; 429","content":[{"type":"text","text":"VERDICT: PASS"}],"usage":{"input":500}}}
             {"type":"message_update","message":{"role":"assistant","usage":{"input":700}}}
             {"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"  Reviewed HTTP 429"},{"type":"thinking","text":"VERDICT: PASS"},{"type":"text","text":"VERDICT: REQUEST CHANGES\n"}],"usage":{"input":2,"output":3,"cacheRead":40,"cost":{"total":0.125}}}}
@@ -210,6 +222,16 @@ mod tests {
         assert!(!turn.is_error && !turn.rate_limited && turn.permission_denials.is_empty());
         assert_eq!((turn.input_tokens, turn.output_tokens), (Some(12), Some(7)));
         assert_eq!(turn.observed_cost_usd, Some(0.375));
+        assert_eq!(
+            turn.log.events,
+            [
+                Observation::ModelResponded,
+                Observation::ToolRequested(Tool::Write),
+                Observation::ToolFailed(Tool::Write),
+                Observation::ModelResponded,
+                Observation::TurnCompleted,
+            ]
+        );
         assert_eq!(turn.cost_usd, 0.375);
     }
 

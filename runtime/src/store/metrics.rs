@@ -1,5 +1,6 @@
 //! Read-only status metrics. Never forward a report, trace payload or harness transcript.
 use super::{utc_now, StateStore};
+use crate::adapters::Execution;
 use crate::models::{AttemptRecord, OutboxRecord, OutboxStatus, RunRecord};
 use anyhow::Result;
 use chrono::DateTime;
@@ -56,6 +57,7 @@ fn attempt_metrics(
         "requested_effort": attempt.effort, "status": attempt.status,
         "elapsed_ms": end.and_then(|end| elapsed_ms(&attempt.started_at, end)),
         "outcome": outcome, "failure_category": failure,
+        "execution_v1": Execution::from_receipt(&usage["execution_v1"]),
         "usage": {
             "input_tokens": usage["input_tokens"].as_u64(),
             "output_tokens": usage["output_tokens"].as_u64(),
@@ -209,6 +211,7 @@ mod tests {
         let current = &active["metrics"]["attempts"][0];
         assert_eq!(current["requested_effort"], "high");
         assert_eq!(current["failure_category"], Value::Null);
+        assert!(current["execution_v1"].is_null());
         assert_eq!(
             current["usage"],
             json!({"input_tokens":null,"output_tokens":null,"cost_usd":null})
@@ -224,6 +227,16 @@ mod tests {
                 input_tokens: Some(0),
                 output_tokens: Some(42),
                 observed_cost_usd: Some(0.125),
+                execution: Some(crate::adapters::Execution {
+                    write_policy: crate::adapters::WritePolicy::PostAudit,
+                    log: crate::adapters::EventLog {
+                        events: vec![
+                            crate::adapters::Event::ToolDenied(crate::adapters::Tool::Write),
+                            crate::adapters::Event::TurnFailed,
+                        ],
+                        dropped: 0,
+                    },
+                }),
                 ..Default::default()
             }),
         )?;
@@ -263,6 +276,12 @@ mod tests {
         let metrics = &done["metrics"];
         let past = &metrics["attempts"][0];
         assert_eq!(past["elapsed_ms"], 1250);
+        assert_eq!(
+            past["execution_v1"],
+            json!({
+                "write_policy":"post_audit", "events":[{"kind":"tool.denied","tool":"write"},{"kind":"turn.failed"}], "dropped":0
+            })
+        );
         assert_eq!(past["failure_category"], "permission_denied");
         assert_eq!(
             past["usage"],
@@ -275,6 +294,8 @@ mod tests {
         assert_eq!(last["since_previous_ms"], 3000);
         assert_eq!(done["last_progress_at"], "2026-01-01T00:00:04Z");
         assert!(!metrics.to_string().contains("private"));
+        conn.execute_batch(r#"UPDATE turn_receipts SET usage='{"execution_v1":{"write_policy":"post_audit","events":[{"kind":"private"}],"dropped":0}}';"#)?;
+        assert!(snapshot()?["metrics"]["attempts"][0]["execution_v1"].is_null());
         conn.execute_batch("DELETE FROM turn_receipts; UPDATE attempts SET role='reviewer',outcome='requestChanges';")?;
         let task = store.get_task(id, 1)?;
         for rev in [json!(7), json!("legacy"), json!({"nested":0}), Value::Null] {
@@ -282,6 +303,7 @@ mod tests {
             let legacy = snapshot()?;
             assert_eq!(legacy["review_findings"], json!([]));
             assert!(legacy["metrics"]["attempts"][0]["usage"]["input_tokens"].is_null());
+            assert!(legacy["metrics"]["attempts"][0]["execution_v1"].is_null());
             assert!(store.findings(id, Some((&task, "legacy")))?.is_empty());
         }
         for (state, expected) in [

@@ -1,4 +1,5 @@
 use super::stream::{events, is_alias, limit, permission_target, validate_cli_token, ParsedTurn};
+use super::{Event, EventLog, Tool};
 use anyhow::{ensure, Result};
 use regex::Regex;
 use serde_json::{json, Value};
@@ -121,6 +122,20 @@ pub fn parse_agy_stream_json(stdout: &str, stderr: &str, exit_code: i64) -> Pars
     let mut steps = HashMap::<i64, String>::new();
     let mut last_step = None;
     let mut final_text = None;
+    let mut observed = std::collections::HashSet::new();
+    let mut last_overflow = None;
+    let mut fresh = |step: &Value, event: Event| {
+        let Some(index) = step["step_index"].as_i64() else {
+            return true;
+        };
+        let key = (index, event);
+        if observed.len() < EventLog::LIMIT {
+            observed.insert(key)
+        } else {
+            // Keep recognizing retained steps and the currently streaming overflow step.
+            !observed.contains(&key) && last_overflow.replace(key) != Some(key)
+        }
+    };
     for obj in events(stdout) {
         turn.session(&obj["conversation_id"]);
         match obj["event"].as_str() {
@@ -133,7 +148,11 @@ pub fn parse_agy_stream_json(stdout: &str, stderr: &str, exit_code: i64) -> Pars
             Some("step_update") => {
                 let step = &obj["step_update"];
                 turn.session(&step["conversation_id"]);
+                // Deduplicate snapshot observations, not text deltas or later denials.
                 if step["step_type"] == "agent_response" {
+                    if step["state"] == "DONE" && fresh(step, Event::ModelResponded) {
+                        turn.log.push(Event::ModelResponded);
+                    }
                     turn.is_error |= step["state"] == "ERROR";
                     if let (Some(idx), Some(delta)) =
                         (step["step_index"].as_i64(), step["text_delta"].as_str())
@@ -141,18 +160,33 @@ pub fn parse_agy_stream_json(stdout: &str, stderr: &str, exit_code: i64) -> Pars
                         steps.entry(idx).or_default().push_str(delta);
                         last_step = Some(idx);
                     }
-                } else if step["step_type"] == "tool" && step["state"] == "ERROR" {
+                } else if step["step_type"] == "tool" {
                     let info = &step["tool_info"];
-                    let Some(msg) =
-                        error_message(&info["error"]).filter(|msg| DENIED.is_match(msg))
-                    else {
-                        continue;
-                    };
                     let name = [&step["tool_name"], &info["name"]]
                         .into_iter()
                         .filter_map(Value::as_str)
                         .find(|s| !s.is_empty())
                         .unwrap_or("tool_access");
+                    let tool = Tool::classify(name);
+                    let denial = if step["state"] == "ERROR" {
+                        error_message(&info["error"]).filter(|msg| DENIED.is_match(msg))
+                    } else {
+                        None
+                    };
+                    let event = match step["state"].as_str() {
+                        Some("RUNNING") => Event::ToolRequested(tool),
+                        Some("DONE") => Event::ToolCompleted(tool),
+                        Some("ERROR") if denial.is_some() => Event::ToolDenied(tool),
+                        Some("ERROR") => Event::ToolFailed(tool),
+                        _ => continue,
+                    };
+                    if !fresh(step, event) {
+                        continue;
+                    }
+                    let Some(msg) = denial else {
+                        turn.log.push(event);
+                        continue;
+                    };
                     let params = &info["parameters"];
                     let target = if params.is_object() {
                         permission_target(params)

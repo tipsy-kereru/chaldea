@@ -98,6 +98,7 @@ fn probe(
     preflight::probe(
         kind,
         role,
+        role == "worker",
         root.path(),
         binary.to_str(),
         auth,
@@ -106,6 +107,23 @@ fn probe(
             run(args)
         },
     )
+}
+
+#[test]
+fn workers_validate_scopes_before_approval_reduces_permissions() {
+    let root = tempdir().unwrap();
+    for kind in [Harness::Claude, Harness::Agy] {
+        for scope in ["../outside", ".git/config", "src/../x", "C:\\file"] {
+            assert!(kind
+                .write_policy("worker", "ask", root.path(), &[scope.into()])
+                .is_err());
+        }
+        assert_eq!(
+            kind.write_policy("worker", "ask", root.path(), &["calc.rs".into()])
+                .unwrap(),
+            WritePolicy::ReadOnly
+        );
+    }
 }
 
 #[test]
@@ -118,7 +136,16 @@ fn claude_preflight_requires_success_and_reviewer_lockdown() {
         .ok
     );
     assert!(!probe(Harness::Claude, "worker", false, |_| Ok(output(1, HELP))).ok);
-    assert!(probe(Harness::Claude, "worker", false, |_| Ok(output(0, HELP))).ok);
+    assert!(!probe(Harness::Claude, "worker", false, |_| Ok(output(0, HELP))).ok);
+    let full = format!("{HELP} --restricted --strict-mcp-config --tools --allowedTools dontAsk");
+    assert!(probe(Harness::Claude, "worker", false, |_| Ok(output(0, &full))).ok);
+    let similar = full.replace("--allowedTools", "--allowedTools-extra");
+    assert!(
+        !probe(Harness::Claude, "worker", false, |_| Ok(output(
+            0, &similar
+        )))
+        .ok
+    );
     assert!(!probe(Harness::Claude, "reviewer", false, |_| Ok(output(0, HELP))).ok);
     assert!(
         probe(Harness::Claude, "reviewer", true, |args| match args {

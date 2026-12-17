@@ -84,4 +84,29 @@ example : mayDispatch .execute true false true true false = true := by decide
 example : mayDispatch .resume true false true true true = true := by decide
 example : mayDispatch .execute true false false true false = false := by decide
 
+-- Native controls can narrow a worker's scope, never authorize a review write.
+-- The audit is mandatory even when the harness accepted a path rule.
+inductive WritePolicy where
+  | readOnly | pathRules | postAudit
+  deriving DecidableEq
+
+def writePolicy (worker nonempty native representable : Bool) : Option WritePolicy :=
+  if !(worker && nonempty) then some .readOnly
+  else if native then (if representable then some .pathRules else none)
+  else some .postAudit
+
+theorem no_review_writes (s n r : Bool) :
+    writePolicy false s n r = some .readOnly := by simp [writePolicy]
+
+theorem empty_scope_readonly (w n r : Bool) :
+    writePolicy w false n r = some .readOnly := by simp [writePolicy]
+
+theorem no_silent_downgrade (w s r : Bool) :
+    writePolicy w s true r ≠ some .postAudit := by
+  cases w <;> cases s <;> cases r <;> decide
+
+example : writePolicy true true true false = none := by decide
+example : writePolicy true true true true = some .pathRules := by decide
+example : writePolicy true true false false = some .postAudit := by decide
+
 end Chaldea.Runtime.Launch

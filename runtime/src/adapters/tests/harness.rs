@@ -11,8 +11,8 @@ fn main() {
         println!("omp/19.6.1");
         return;
     }
-    if args == ["--help"] && Path::new("omp-help").exists() {
-        println!("{}", fs::read_to_string("omp-help").unwrap());
+    if args.last().is_some_and(|arg| arg == "--help") && Path::new("help").exists() {
+        println!("{}", fs::read_to_string("help").unwrap());
         return;
     }
     if args == ["--help"] {
@@ -45,7 +45,7 @@ fn main() {
         } else {
             "worker"
         };
-        let tools = if role == "reviewer" {
+        let tools = if role == "reviewer" || input.contains("Read-only assignment:") {
             "--tools=read,grep,glob"
         } else {
             "--tools=read,grep,glob,edit,write"

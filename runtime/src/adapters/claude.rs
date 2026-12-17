@@ -1,6 +1,18 @@
 use super::stream::{events, is_alias, validate_cli_token, ParsedTurn};
-use anyhow::Result;
+use super::{Event, Tool};
+use anyhow::{ensure, Result};
 use serde_json::Value;
+
+// CLI rules are gitignore patterns. Never interpolate rule separators or negation.
+pub(super) fn check_pattern(path: &str) -> Result<()> {
+    ensure!(
+        path.chars()
+            .all(|c| c.is_alphanumeric() || "._-/*".contains(c))
+            && !(path.contains('*') && path.ends_with('/')),
+        "Claude cannot represent this allowed path; use literal components, * or **"
+    );
+    Ok(())
+}
 
 pub fn build_claude_command(
     binary: &str,
@@ -9,7 +21,7 @@ pub fn build_claude_command(
     approval: &str,
     remaining_budget_usd: Option<f64>,
     resume_session_id: Option<&str>,
-    _allowed_paths: &[String],
+    allowed_paths: &[String],
 ) -> Result<Vec<String>> {
     let mut cmd = Vec::from(
         [
@@ -34,52 +46,57 @@ pub fn build_claude_command(
         validate_cli_token(sid, "session_id")?;
         cmd.extend(["--resume".into(), sid.into()]);
     }
-    if role == "reviewer" {
-        cmd.extend(
-            [
-                "--restricted",
-                "--strict-mcp-config",
-                "--tools",
-                "Read,Glob,Grep",
-                "--permission-mode",
-                "plan",
-                "--disallowedTools",
-                "Edit",
-                "Write",
-                "NotebookEdit",
-                "Bash",
-                "PowerShell",
-                "WebFetch",
-                "WebSearch",
-                "Agent",
-            ]
-            .map(String::from),
-        );
+    ensure!(matches!(role, "worker" | "reviewer"), "Invalid Claude role");
+    let writable = super::Harness::Claude.writable(role, approval, allowed_paths);
+    cmd.extend(
+        [
+            "--restricted",
+            "--strict-mcp-config",
+            "--tools",
+            if writable {
+                "Read,Glob,Grep,Edit,Write"
+            } else {
+                "Read,Glob,Grep"
+            },
+            "--permission-mode",
+            if writable { "dontAsk" } else { "plan" },
+            "--disallowedTools",
+            "NotebookEdit",
+            "Bash",
+            "PowerShell",
+            "WebFetch",
+            "WebSearch",
+            "Agent",
+        ]
+        .map(String::from),
+    );
+    if writable {
+        let mut rules = Vec::with_capacity(allowed_paths.len());
+        for raw in allowed_paths {
+            ensure!(
+                crate::disk_gate::valid_allowed_path(raw),
+                "Invalid write scope"
+            );
+            let normalized = raw.replace('\\', "/");
+            let path = normalized.trim_start_matches("./");
+            check_pattern(path)?;
+            // **/* covers every file below the prefix, including nested directories.
+            let path = path
+                .strip_suffix("/*")
+                .filter(|prefix| *prefix == "**" || prefix.ends_with("/**"))
+                .unwrap_or(path);
+            // Gitignore matches descendants of a wildcard-matched directory too;
+            // D025 does not unless the pattern ends in a recursive wildcard.
+            if path.contains('*') && path != "**" && !path.ends_with("/**") {
+                cmd.push(format!("Edit(/{path}/**)"));
+            }
+            let suffix = if path.ends_with('/') { "**" } else { "" };
+            rules.push(format!("Edit(/{path}{suffix})"));
+        }
+        cmd.push("--allowedTools".into());
+        cmd.extend(rules);
     } else {
-        let mode = if approval == "auto" {
-            "acceptEdits"
-        } else {
-            "dontAsk"
-        };
-        cmd.extend(
-            [
-                "--permission-mode",
-                mode,
-                "--disallowedTools",
-                "Bash(git push)",
-                "Bash(git push *)",
-                "Bash(git -C * push*)",
-                "Bash(git merge *)",
-                "Bash(git commit *)",
-                "Bash(gh pr create *)",
-                "Bash(gh pr merge *)",
-                "PowerShell(git push*)",
-                "PowerShell(git merge*)",
-                "PowerShell(git commit*)",
-                "PowerShell(gh pr *)",
-            ]
-            .map(String::from),
-        );
+        cmd.extend(["Edit".into(), "Write".into()]);
     }
     Ok(cmd)
 }
@@ -99,6 +116,35 @@ pub fn parse_claude_stream_json(stdout: &str, stderr: &str, exit_code: i64) -> P
     let mut turn = ParsedTurn::default();
     for mut obj in events(stdout) {
         turn.session(&obj["session_id"]);
+        match obj["type"].as_str() {
+            Some("system") if obj["subtype"] == "compact_boundary" => {
+                turn.log.push(Event::ContextCompacted);
+            }
+            Some(role @ ("assistant" | "user")) => {
+                if role == "assistant" && obj["message"].is_object() {
+                    turn.log.push(Event::ModelResponded);
+                }
+                for block in obj["message"]["content"].as_array().into_iter().flatten() {
+                    match (role, block["type"].as_str()) {
+                        ("assistant", Some("tool_use")) => {
+                            if let Some(name) = block["name"].as_str() {
+                                turn.log.push(Event::ToolRequested(Tool::classify(name)));
+                            }
+                        }
+                        ("user", Some("tool_result")) if block["tool_use_id"].is_string() => {
+                            // Result blocks identify a call, not its tool name.
+                            turn.log.push(if block["is_error"] == true {
+                                Event::ToolFailed(Tool::Other)
+                            } else {
+                                Event::ToolCompleted(Tool::Other)
+                            });
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
         turn.cost(&obj["total_cost_usd"]);
         turn.is_error |= obj["is_error"] == true;
         if obj["type"] == "error" {

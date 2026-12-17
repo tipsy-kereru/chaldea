@@ -47,16 +47,51 @@ fn claude_reviewer_lockdown_and_flag_injection() {
         assert!(has(&reviewer, flag), "{flag}");
     }
     let worker = command("worker", "default", Some("session-1")).unwrap();
-    assert!(
-        has(&worker, "acceptEdits")
-            && has(&worker, "Bash(git push *)")
-            && has(&worker, "PowerShell(git push*)")
-    );
+    assert!(has(&worker, "dontAsk") && !has(&worker, "acceptEdits"));
+    assert!(has(&worker, "Read,Glob,Grep,Edit,Write"));
+    assert!(has(&worker, "Bash") && has(&worker, "PowerShell"));
+    assert!(has(&worker, "--allowedTools") && has(&worker, "Edit(/calc.rs)"));
     assert!(has(&worker, "--resume") && !has(&worker, "--model"));
     assert!(command("reviewer", "sonnet", Some("--dangerously-skip-permissions")).is_err());
     let too_long = "a".repeat(129);
     for bad in ["--bad", "bad model", "ok\n", "a\0b", &too_long] {
         assert!(command("worker", bad, None).is_err());
+    }
+}
+
+#[test]
+fn claude_write_rules_are_rooted_or_refused() {
+    let command = |approval, paths: &[String]| {
+        build_claude_command("claude", "worker", "default", approval, None, None, paths)
+    };
+    let cmd = command("auto", &["./src\\*.rs".into(), "tests/".into()]).unwrap();
+    let allows = cmd.iter().position(|v| v == "--allowedTools").unwrap();
+    assert!(has(&cmd[..allows], "Edit(/src/*.rs/**)"));
+    assert!(has(&cmd[allows..], "Edit(/src/*.rs)"));
+    assert!(has(&cmd[allows..], "Edit(/tests/**)"));
+    for (scope, expected) in [("src/**/*", "Edit(/src/**)"), ("**/*", "Edit(/**)")] {
+        let cmd = command("auto", &[scope.into()]).unwrap();
+        let allowed = cmd.iter().position(|v| v == "--allowedTools").unwrap();
+        assert_eq!(&cmd[allowed + 1..], [expected]);
+        assert!(!cmd[..allowed].iter().any(|arg| arg.starts_with("Edit(")));
+    }
+    for path in [
+        "../x",
+        "/x",
+        ".git/config",
+        "a) Bash(*",
+        "x,y",
+        "a b",
+        "a?",
+        "[ab]",
+        "*/",
+    ] {
+        assert!(command("auto", &[path.into()]).is_err(), "{path}");
+    }
+    for cmd in [command("auto", &[]), command("ask", &["calc.rs".into()])] {
+        let cmd = cmd.unwrap();
+        assert!(has(&cmd, "Read,Glob,Grep") && has(&cmd, "plan"));
+        assert!(!has(&cmd, "--allowedTools"));
     }
 }
 

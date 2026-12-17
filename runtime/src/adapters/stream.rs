@@ -1,3 +1,4 @@
+use super::{Event, EventLog, Tool};
 use anyhow::{ensure, Result};
 use regex::Regex;
 use serde_json::Value;
@@ -14,6 +15,7 @@ static VERDICT: LazyLock<Regex> = LazyLock::new(|| {
 
 #[derive(Debug, Default)]
 pub struct ParsedTurn {
+    pub log: EventLog,
     pub session_id: Option<String>,
     conflicting_session: bool,
     pub text: String,
@@ -76,6 +78,20 @@ impl ParsedTurn {
             self.is_error = true;
         } else if !self.is_error && !denied {
             self.verdict = normalize_verdict(&self.text);
+        }
+        if denied {
+            if self.permission_denials.is_empty() {
+                self.log.push(Event::ToolDenied(Tool::Other));
+            }
+            for denial in &self.permission_denials {
+                let tool = Tool::classify(denial["tool_name"].as_str().unwrap_or_default());
+                self.log.push(Event::ToolDenied(tool));
+            }
+        }
+        if self.is_error || denied {
+            self.log.push(Event::TurnFailed);
+        } else if self.saw_result {
+            self.log.push(Event::TurnCompleted);
         }
         self
     }

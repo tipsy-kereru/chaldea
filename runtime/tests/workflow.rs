@@ -931,6 +931,20 @@ fn complete_offline(adaptive: bool) -> Result<()> {
     } else {
         assert_eq!(end["turns_used"], 2);
     }
+    let attempts = end["metrics"]["attempts"].as_array().unwrap();
+    assert_eq!(attempts[0]["execution_v1"]["write_policy"], "path_rules");
+    assert_eq!(
+        attempts[0]["execution_v1"]["events"][0]["kind"],
+        "turn.completed"
+    );
+    assert_eq!(
+        attempts.last().unwrap()["execution_v1"]["write_policy"],
+        "read_only"
+    );
+    assert_eq!(
+        attempts.last().unwrap()["execution_v1"]["events"][0]["kind"],
+        "model.responded"
+    );
     let task = &end["tasks"][0];
     assert!(task["verified_rev"].is_string());
     assert_eq!(task["verified_rev"], task["reported_rev"]);

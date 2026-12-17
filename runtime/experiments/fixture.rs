@@ -141,7 +141,7 @@ pub fn child(exe: &Path) -> Result<()> {
                 std::process::exit(42);
             }
         }
-        Some("--help") => println!("Usage: claude --print --output-format --permission-mode --permission-prompts --disallowedTools --max-budget-usd --resume --verbose --restricted --strict-mcp-config --tools"),
+        Some("--help") => println!("Usage: claude --print --output-format --permission-mode dontAsk --permission-prompts --disallowedTools --allowedTools --max-budget-usd --resume --verbose --restricted --strict-mcp-config --tools"),
         Some("-p") => {
             let prompt = io::read_to_string(io::stdin())?;
             ensure!(prompt.contains("Chaldea worker for task "));

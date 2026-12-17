@@ -105,6 +105,8 @@ lake build                                                             # checks 
 
 [`Install.lean`](ChaldeaFormal/Install.lean) models conditional replacement and no-replace state moves. It checks read-only comparison, shared-lock fencing, backup requirements and preservation of concurrent changes. Native filesystem tests separately exercise the OS primitives; the proofs do not model filesystem races or symlink resolution.
 
+[`Launch.lean`](ChaldeaFormal/Launch.lean) also models write-policy selection: reviewers and empty scopes are read-only, and a native policy that cannot represent the requested scope must not silently fall back to post-turn auditing. This does not prove the CLI's path matching or enforcement.
+
 ## Limits
 
 - Revision identity (head SHA plus dirty hash) is a number, and the required checks include required CI as one result.

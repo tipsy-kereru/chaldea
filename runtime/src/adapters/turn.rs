@@ -7,7 +7,7 @@ use super::{
     omp_command::command as omp_command,
     resolve_binary,
     stream::{limit, permission_target},
-    Captured, Harness, ProcessStarted, TurnRequest, TurnResult,
+    Captured, Execution, Harness, ProcessStarted, TurnRequest, TurnResult, WritePolicy,
 };
 use crate::models::TaskRecord;
 use anyhow::{anyhow, Result};
@@ -70,7 +70,7 @@ fn launch(
     request: TurnRequest<'_>,
     store: Option<&crate::store::StateStore>,
     omp: Option<(&str, &Path)>,
-) -> Result<(OwnedChild, String, Duration)> {
+) -> Result<(OwnedChild, String, Duration, WritePolicy)> {
     let TurnRequest {
         run,
         task,
@@ -81,11 +81,35 @@ fn launch(
         ..
     } = request;
     let worktree = Path::new(&run.worktree_path);
+    let policy = kind.write_policy(role, approval, worktree, &task.allowed_paths)?;
+    anyhow::ensure!(
+        role == request.attempt.role
+            && matches!(
+                (role, request.action.kind),
+                ("worker", crate::models::ActionKind::WorkerTurn)
+                    | ("reviewer", crate::models::ActionKind::ReviewerTurn)
+            ),
+        "Role differs from reserved action"
+    );
+    // Reduce the tool profile, never the assignment or its evidence requirements.
+    let tool_role = if policy == WritePolicy::ReadOnly {
+        "reviewer"
+    } else {
+        role
+    };
     let bin = resolve_binary(kind.name(), binary)
         .ok_or_else(|| anyhow!("{} binary not found on PATH", kind.name()))?;
     let mut prompt = build_role_prompt(task, role, kind != Harness::Codex);
     if let Some(assignment) = request.assignment {
         prompt.insert_str(0, assignment);
+    }
+    if role == "worker" {
+        if policy == WritePolicy::ReadOnly {
+            prompt.push_str("\nRead-only assignment: do not modify any file.");
+        }
+        if matches!(kind, Harness::Claude | Harness::Omp) {
+            prompt.push_str("\nUse only the supplied file tools. The manager executes DoD after your report; do not claim you ran commands.");
+        }
     }
     let mut timeout = seconds;
     let cmd = match kind {
@@ -93,7 +117,7 @@ fn launch(
             let remaining = (run.budget_max_usd > 0.0).then_some(run.budget_max_usd - run.cost_usd);
             build_claude_command(
                 &bin,
-                role,
+                tool_role,
                 model,
                 approval,
                 remaining,
@@ -101,18 +125,15 @@ fn launch(
                 &task.allowed_paths,
             )?
         }
-        Harness::Codex => build_codex_command(&bin, worktree, role, model, sid, effort)?,
+        Harness::Codex => build_codex_command(&bin, worktree, tool_role, model, sid, effort)?,
         Harness::Omp => {
-            if role == "worker" {
-                prompt.push_str("\nUse only the supplied file tools. The manager executes DoD after your report; do not claim you ran commands.");
-            }
             let (sid, dir) = omp.unwrap();
             omp_command(&bin, request, approval, seconds, sid, dir)?
         }
         Harness::Agy => {
             prompt = build_agy_stdin_message(&prompt)?;
             timeout += (seconds * 0.2).clamp(0.5, 30.0);
-            build_agy_command(&bin, role, model, effort, approval, sid, seconds)?
+            build_agy_command(&bin, tool_role, model, effort, approval, sid, seconds)?
         }
     };
     let timeout = Duration::try_from_secs_f64(timeout)?;
@@ -126,7 +147,7 @@ fn launch(
         })?,
         None => spawn()?,
     };
-    Ok((child, prompt, timeout))
+    Ok((child, prompt, timeout, policy))
 }
 
 pub(super) fn execute(
@@ -172,6 +193,7 @@ pub(super) fn execute(
         let check = super::preflight::probe(
             kind,
             request.role,
+            kind.writable(request.role, approval, &request.task.allowed_paths),
             Path::new(&run.worktree_path),
             binary,
             check_auth,
@@ -192,7 +214,7 @@ pub(super) fn execute(
     } else {
         None
     };
-    let (mut child, input, timeout) =
+    let (mut child, input, timeout, write_policy) =
         match launch(kind, binary, approval, seconds, request, store, omp) {
             Ok(launch) => launch,
             Err(err) if store.is_some() => return Err(err),
@@ -246,6 +268,10 @@ pub(super) fn execute(
     result.input_tokens = parsed.input_tokens;
     result.output_tokens = parsed.output_tokens;
     result.observed_cost_usd = parsed.observed_cost_usd;
+    result.execution = Some(Execution {
+        write_policy,
+        log: parsed.log,
+    });
     result.cost_usd = parsed.cost_usd;
     if kind != Harness::Omp {
         result.raw_output = stdout;

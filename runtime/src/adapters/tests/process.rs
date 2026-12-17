@@ -147,7 +147,29 @@ fn omp_supervised_subprocess_binds_role_tools_session_and_usage() -> Result<()> 
             denied(&mut adapter);
             adapter.approval = "auto".into();
             denied(&mut adapter);
-            fs::write(root.join("omp-help"), super::super::preflight::tests::HELP)?;
+            let help = super::super::preflight::tests::HELP;
+            fs::write(root.join("help"), help.replace("  edit ", "  other "))?;
+            assert!(
+                !adapter
+                    .preflight(role, root, &request.task.allowed_paths)
+                    .ok
+            );
+            let readonly = adapter.preflight(role, root, &[]);
+            assert!(readonly.ok && readonly.role == "worker");
+            let empty = TaskRecord {
+                allowed_paths: vec![],
+                ..request.task.clone()
+            };
+            let read = adapter.execute_turn(
+                TurnRequest {
+                    task: &empty,
+                    ..request
+                },
+                None,
+            )?;
+            assert!(read.reported);
+            assert_eq!(read.execution.unwrap().write_policy, WritePolicy::ReadOnly);
+            fs::write(root.join("help"), help)?;
             adapter.check_auth = true;
             denied(&mut adapter);
             adapter.check_auth = false;
@@ -158,6 +180,14 @@ fn omp_supervised_subprocess_binds_role_tools_session_and_usage() -> Result<()> 
         })?;
         assert_eq!(result.status, "completed", "{}", result.summary);
         assert_eq!(result.reported, role == "worker");
+        assert_eq!(
+            result.execution.unwrap().write_policy,
+            if role == "worker" {
+                WritePolicy::PostAudit
+            } else {
+                WritePolicy::ReadOnly
+            }
+        );
         assert_eq!(
             result.verdict.as_deref(),
             (role == "reviewer").then_some("pass")
@@ -304,6 +334,25 @@ fn execute_stdin_timeout_stale_epoch_prespawn_and_reconcile() -> Result<()> {
         ..AgyAdapter::default()
     };
     assert!(agy.preflight("worker", root, &task.allowed_paths).ok);
+    let outside = TaskRecord {
+        allowed_paths: vec!["../outside".into()],
+        ..task.clone()
+    };
+    assert!(!agy.preflight("worker", root, &outside.allowed_paths).ok);
+    for invalid in [
+        TurnRequest {
+            task: &outside,
+            ..req
+        },
+        TurnRequest {
+            role: "reviewer",
+            ..req
+        },
+    ] {
+        let refused = agy.execute_turn(invalid, None)?;
+        assert_eq!(refused.status, "failed");
+        assert!(refused.pid.is_none() && refused.execution.is_none());
+    }
     let response = root.join("response");
     let received = root.join("received");
     let cid = "11111111-2222-3333-4444-555555555555";
@@ -487,24 +536,51 @@ fn execute_stdin_timeout_stale_epoch_prespawn_and_reconcile() -> Result<()> {
         fs::remove_file(root.join("exit_ctrl_c"))?;
     }
 
-    let cases: [(&mut dyn HarnessAdapter, &str, &str); 3] = [
+    let review_action = OutboxRecord {
+        kind: ActionKind::ReviewerTurn,
+        ..action.clone()
+    };
+    let review_attempt = AttemptRecord {
+        role: "reviewer".into(),
+        ..attempt.clone()
+    };
+    let review_req = TurnRequest {
+        role: "reviewer",
+        action: &review_action,
+        attempt: &review_attempt,
+        ..req
+    };
+    let empty_scope = TaskRecord {
+        allowed_paths: vec![],
+        ..task.clone()
+    };
+    fs::write(root.join("help"), "--print --output-format --permission-mode --permission-prompts --disallowedTools --max-budget-usd --resume --verbose --restricted --strict-mcp-config --tools --json --sandbox read-only --cd resume --config")?;
+    for adapter in [&claude as &dyn HarnessAdapter, &codex] {
+        let readonly = adapter.preflight("worker", root, &[]);
+        assert!(readonly.ok && readonly.role == "worker" && readonly.reason.contains("read-only"));
+        assert!(!adapter.preflight("worker", root, &task.allowed_paths).ok);
+    }
+    let cases: [(&mut dyn HarnessAdapter, WritePolicy, &str, &str); 3] = [
         (
             &mut claude,
+            WritePolicy::PathRules,
             r#"{"type":"result","result":"VERDICT: PASS"}"#,
             r#"{"type":"error"}"#,
         ),
         (
             &mut codex,
+            WritePolicy::PostAudit,
             r#"{"type":"item.completed","item":{"type":"agent_message","text":"VERDICT: PASS"}}"#,
             r#"{"type":"turn.failed","error":{}}"#,
         ),
         (
             &mut agy,
+            WritePolicy::PostAudit,
             r#"{"event":"result","result":{"status":"SUCCESS","response":"VERDICT: PASS"}}"#,
             r#"{"event":"error"}"#,
         ),
     ];
-    for (adapter, pass, failure) in cases {
+    for (adapter, policy, pass, failure) in cases {
         fs::write(&response, "")?;
         let empty = adapter.execute_turn(req, None)?;
         assert_eq!(empty.exit_code, Some(0));
@@ -514,6 +590,18 @@ fn execute_stdin_timeout_stale_epoch_prespawn_and_reconcile() -> Result<()> {
         fs::write(&response, pass.replace("VERDICT: PASS", "Fixed add"))?;
         let worker = adapter.execute_turn(req, None)?;
         assert!(worker.reported && worker.status == "completed");
+        assert_eq!(worker.execution.unwrap().write_policy, policy);
+        let readonly = adapter.execute_turn(
+            TurnRequest {
+                task: &empty_scope,
+                ..req
+            },
+            None,
+        )?;
+        assert_eq!(
+            readonly.execution.unwrap().write_policy,
+            WritePolicy::ReadOnly
+        );
         for (line, status) in [
             ("BLOCKED: CONTEXT GAP", "context_gap"),
             ("BLOCKED: AMBIGUOUS", "ambiguous"),
@@ -525,10 +613,6 @@ fn execute_stdin_timeout_stale_epoch_prespawn_and_reconcile() -> Result<()> {
             assert_eq!(result.status, status);
             assert_eq!(result.reported, status == "completed");
         }
-        let review_req = TurnRequest {
-            role: "reviewer",
-            ..req
-        };
         assert_eq!(adapter.execute_turn(review_req, None)?.status, "failed");
 
         fs::write(&response, format!("{pass}\n{failure}"))?;
@@ -640,9 +724,8 @@ fn execute_stdin_timeout_stale_epoch_prespawn_and_reconcile() -> Result<()> {
     };
     let review = codex.execute_turn(
         TurnRequest {
-            role: "reviewer",
             task: &large,
-            ..req
+            ..review_req
         },
         None,
     )?;
@@ -658,9 +741,8 @@ fn execute_stdin_timeout_stale_epoch_prespawn_and_reconcile() -> Result<()> {
     };
     let result = codex.execute_turn(
         TurnRequest {
-            role: "reviewer",
             task: &truncated,
-            ..req
+            ..review_req
         },
         None,
     )?;

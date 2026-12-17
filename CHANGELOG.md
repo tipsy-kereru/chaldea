@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.39.0 - 2026-12-17
+
+- Managed turns report bounded, content-free execution events and the write policy used by Claude Code, Codex, AGY and OMP. Empty write scopes now run read-only. Claude workers use task-scoped edit rules without shell access; unsupported rules stop launch instead of falling back to unrestricted edits.
+
 ## 0.38.0 - 2026-12-16
 
 - Register one trusted workflow host per worktree with the portable installer. Ordinary OMP and standalone `chal:run` can now use the same pinned Rust engine, policy, limits and recovery key without a separate launcher or hook. Registration and inspection never dispatch tasks.

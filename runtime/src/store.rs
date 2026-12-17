@@ -1820,6 +1820,9 @@ impl StateStore {
                 if pending == Some("rate_limit") {
                     usage["rate_reset_at"] = json!(result.rate_limit_reset);
                 }
+                if let Some(execution) = &result.execution {
+                    usage["execution_v1"] = json!(execution);
+                }
                 let mut findings = None;
                 if !result.findings.is_empty() && act.kind == ActionKind::ReviewerTurn {
                     let t = task(conn, run_id, act.task_id)?;

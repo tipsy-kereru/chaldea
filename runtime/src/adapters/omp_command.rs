@@ -42,10 +42,14 @@ pub(super) fn command(
         Uuid::parse_str(session)?.to_string() == session,
         "Invalid OMP session identity"
     );
-    let tools = match req.role {
-        "reviewer" => "read,grep,glob",
-        "worker" => "read,grep,glob,edit,write",
-        _ => anyhow::bail!("Unsupported OMP role"),
+    ensure!(
+        matches!(req.role, "worker" | "reviewer"),
+        "Unsupported OMP role"
+    );
+    let tools = if super::Harness::Omp.writable(req.role, approval, &req.task.allowed_paths) {
+        "read,grep,glob,edit,write"
+    } else {
+        "read,grep,glob"
     };
     let key = Sha256::digest(req.run.run_id.as_bytes());
     let path = state.join(format!("omp-{key:x}-{}-{}", req.task.task_id, req.role));
