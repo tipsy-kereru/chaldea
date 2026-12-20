@@ -497,7 +497,7 @@ impl Plan {
         } else {
             writeln!(
                 out,
-                "PASS: {COUNT} skills, LICENSE, and AGENTS match (read-only check)."
+                "PASS: {COUNT} skills, license notices, and AGENTS match (read-only check)."
             )?;
         }
         Ok(0)

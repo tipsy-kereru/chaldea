@@ -1,8 +1,9 @@
 [package]
 name = "chaldea-runtime"
 default-run = "chaldea-runtime"
-version = "0.39.0"
+version = "0.40.0"
 edition = "2021"
+license-file.workspace = true
 publish = false
 
 [dependencies]

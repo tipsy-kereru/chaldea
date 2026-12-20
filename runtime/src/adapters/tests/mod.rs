@@ -4,6 +4,7 @@ use tempfile::tempdir;
 
 mod commands;
 mod process;
+mod properties;
 mod streams;
 
 #[test]

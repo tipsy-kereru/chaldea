@@ -47,13 +47,62 @@ inductive ActionKind where
   | workerTurn | reviewerTurn | coordinatorTurn
   deriving DecidableEq, Repr, Inhabited
 
+/-- The manager projects ordered contract/result identities, not log text. `green` includes
+known exit, required test identities, no required skips, and the post-command audit. -/
+structure Evidence where
+  resultRev : Rev
+  attempt : AttemptId
+  required : List Nat
+  observed : List Nat
+  green : Bool
+  minimum : Nat
+  executed : Nat
+  unchanged : Bool
+  approval : Option (Actor × Rev)
+  reason : Bool
+  substitute : Bool
+  deriving DecidableEq, Repr, Inhabited
+
+def Evidence.valid (e : Evidence) (rev : Rev) : Bool :=
+  e.resultRev == rev && !e.required.isEmpty && e.required == e.observed &&
+  e.green && decide (e.minimum ≤ e.executed) &&
+  (e.unchanged || (e.approval == some (.human, rev) && e.reason && e.substitute))
+
+theorem no_self_relaxation {e : Evidence} {rev : Rev}
+    (h : e.valid rev = true) (changed : e.unchanged = false) :
+    e.approval = some (.human, rev) ∧ e.reason = true ∧ e.substitute = true := by
+  simp [Evidence.valid, changed] at h
+  grind
+
+structure Certificate where
+  rev : Rev
+  evidence : Evidence
+  valid : evidence.valid rev = true
+  deriving DecidableEq, Repr
+
 structure TaskRec where
   id : TaskId
   status : TaskStatus
   reportedRev : Option Rev
-  verifiedRev : Option Rev
+  certificate : Option Certificate := none
+  reportAttempt : Option AttemptId := none
   passRev : Option Rev
   deriving DecidableEq, Repr, Inhabited
+
+def TaskRec.verifiedRev (t : TaskRec) : Option Rev := t.certificate.map (·.rev)
+
+theorem verified_requires_complete {t : TaskRec} {rev : Rev}
+    (h : t.verifiedRev = some rev) :
+    ∃ e : Evidence, e.resultRev = rev ∧ e.required = e.observed ∧ e.valid rev = true := by
+  unfold TaskRec.verifiedRev at h
+  cases hc : t.certificate with
+  | none => simp [hc] at h
+  | some c =>
+    simp [hc] at h
+    subst rev
+    have hv := c.valid
+    simp [Evidence.valid] at hv
+    exact ⟨c.evidence, by grind, by grind, c.valid⟩
 
 structure OutboxRec where
   actionId : ActionId
@@ -67,7 +116,7 @@ inductive DeliveryPayload where
   /-- Worker process confirmed exited on revision `rev` (with optional report). -/
   | workerExited (attempt : AttemptId) (rev : Rev) (reported : Bool)
   /-- Deterministic disk gate + required checks verified `rev`. -/
-  | diskVerified (rev : Rev)
+  | diskVerified (rev : Rev) (evidence : Evidence)
   /-- Independent read-only reviewer issued final PASS on `rev`. -/
   | reviewerPass (rev : Rev)
   /-- Harness reported permission denial; requires one consolidated human decision. -/
@@ -130,7 +179,7 @@ structure St where
   deriving DecidableEq, Repr, Inhabited
 
 def TaskRec.init (tid : TaskId) : TaskRec :=
-  { id := tid, status := .ready, reportedRev := none, verifiedRev := none, passRev := none }
+  { id := tid, status := .ready, reportedRev := none, passRev := none }
 
 def St.init (taskIds : List TaskId) (budget : Nat) : St :=
   { runStatus := .active, ownerEpoch := 1, budgetMax := budget, turnsUsed := 0, worktreeRev := 0,
@@ -163,7 +212,7 @@ def removeDecision (ds : List TaskId) (tid : TaskId) : List TaskId :=
 
 def taskReadyForKind (t : TaskRec) : ActionKind → Bool
   | .workerTurn => t.status == .ready
-  | .reviewerTurn => t.status == .verified
+  | .reviewerTurn => t.status == .verified && t.verifiedRev.isSome
   | .coordinatorTurn =>
     t.status != .done && t.status != .rejected && t.status != .blockedDecision
 
@@ -202,13 +251,15 @@ def applyPayload (s : St) (tid : TaskId) : DeliveryPayload → St
       | none => none
     let tasks' := mapTask s.tasks tid fun t =>
       if t.status == .running then
-        { t with status := .ready, reportedRev := if reported then some rev else none }
+        { t with status := .ready, reportedRev := if reported then some rev else none,
+                 reportAttempt := if reported then some attempt else none, certificate := none }
       else t
     { s with activeWriter := writer', tasks := tasks' }
-  | .diskVerified rev =>
+  | .diskVerified rev evidence =>
     let tasks' := mapTask s.tasks tid fun t =>
-      if t.status == .ready && s.activeWriter.isNone then
-        { t with status := .verified, verifiedRev := some rev }
+      if h : evidence.valid rev = true ∧ t.status = .ready ∧ s.activeWriter = none ∧
+          t.reportedRev = some rev ∧ t.reportAttempt = some evidence.attempt then
+        { t with status := .verified, certificate := some ⟨rev, evidence, h.1⟩, passRev := none }
       else t
     { s with tasks := tasks' }
   | .reviewerPass rev =>
@@ -317,7 +368,7 @@ def step (s : St) (who : Actor) : Ev → St
             if x.status == .done || x.status == .rejected then x
             else { x with
               status := if escalate then .blockedDecision else .ready,
-              verifiedRev := none, passRev := none }
+              certificate := none, reportAttempt := none, passRev := none }
           let ds' := if escalate then addDecision s.decisions tid else s.decisions
           { s with tasks := tasks', decisions := ds', checkFailures := s.checkFailures + 1 }
       | none => s
@@ -331,7 +382,7 @@ def step (s : St) (who : Actor) : Ev → St
             if x.status == .verified then
               { x with
                 status := if escalate then .blockedDecision else .ready,
-                reportedRev := none, verifiedRev := none, passRev := none }
+                reportedRev := none, certificate := none, reportAttempt := none, passRev := none }
             else x
           let ds' := if escalate then addDecision s.decisions tid else s.decisions
           { s with tasks := tasks', decisions := ds', checkFailures := s.checkFailures + 1 }
@@ -342,9 +393,9 @@ def step (s : St) (who : Actor) : Ev → St
     if who = .manager ∧ ep = s.ownerEpoch ∧ s.activeWriter = none then
       match findTask s.tasks tid with
       | some t =>
-        if t.status != .done && t.status != .rejected && taskHasThreeParty t then
+        if t.status == .verified && taskHasThreeParty t then
           { s with tasks := mapTask s.tasks tid (fun x =>
-              if x.status != .done && x.status != .rejected && taskHasThreeParty x
+              if x.status == .verified && taskHasThreeParty x
               then { x with status := .done } else x) }
         else s
       | none => s
@@ -560,7 +611,7 @@ private theorem inv_applyPayload {s : St} (h : Inv s) (tid : TaskId) (p : Delive
     intro t ht; split <;> intro hdone
     · cases hdone
     · exact ht hdone
-  | diskVerified rev =>
+  | diskVerified rev evidence =>
     refine ⟨hb, ha, ho, hd, hc, hcm, mapTask_preserves_doneThreeParty hdt ?_⟩
     intro t ht; split <;> intro hdone
     · cases hdone
@@ -794,6 +845,46 @@ theorem reachable_inv {taskIds : List TaskId} {budget : Nat} {s : St}
   | step _ _ _ ih => exact inv_step ih
 
 /-! ## Safety theorems -/
+
+private def Certified (ts : List TaskRec) : Prop :=
+  ∀ t ∈ ts, t.status = .verified → t.verifiedRev.isSome = true
+
+private theorem certified_map {ts : List TaskRec} {tid : TaskId} {f : TaskRec → TaskRec}
+    (h : Certified ts)
+    (hf : ∀ t, (t.status = .verified → t.verifiedRev.isSome = true) →
+      (f t).status = .verified → (f t).verifiedRev.isSome = true) :
+    Certified (mapTask ts tid f) := by
+  intro t ht
+  obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ht
+  split
+  · exact hf x (h x hx)
+  · exact h x hx
+
+private theorem certified_payload {s : St} (h : Certified s.tasks) (tid : TaskId)
+    (p : DeliveryPayload) : Certified (applyPayload s tid p).tasks := by
+  cases p <;> simp only [applyPayload] <;> apply certified_map h <;>
+    intro t ht <;> split <;> first | exact ht | simp [TaskRec.verifiedRev]
+
+private theorem enqueue_tasks (s : St) (a : ActionId) (t : TaskId) (k : ActionKind) :
+    (tryEnqueue s a t k).tasks = s.tasks :=
+  (tryEnqueue_preserves_epoch_writer_tasks s a t k).2.2
+
+theorem verified_has_certificate {ids : List TaskId} {budget : Nat} {s : St}
+    (h : Reachable ids budget s) :
+    ∀ t ∈ s.tasks, t.status = .verified → t.verifiedRev.isSome = true := by
+  change Certified s.tasks
+  induction h with
+  | init => simp [Certified, St.init, TaskRec.init]
+  | @step s who e _ ih =>
+    cases e <;> simp only [step]
+    repeat
+      any_goals
+        first
+        | exact ih
+        | rw [enqueue_tasks]
+        | solve | apply certified_payload; exact ih
+        | apply certified_map ih; intro x hx; simp [TaskRec.verifiedRev] at hx ⊢ <;> grind
+        | split
 
 /-- Turns never exceed the configured budget in any reachable state. -/
 theorem turns_within_budget {taskIds : List TaskId} {budget : Nat} {s : St}
@@ -1228,7 +1319,7 @@ theorem single_writer_no_replace {s : St} {who : Actor} {e : Ev} {w : AttemptId 
       by_cases hc : (w.1 == attempt && w.2 == tid) = true
       · simp [hc]
       · simp [hc]
-    | diskVerified rev => exact Or.inl h'
+    | diskVerified rev evidence => exact Or.inl h'
     | reviewerPass rev => exact Or.inl h'
   cases e with
   | scheduleAction ep aid tid kind =>
@@ -1335,6 +1426,18 @@ theorem orca_close_not_cancel (s : St) (who : Actor) :
 
 /-! ## Non-vacuity examples -/
 
+def checked (r a : Nat) : Evidence :=
+  ⟨r, a, [1, 2], [1, 2], true, 1, 1, true, none, false, false⟩
+
+example : ({ checked 1 100 with executed := 0 }).valid 1 = false := by decide
+example : ({ checked 1 100 with observed := [1] }).valid 1 = false := by decide
+example : ({ checked 1 100 with
+    unchanged := false, approval := some (.worker, 1), reason := true, substitute := true
+  }).valid 1 = false := by decide
+example : ({ checked 1 100 with
+    unchanged := false, approval := some (.human, 1), reason := true, substitute := true
+  }).valid 1 = true := by decide
+
 /-- Happy path: start without Orca, worker writes, exits, disk verifies, reviewer passes,
 completes once with zero prompts; restart mid-run still converges cleanly. -/
 def unattendedHappyTrace : List (Actor × Ev) :=
@@ -1347,7 +1450,7 @@ def unattendedHappyTrace : List (Actor × Ev) :=
     (.manager, .receiveDelivery 2 1 1 (.workerExited 100 42 true) none),
     (.manager, .sendAck 2 1),
     (.manager, .receiveDelivery 2 1 1 (.workerExited 100 42 true) none),
-    (.manager, .receiveDelivery 2 2 1 (.diskVerified 42) (some (11, .reviewerTurn))),
+    (.manager, .receiveDelivery 2 2 1 (.diskVerified 42 (checked 42 100)) (some (11, .reviewerTurn))),
     (.manager, .sendAck 2 2),
     (.manager, .dispatchAction 2 11 101),
     (.manager, .reconcileAction 2 11 (some true) false),
@@ -1393,7 +1496,7 @@ example :
         (.manager, .dispatchAction 1 10 100),
         (.manager, .reconcileAction 1 10 (some true) false),
         (.manager, .receiveDelivery 1 1 1 (.workerExited 100 1 true) none),
-        (.manager, .receiveDelivery 1 2 1 (.diskVerified 1) (some (11, .reviewerTurn))),
+        (.manager, .receiveDelivery 1 2 1 (.diskVerified 1 (checked 1 100)) (some (11, .reviewerTurn))),
         (.manager, .dispatchAction 1 11 101),
         (.manager, .reconcileAction 1 11 (some true) false),
         (.manager, .reviewChanges 1 1 false),
@@ -1401,7 +1504,7 @@ example :
         (.manager, .dispatchAction 1 12 102),
         (.manager, .reconcileAction 1 12 (some true) false),
         (.manager, .receiveDelivery 1 3 1 (.workerExited 102 2 true) none),
-        (.manager, .receiveDelivery 1 4 1 (.diskVerified 2) (some (13, .reviewerTurn))),
+        (.manager, .receiveDelivery 1 4 1 (.diskVerified 2 (checked 2 102)) (some (13, .reviewerTurn))),
         (.manager, .dispatchAction 1 13 103),
         (.manager, .reconcileAction 1 13 (some true) false),
         (.manager, .receiveDelivery 1 5 1 (.reviewerPass 2) none),

@@ -1,7 +1,7 @@
 ---
 name: run
 description: "Coordinate approved Chaldea work through context, planning, implementation, verification, authorized commit/PR, at most three independent-review rounds, CI/risk/recovery gates, and the next approved dependency node under one coordinator."
-metadata: {"version": "0.39.0"}
+metadata: {"version": "0.40.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -21,9 +21,7 @@ When installed pstack helpers fit a step, use [route's helper lookup](../route/S
 
 ## Task-level context checkpoints
 
-Apply [context](../context/SKILL.md) at task start, handoff and resume. Use its [knowledge continuity](../context/SKILL.md#knowledge-continuity) rules before compaction or reassignment and filter every dispatch by recipient, including fallback reviews. Save `context_end` and report before `worker_done`; reconcile before dependent transitions (missing/conflicting evidence blocks only that transition).
-
-Follow [init](../init/SKILL.md) for readiness and [context](../context/SKILL.md#recall-and-storage-points) for selected scoped recall before planning, including persistent tasks. Default ai-memory, optional Mnemosyne, both or off. No reviewer history, automatic setup, all-memory query or per-task handoff/finalization. Durable writes only on explicit request. Fall back to brief/reports/source; block only missing required evidence. Apply [respond](../respond/SKILL.md), honoring normal mode and requested formats.
+Apply [context](../context/SKILL.md) at start, handoff and resume: scoped recall before planning, knowledge continuity before compaction or reassignment, recipient filtering on every dispatch. No reviewer history (including fallbacks), automatic setup, all-memory query or per-task handoff/finalization. Durable writes only on explicit request. Use brief/reports/source if unavailable. Save `context_end` and report before `worker_done`; reconcile before dependent transitions. Missing or conflicting required evidence blocks that transition. Follow [init](../init/SKILL.md) for readiness and [respond](../respond/SKILL.md) for requested formats and normal mode.
 
 ## The sole execution loop
 
@@ -55,7 +53,7 @@ For a registered worktree run `ENGINE handoff --worktree ROOT` (absolute Git roo
 
 Never bypass stale, conflicting or untrusted bindings. Missing authority or enforceable limits: BLOCKED; only before an implicit handoff may you explain the gap and stay interactive when permitted. Never switch dispatchers after a possible launch.
 
-Generate a private external JSON plan from the approved brief (not user-supplied shell text). Reuse its exact bytes and stable milestone key on retry. Required fields: `kind:"execute"`, `key`, full Git `head`, `worker_tier`, positive `budget_turns` and `budget_usd`, `deadline` (e.g. `2h`), `tasks` in execution order with `title`, `spec`, `allowed_paths`, `dod_commands` (approved argv arrays from worktree root), `depends_on` (earlier 1-based indexes). Preserve any `budget_active`, `budget_tokens`, `budget_retries` and trusted settings roots. Never drop gates to fit.
+Generate a private external JSON plan from the approved brief, never shell text. Reuse exact bytes and key. Include `kind:"execute"`, `key`, full Git `head`, `worker_tier`, positive `budget_turns` and `budget_usd`, `deadline` (e.g. `2h`), ordered `tasks` with `title`, `spec`, `allowed_paths`, approved root-relative check argv (`dod_commands` or `verification` contract), `depends_on` (earlier 1-based indexes). Pin test counts/names and protected criteria outside worker control. Preserve `budget_active`, `budget_tokens`, `budget_retries`, approved `worker_timeout` and `worker_max_time`, and trusted settings roots. Never drop gates to fit.
 
 For approved changes prefix titles with Research/연구 or Investigate/조사 for local evidence first. Only for approved optimization add task `"optimize_on_miss":true`, positive run `budget_retries`, fixed metric/baseline/repetitions/target in spec, regressions then a trusted final gate outside worker control (0 pass, 42 valid miss only, other errors nonzero). Changed candidates require revalidation.
 
@@ -109,11 +107,11 @@ Use `--outcome failed` on failure. In active Dispatch, omitted recipient routes 
 
 ## Disk gate and same revision
 
-Independently verify files, changes, diff/stat, `git diff --check`, mtime and content hash. Every path changed/created since the node's base/dirty identity must lie in allowed paths (outside paths return to development or a scope decision, never review); unchanged paths and other owners' concurrent edits are excluded. Require **two stable observations 5s apart** (mtime/hash/revision) before review; post-report changes indicate a save race. Confirm real content changes after fixes. Require [verify](../verify/SKILL.md) checks and behavior evidence; empty tests, logless success or mandatory SKIP are not PASS. Reviewers record observation time and base/head/dirty; keep old verdicts as history and verify/review new snapshots.
+Apply [verify](../verify/SKILL.md) independently, including file/diff checks and **two stable observations 5s apart** (mtime/hash/revision). Check every path changed/created since the node's base/dirty identity against allowed paths; exclude unchanged paths and other owners' concurrent edits. Outside scope → development or scope decision, never review. Confirm real fixes; treat post-report changes as a save race. Hold for missing check or behavior evidence, empty tests, logless success or mandatory SKIP. Reviewers record time and base/head/dirty; old verdicts are history. Verify and review new snapshots.
 
 ## Browser and quality checks
 
-Skip browsers for static lookup; follow [verify](../verify/SKILL.md#browser-selection--prefer-aside-and-lightpanda) (Aside interactive/visual; Lightpanda headless DOM/JS; project DoD wins; DOM != visual DoD). Within existing phases (no extra state machine): protect verification criteria; check trust-boundary misuse/limits in `security-review`; measure performance with repeated same-condition baseline/after runs. Report `check / applicability and reason / evidence / findings and residual risk`; weakened checks, missing evidence or sacrificed functionality/security are not PASS.
+Follow [verify](../verify/SKILL.md#browser-selection--prefer-aside-and-lightpanda) for browser choice, visual evidence, criteria protection and matched performance measurements. Keep misuse/limit checks in `security-review` within the same round. Report `check / applicability and reason / evidence / findings and residual risk`; weakened checks, missing evidence or sacrificed functionality/security are not PASS.
 
 ## Mailbox, resumption, and failure recovery
 
@@ -121,7 +119,7 @@ Skip browsers for static lookup; follow [verify](../verify/SKILL.md#browser-sele
 
 On stale handles, locate the same pane/leafId via terminal list; never recreate live work unconfirmed or blindly resend ambiguous input (reconcile by request ID). Use <=60s rolling waits; investigate after 5 no-progress checks. After restart compare commit/dirty/round/task/handoff to avoid duplicate commits/PRs/sends. Deployment/install recovery follows [recovery](../recovery/SKILL.md).
 
-**Manager:** external SQLite, role preflight, commit before ACK, epoch fencing, unknown outcomes held. Denials block individual tasks. Stop on cancellation, limits or repeated failures, not Orca closure.
+**Manager:** external SQLite, role preflight, commit before ACK, epoch fencing, unknown outcomes held. Denials block individual tasks. Stop on cancellation, limits, three identical consecutive failures or five failures without verification, not Orca closure.
 
 **Usage-limit fallback.** On a usage/rate limit shown in the stopped session's terminal (never inferred from silence), report session, task and any reset time. With a valid [harness fallback](../harness/SKILL.md#the-recorded-policy) for that role, continue without waiting within recorded-row authority. If absent, unusable, requiring login/install/new paid use, or already on fallback, report BLOCKED and ask; never substitute.
 

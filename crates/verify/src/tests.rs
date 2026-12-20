@@ -22,6 +22,7 @@ fn package() -> (TempDir, Vec<String>) {
     for path in [
         "AGENTS.md",
         "VERSION",
+        "LICENSE",
         TEMPLATE,
         "skills/catalog.json",
         "skills/respond/LICENSE",
@@ -44,7 +45,9 @@ fn archive_inventory_uses_only_the_catalog() {
     fs::create_dir(dir.path().join("skills/unpublished")).unwrap();
     fs::write(dir.path().join("skills/unpublished/SKILL.md"), "private").unwrap();
     let files = package_files(dir.path()).unwrap();
-    assert_eq!(files.len(), names.len() + 5);
+    assert_eq!(files.len(), names.len() + 6);
+    assert!(files.iter().any(|path| path == "LICENSE"));
+    assert!(files.iter().any(|path| path == "skills/respond/LICENSE"));
     assert!(!files.iter().any(|path| path.contains("unpublished")));
     assert!(names
         .iter()

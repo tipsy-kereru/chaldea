@@ -59,6 +59,10 @@ struct Input {
     #[serde(default, deserialize_with = "present")]
     budget_active: Option<String>,
     #[serde(default, deserialize_with = "present")]
+    worker_timeout: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    worker_max_time: Option<String>,
+    #[serde(default, deserialize_with = "present")]
     budget_tokens: Option<i64>,
     #[serde(default, deserialize_with = "present")]
     budget_retries: Option<i64>,
@@ -71,7 +75,10 @@ struct Task {
     title: String,
     spec: String,
     allowed_paths: Vec<String>,
+    #[serde(default)]
     dod_commands: Vec<Vec<String>>,
+    #[serde(default, deserialize_with = "present")]
+    verification: Option<Object<chaldea_runtime::verification::Contract>>,
     #[serde(default)]
     depends_on: Vec<i64>,
     #[serde(default)]
@@ -148,9 +155,22 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Plan> {
             .map(seconds)
             .transpose()
             .context("invalid budget_active")?,
+        worker_timeout_secs: input
+            .worker_timeout
+            .as_deref()
+            .map(seconds)
+            .transpose()
+            .context("invalid worker_timeout")?,
+        worker_max_time_secs: input
+            .worker_max_time
+            .as_deref()
+            .map(seconds)
+            .transpose()
+            .context("invalid worker_max_time")?,
         tokens: input.budget_tokens,
         retries: input.budget_retries,
     };
+    limits.worker_window()?;
 
     ensure!(!input.tasks.is_empty(), "expected at least one task");
     let mut tasks = Vec::with_capacity(input.tasks.len());
@@ -169,12 +189,13 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Plan> {
                 && task.allowed_paths.iter().all(|p| valid_allowed_path(p)),
             "task {task_id}: invalid allowed_paths"
         );
+        let explicit = task.verification.is_some();
+        let mut contract = chaldea_runtime::verification::Contract::compile(
+            task.verification.map(|Object(c)| c),
+            &task.dod_commands,
+        )?;
         ensure!(
-            !task.dod_commands.is_empty()
-                && task.dod_commands.iter().all(|argv| {
-                    argv.first().is_some_and(|exe| !exe.trim().is_empty())
-                        && argv.iter().all(|arg| !arg.contains('\0'))
-                }),
+            !contract.checks.is_empty(),
             "task {task_id}: invalid dod_commands"
         );
         ensure!(
@@ -196,9 +217,16 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Plan> {
         }
         if task.optimize_on_miss {
             ensure!(
-                task.dod_commands.len() >= 2 && input.budget_retries.is_some_and(|n| n > 0),
+                contract.checks.len() >= 2 && input.budget_retries.is_some_and(|n| n > 0),
                 "task {task_id}: optimization requires regression checks, a final target gate and a positive retry budget"
             );
+            use chaldea_runtime::verification::CheckKind;
+            let last = contract.checks.last_mut().unwrap();
+            ensure!(
+                last.kind == CheckKind::Metric || (!explicit && last.kind == CheckKind::Command),
+                "Expected final metric gate"
+            );
+            last.kind = CheckKind::Metric;
             metric_tasks.push(task_id);
         }
         tasks.push(TaskSpec {
@@ -206,7 +234,8 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Plan> {
             title: task.title,
             spec: task.spec,
             allowed_paths: task.allowed_paths,
-            dod_commands: task.dod_commands,
+            dod_commands: contract.checks.iter().map(|c| c.argv.clone()).collect(),
+            verification: Some(contract),
             depends_on: task.depends_on,
         });
     }
@@ -328,6 +357,8 @@ mod tests {
         assert_eq!(first.limits.retries, None);
         input["head"] = json!("A".repeat(64));
         input["budget_active"] = json!("1h");
+        input["worker_timeout"] = json!("2m");
+        input["worker_max_time"] = json!("10m");
         input["budget_tokens"] = json!(127);
         input["budget_retries"] = json!(0);
         input["tasks"][0]["allowed_paths"] = json!(["./src/**/*.rs", ".env", "tests/"]);
@@ -337,6 +368,7 @@ mod tests {
         let parsed = parse(&serde_json::to_vec(&input)?)?;
         assert_eq!(parsed.head, "a".repeat(64));
         assert_eq!(parsed.limits.active_secs, Some(3600));
+        assert_eq!(parsed.limits.worker_window()?, Some((120, 600)));
         assert_eq!(parsed.limits.tokens, Some(127));
         assert_eq!(parsed.limits.retries, Some(0));
         assert_eq!(parsed.tasks[1].task_id, 2);
@@ -350,6 +382,26 @@ mod tests {
             parse(&serde_json::to_vec(&input).unwrap()).is_err(),
             "{input}"
         );
+    }
+
+    #[test]
+    fn worker_extensions_are_explicit_and_bounded() -> Result<()> {
+        let mut input = plan();
+        input["worker_timeout"] = json!("3m");
+        assert_eq!(
+            parse(&serde_json::to_vec(&input)?)?
+                .limits
+                .worker_window()?,
+            Some((180, 180))
+        );
+        for cap in [json!("2m"), json!("16m"), Value::Null] {
+            input["worker_max_time"] = cap;
+            rejected(input.clone());
+        }
+        input["worker_max_time"] = json!("5m");
+        input["budget_active"] = json!("4m");
+        rejected(input);
+        Ok(())
     }
 
     #[test]
@@ -371,6 +423,9 @@ mod tests {
             ("budget_usd", json!(0)),
             ("deadline", json!("366d")),
             ("budget_active", json!("0s")),
+            ("worker_timeout", Value::Null),
+            ("worker_timeout", json!("16m")),
+            ("worker_max_time", json!("5m")),
             ("budget_tokens", json!(0)),
             ("budget_retries", json!(-1)),
             ("budget_tokens", Value::Null),
@@ -381,6 +436,32 @@ mod tests {
             input[field] = value;
             rejected(input);
         }
+    }
+
+    #[test]
+    fn verification_commands_are_pinned_without_downgrading_existing_requirements() -> Result<()> {
+        let mut input = plan();
+        input["tasks"][0]["verification"] = json!({"version":1,"checks":[
+            {"id":"unit","kind":"test","argv":["cargo","test"],"minimum_executed":1,"required_tests":["add"]}
+        ]});
+        rejected(input.clone());
+        input["tasks"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("dod_commands");
+        let parsed = parse(&serde_json::to_vec(&input)?)?;
+        assert_eq!(parsed.tasks[0].dod_commands, [["cargo", "test"]]);
+        for (field, value) in [
+            ("kind", json!("command")),
+            ("minimum_executed", json!(0)),
+            ("required_tests", json!(["add", "add"])),
+            ("skip", json!(true)),
+        ] {
+            let mut bad = input.clone();
+            bad["tasks"][0]["verification"]["checks"][0][field] = value;
+            rejected(bad);
+        }
+        Ok(())
     }
 
     #[test]

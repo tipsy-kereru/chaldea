@@ -92,6 +92,10 @@ fn fresh_install_inventory_portable_links_and_readonly_check() {
         read(&f.license),
         read(package().join("skills/respond/LICENSE"))
     );
+    assert_eq!(
+        read(f.skills.join("chal-run/LICENSE")),
+        read(package().join("LICENSE"))
+    );
     let before = f.snapshot();
     f.check(0);
     assert_eq!(before, f.snapshot());
@@ -403,12 +407,27 @@ fn license_only_target_is_not_adopted() {
 }
 
 #[test]
+fn missing_notice_is_restored_but_a_different_license_is_never_replaced() {
+    let f = Fixture::new();
+    f.install();
+    let path = f.skills.join("chal-run/LICENSE");
+    unlink(&path);
+    f.check(1);
+    assert!(!path.exists());
+    f.install();
+    assert_eq!(read(&path), read(package().join("LICENSE")));
+    write(&path, "user license");
+    f.preflight_refused();
+}
+
+#[test]
 fn late_symlinks_refused_before_any_mutation() {
     let f = Fixture::new();
     let other = f.root.join("outside").join("other");
     write(&other, "do not replace");
     for path in [
         f.skills.join("chal-update/SKILL.md"),
+        f.skills.join("chal-run/LICENSE"),
         f.license.clone(),
         f.skills.join("i-have-adhd/LICENSE"),
     ] {
@@ -527,6 +546,7 @@ fn required_package_files_must_exist_and_not_be_empty() {
     let f = Fixture::new();
     let pkg = f.package_copy("invalid-source");
     for file in [
+        "LICENSE",
         "skills/respond/LICENSE",
         "skills/update/SKILL.md",
         "templates/portable-block.md",

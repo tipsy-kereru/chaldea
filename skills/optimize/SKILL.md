@@ -1,7 +1,7 @@
 ---
 name: optimize
 description: "Improve one approved metric over a bounded series of measured attempts: fix the procedure, repeat the baseline, change one thing per attempt, keep only gains beyond run-to-run variation, and use paper-moon's loop when it is installed."
-metadata: {"version": "0.39.0"}
+metadata: {"version": "0.40.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -9,7 +9,7 @@ metadata: {"version": "0.39.0"}
 
 Invocation: logical `chal:optimize`; native `/chal:optimize`; portable `chal-optimize`. Accept English and Korean requests such as "Try changes until the build is under 40 s, at most ten attempts" or "빌드 시간을 반복 측정하면서 줄여 줘." Use the user's explicit response language, otherwise the current request's language; preserve machine fields and identifiers.
 
-Use this for several measured attempts at one metric. One change with a known cause, measured before and after, stays with [implement](../implement/SKILL.md) or [debug](../debug/SKILL.md).
+Use for repeated measurements of one approved objective. Even a 10x target needs a baseline, regression gates and limits. One known-cause change measured before/after stays with [implement](../implement/SKILL.md) or [debug](../debug/SKILL.md).
 
 ## Entry contract
 
@@ -49,6 +49,7 @@ A run fails when its command exits non-zero or prints no metric. "Better" follow
 ## Managed target
 
 Only for an approved threshold miss after regressions passed. Use the fixed metric, baseline and target in the brief. Propose one mechanism, change only that and report the hypothesis. Never alter the benchmark or thresholds. The manager runs regressions and the target gate; do not start a nested loop, claim measurements or promote a failed candidate. Stop if the experiment is unspecified.
+
 ## 4. Report and hand off
 
 Report the stop reason, the fixed procedure, the baseline, the attempt table, the current best against the baseline, the remaining attempts, unverified items and `context_end`. A stop short of the target is reported as not reached. Return the kept candidate, or the unchanged baseline, to [verify](../verify/SKILL.md) and independent [review](../review/SKILL.md); the measurements are evidence for that review, not a PASS. A candidate on a paper-moon branch is handed off as that branch and its commits. Bringing it into the working tree or another branch is a separate step after review, within existing authority.

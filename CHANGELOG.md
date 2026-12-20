@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.40.0 - 2026-12-21
+
+- Set a fixed worker timeout or extend a progressing worker up to a hard cap. Resume preserved work only with explicit approval on the same revision and remaining budget.
+- Pin verification criteria and require matching execution evidence before review. Detect empty test selections and carry safe repair locations across retries.
+- Run an approved local verification profile with `chaldea-runtime verify`. Inspect project-local recurring failures without automatically changing rules. Score complete instruction-ablation pilots offline.
+- Measure completion, rework and reported cost with coverage. Score defect detection against independently graded reference defects, not a verification token quota.
+- Select suppression checks per project and approve justified exceptions for one exact source line in a trusted verification contract.
+- Keep Lean 4 as the default. An explicit TLA+ request adds model checking without dropping Lean proofs.
+- License original Chaldea work under MITNC-1.0 and include its notice in both archives and installed copies. Third-party terms remain unchanged.
+
 ## 0.39.0 - 2026-12-17
 
 - Managed turns report bounded, content-free execution events and the write policy used by Claude Code, Codex, AGY and OMP. Empty write scopes now run read-only. Claude workers use task-scoped edit rules without shell access; unsupported rules stop launch instead of falling back to unrestricted edits.

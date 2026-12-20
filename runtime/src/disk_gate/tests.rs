@@ -58,6 +58,23 @@ fn replacement_directory_hashes_children_but_not_the_deleted_file() -> Result<()
 }
 
 #[test]
+fn index_only_changes_and_touches_are_not_content_progress() -> Result<()> {
+    let dir = fixture();
+    let root = dir.path();
+    fs::write(root.join("secret"), "changed")?;
+    let before = snapshot_worktree(root)?;
+    fs::write(root.join("secret"), "changed")?;
+    assert!(!snapshot_worktree(root)?.content_changed(&before));
+    assert!(git(root, &["add", "secret"])?.status.success());
+    let staged = snapshot_worktree(root)?;
+    assert_ne!(staged.staged_digest, before.staged_digest);
+    assert!(!staged.content_changed(&before));
+    fs::write(root.join("src/app"), "edited")?;
+    assert!(snapshot_worktree(root)?.content_changed(&staged));
+    Ok(())
+}
+
+#[test]
 fn staged_directory_replaced_by_file_audits_both_paths() -> Result<()> {
     let dir = fixture();
     let root = dir.path();
@@ -108,6 +125,7 @@ fn legacy_failure_signature_uses_the_last_ten_logical_lines() {
         exit_code: 1,
         stdout: " A\rB\r\n".into(),
         stderr: String::new(),
+        counts: None,
     };
     assert_eq!(signature(&result), "53496fe2743a2f12");
     result.stdout = "1\r2\r3\r4\r5\r6\r7\r8\u{2028}9\u{85}10".into();

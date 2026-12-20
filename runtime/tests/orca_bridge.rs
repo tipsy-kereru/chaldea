@@ -259,6 +259,7 @@ fn orca_probe_and_detach_never_cancels_run() -> Result<()> {
         spec: "spec".into(),
         allowed_paths: vec!["a.txt".into()],
         dod_commands: vec![],
+        verification: None,
         depends_on: vec![],
     };
     store.create_run(id, &repo, &repo, "head1", &[task], 3, 1.0, "mgr-1", None)?;

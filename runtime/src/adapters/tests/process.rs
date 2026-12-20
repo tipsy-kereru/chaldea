@@ -75,6 +75,222 @@ fn capture_preserves_signal_exit() -> Result<()> {
 }
 
 #[test]
+fn supervised_worker_progress_checkpoint_and_fresh_continuation() -> Result<()> {
+    use crate::store::{testing, RunLimits, StateStore};
+    use crate::supervisor::UnattendedSupervisor;
+    use std::time::Duration;
+    let temp = tempdir()?;
+    let binary = compile_fixture(temp.path());
+    for case in [
+        "active",
+        "noise",
+        "hard",
+        "resume",
+        "scope",
+        "stale",
+        "exhausted",
+        "accounted",
+        "index",
+        "interrupted",
+        #[cfg(windows)]
+        "tree",
+    ] {
+        let root = temp.path().join(case);
+        fs::create_dir(&root)?;
+        testing::init_repo(&root)?;
+        fs::write(root.join("help"), super::super::preflight::tests::HELP)?;
+        let store = StateStore::new(&temp.path().join(format!("state-{case}")), &[&root])?;
+        let spec = crate::models::TaskSpec {
+            task_id: 1,
+            title: "Worker time".into(),
+            spec: format!("timer-{case}"),
+            allowed_paths: vec!["calc.rs".into()],
+            dod_commands: vec![vec!["git".into(), "diff".into(), "--check".into()]],
+            verification: None,
+            depends_on: vec![],
+        };
+        let cap = match case {
+            "active" | "noise" | "scope" | "index" => 4,
+            "hard" => 2,
+            _ => 1,
+        };
+        let limits = RunLimits {
+            worker_timeout_secs: Some(1),
+            worker_max_time_secs: Some(cap),
+            retries: Some(match case {
+                "exhausted" => 0,
+                "interrupted" => 2,
+                _ => 1,
+            }),
+            tokens: (case == "accounted").then_some(21),
+            ..Default::default()
+        };
+        let base = crate::disk_gate::snapshot_worktree(&root)?.rev_id;
+        store.create_limited_run(
+            case,
+            &root,
+            &root,
+            &base,
+            &[spec],
+            5,
+            2.0,
+            "first",
+            None,
+            limits,
+        )?;
+        let worker = RoleBinding {
+            harness: "omp".into(),
+            model: "provider/model".into(),
+            effort: "high".into(),
+        };
+        let policy = RuntimePolicy {
+            approval: "auto".into(),
+            worker: worker.clone(),
+            reviewer: RoleBinding {
+                model: "provider/independent".into(),
+                ..worker.clone()
+            },
+            ..Default::default()
+        };
+        let adapter = OmpAdapter {
+            binary: Some(binary.clone()),
+            approval: "auto".into(),
+            ..Default::default()
+        };
+        let mut sup = UnattendedSupervisor::new(
+            &store,
+            [("omp".into(), Box::new(adapter) as Box<dyn HarnessAdapter>)].into(),
+            policy,
+            Duration::from_millis(10),
+        );
+        let tick = sup.step_once(case, 1)?;
+        let attempts = store.list_attempts(case)?;
+        assert_eq!(attempts.len(), 1, "{case}: {tick:?}");
+        let task = store.get_task(case, 1)?;
+        let file = root.join("calc.rs");
+        if case == "active" {
+            assert_eq!(task.status, TaskStatus::Verified, "{tick:?}");
+            assert_eq!(fs::read_to_string(file)?, "finished\n");
+            assert_eq!(store.limit_status(case)?["retries_used"], 0);
+            continue;
+        }
+        let decisions = store.list_decisions(case, true)?;
+        if case == "index" {
+            assert!(decisions.is_empty(), "{decisions:?}");
+            assert_eq!(
+                store.list_outbox(case)?[0].status,
+                OutboxStatus::ReconcileHold
+            );
+            continue;
+        }
+        assert_eq!(decisions.len(), 1, "{case}: {tick:?}");
+        let d = &decisions[0];
+        if case == "scope" {
+            assert_eq!(d.requested_permission, "write_outside_allowed_paths");
+            assert_eq!(
+                store.list_outbox(case)?[0].status,
+                OutboxStatus::ReconcileHold
+            );
+            continue;
+        }
+        assert_eq!(
+            attempts[0].outcome.as_deref(),
+            Some("worker_timeout"),
+            "{case}: {tick:?}"
+        );
+        assert_eq!(d.requested_permission, "worker_timeout");
+        assert_eq!(d.target, testing::revision(&store, case)?);
+        assert_eq!(task.status, TaskStatus::BlockedDecision);
+        assert!(task.reported_rev.is_none() && task.verified_rev.is_none());
+        assert!(attempts[0].session_id.is_some(), "{case}");
+        let mut epoch = sup.resume_and_reconcile(case, "second")?.epoch;
+        assert!(!sup.step_once(case, epoch)?.progressed);
+        assert_eq!(store.list_attempts(case)?.len(), 1);
+        assert_eq!(store.limit_status(case)?["worker_max_time_secs"], cap);
+        let decide = |note| store.resolve_decision(case, 1, d.decision_id, true, note);
+        assert!(decide(" ").is_err());
+        if case == "accounted" {
+            assert_eq!(store.get_run(case)?.cost_usd, 0.02);
+            assert_eq!(store.limit_status(case)?["tokens_used"], 21);
+            assert_eq!(
+                store.limit_reason(case, None)?,
+                Some("token_budget_exhausted")
+            );
+            assert!(decide("inspected").is_err());
+        } else if case == "tree" {
+            let pid = fs::read_to_string(file)?.parse()?;
+            assert!(crate::process_fence::verify_process_exited(Some(pid), None).confirmed_exited);
+        } else if case == "exhausted" {
+            assert!(decide("inspected").is_err());
+        } else if case == "noise" || case == "hard" {
+            if case == "hard" {
+                assert!(fs::read_to_string(&file)?.starts_with("step "));
+            }
+            store.resolve_decision(case, 1, d.decision_id, false, "keep stopped")?;
+            assert_eq!(store.get_task(case, 1)?.status, TaskStatus::Rejected);
+        } else {
+            assert_eq!(fs::read_to_string(&file)?, "preserved\n");
+            fs::write(&file, "changed\n")?;
+            assert!(decide("stale").is_err());
+            fs::write(&file, "preserved\n")?;
+            decide("verified exit, effects, edits and provider usage")?;
+            assert!(decide("replayed approval").is_err());
+            if case == "stale" {
+                fs::write(&file, "after approval\n")?;
+            } else if case == "interrupted" {
+                let a = store
+                    .schedule_action(case, epoch, 1, ActionKind::WorkerTurn, None, None)?
+                    .unwrap();
+                store
+                    .reserve_action(case, epoch, a.action_id, "worker", &worker, None, || Ok(()))?;
+                epoch = sup.resume_and_reconcile(case, "third")?.epoch;
+                let interruption = &store.list_decisions(case, true)?[0];
+                assert_eq!(interruption.requested_permission, "launch_interrupted");
+                store.resolve_decision(
+                    case,
+                    1,
+                    interruption.decision_id,
+                    true,
+                    "no prompt sent",
+                )?;
+            }
+            let next = sup.step_once(case, epoch)?;
+            let task = store.get_task(case, 1)?;
+            if case == "stale" {
+                assert_eq!(task.status, TaskStatus::BlockedDecision, "{next:?}");
+                assert_eq!(fs::read_to_string(file)?, "after approval\n");
+                assert!(store.list_attempts(case)?[1].pid.is_none());
+            } else {
+                assert_eq!(
+                    task.status,
+                    TaskStatus::Verified,
+                    "{next:?} {:?}",
+                    store.list_decisions(case, true)?
+                );
+                assert_eq!(fs::read_to_string(file)?, "continued\n");
+                assert_eq!(
+                    store.limit_status(case)?["retries_used"],
+                    if case == "interrupted" { 2 } else { 1 }
+                );
+                if case == "resume" {
+                    let reports = sup.run_until_idle(case, epoch, 3)?;
+                    assert_eq!(
+                        store.get_run(case)?.status,
+                        RunStatus::Completed,
+                        "{reports:?}"
+                    );
+                    let all = store.list_attempts(case)?;
+                    assert_eq!(all[2].outcome.as_deref(), Some("pass"));
+                    assert_ne!(all[0].session_id, all[1].session_id);
+                    assert_ne!(all[0].session_id, all[2].session_id);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn omp_supervised_subprocess_binds_role_tools_session_and_usage() -> Result<()> {
     let temp = tempdir()?;
     let root = temp.path();
@@ -85,6 +301,7 @@ fn omp_supervised_subprocess_binds_role_tools_session_and_usage() -> Result<()> 
         ..Default::default()
     };
     let mut ids = Vec::new();
+    crate::store::testing::init_repo(root)?;
     for role in ["worker", "reviewer"] {
         let spec = crate::models::TaskSpec {
             task_id: 1,
@@ -92,23 +309,15 @@ fn omp_supervised_subprocess_binds_role_tools_session_and_usage() -> Result<()> 
             spec: "Fix add".into(),
             allowed_paths: vec!["calc.rs".into()],
             dod_commands: vec![],
+            verification: None,
             depends_on: vec![],
         };
         store.create_run(role, root, root, "base", &[spec], 2, 1.0, "mgr", None)?;
         let kind = if role == "worker" {
             ActionKind::WorkerTurn
         } else {
-            store.receive_delivery_and_schedule(
-                role,
-                1,
-                1,
-                1,
-                crate::models::DeliveryOutcome::DiskVerified,
-                crate::models::DeliveryOptions {
-                    rev: Some("base"),
-                    ..Default::default()
-                },
-            )?;
+            crate::store::testing::report(&store, role, 1)?;
+            crate::store::testing::certify(&store, role, 1, None)?;
             ActionKind::ReviewerTurn
         };
         let a = store
@@ -435,6 +644,7 @@ fn execute_stdin_timeout_stale_epoch_prespawn_and_reconcile() -> Result<()> {
             spec: task.spec.clone(),
             allowed_paths: task.allowed_paths.clone(),
             dod_commands: vec![],
+            verification: None,
             depends_on: vec![],
         };
         let id = "startup";

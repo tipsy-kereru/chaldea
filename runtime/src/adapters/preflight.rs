@@ -11,7 +11,7 @@ use std::{
 
 pub fn run_capture(binary: &str, args: &[&str], cwd: &Path, timeout: Duration) -> Result<Captured> {
     OwnedChild::spawn(binary, args, cwd)?
-        .communicate(None, timeout, None, None)?
+        .communicate(None, timeout, None, None, None)?
         .ok_or_else(|| anyhow!("command timed out after {timeout:?}"))
 }
 

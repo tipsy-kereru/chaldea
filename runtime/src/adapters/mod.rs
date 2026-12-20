@@ -94,6 +94,10 @@ pub trait HarnessAdapter {
         store: &crate::store::StateStore,
         started: &mut ProcessStarted<'_>,
     ) -> Result<TurnResult> {
+        anyhow::ensure!(
+            request.role != "worker" || store.worker_timing(&request.run.run_id)?.is_none(),
+            "Opaque adapter cannot enforce worker time limits"
+        );
         store.launch(request.attempt, request.run.owner_epoch, || {
             Ok(((), None, None))
         })?;

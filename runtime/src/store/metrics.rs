@@ -1,7 +1,7 @@
 //! Read-only status metrics. Never forward a report, trace payload or harness transcript.
 use super::{utc_now, StateStore};
 use crate::adapters::Execution;
-use crate::models::{AttemptRecord, OutboxRecord, OutboxStatus, RunRecord};
+use crate::models::{AttemptRecord, OutboxRecord, OutboxStatus, RunRecord, TaskRecord, TaskStatus};
 use anyhow::Result;
 use chrono::DateTime;
 use serde_json::{json, Value};
@@ -33,7 +33,7 @@ fn attempt_metrics(
             Some("succeeded" | "pass") => None,
             Some(
                 "rate_limit" | "permission_denied" | "invalid_verdict" | "policy_violation"
-                | "context_gap" | "ambiguous" | "failed",
+                | "context_gap" | "ambiguous" | "failed" | "worker_timeout",
             ) => outcome,
             Some("exited_no_report") if attempt.exit_code.is_some_and(|code| code != 0) => {
                 Some("nonzero_exit")
@@ -70,6 +70,7 @@ impl StateStore {
     pub(crate) fn execution_metrics(
         &self,
         run: &RunRecord,
+        tasks: &[TaskRecord],
         attempts: &[AttemptRecord],
         actions: &[OutboxRecord],
     ) -> Result<(String, Value)> {
@@ -94,7 +95,8 @@ impl StateStore {
         // Lease renewals, owner changes, observer attachment and ACKs are not work.
         let mut events = conn.prepare(
             "SELECT e.seq, e.ev, e.created_at, e.actor='human',
-                    COALESCE(json_extract(e.event_json,'$.taskId'), a.task_id)
+                    COALESCE(json_extract(e.event_json,'$.taskId'), a.task_id),
+                    json_extract(e.event_json,'$.reported')
              FROM trace_events e LEFT JOIN outbox_actions a
                ON a.run_id=e.run_id AND a.action_id=json_extract(e.event_json,'$.actionId')
              WHERE e.run_id=? AND e.ev IN ('scheduleAction','dispatchAction','reconcileAction',
@@ -105,12 +107,35 @@ impl StateStore {
         let mut last = run.created_at.clone();
         let mut interventions = 0_i64;
         let mut steps = Vec::new();
+        let mut submitted = std::collections::HashSet::new();
+        let mut rework = std::collections::HashSet::new();
+        let mut latest_report = std::collections::HashSet::new();
         while let Some(row) = rows.next()? {
             let at: String = row.get(2)?;
+            let event = row.get_ref(1)?.as_str()?;
+            let task_id = row.get::<_, Option<i64>>(4)?;
+            if let Some(tid) = task_id {
+                match event {
+                    "receiveDelivery" => match row.get::<_, Option<bool>>(5)? {
+                        Some(true) => {
+                            submitted.insert(tid);
+                            latest_report.insert(tid);
+                        }
+                        Some(false) => {
+                            latest_report.remove(&tid);
+                        }
+                        None => {}
+                    },
+                    "checkFailed" | "reviewChanges" if latest_report.contains(&tid) => {
+                        rework.insert(tid);
+                    }
+                    _ => {}
+                }
+            }
             interventions += i64::from(row.get::<_, bool>(3)?);
             steps.push(json!({
-                "seq": row.get::<_, i64>(0)?, "event": row.get::<_, String>(1)?,
-                "task_id": row.get::<_, Option<i64>>(4)?, "at": at,
+                "seq": row.get::<_, i64>(0)?, "event": event,
+                "task_id": task_id, "at": at,
                 "since_previous_ms": elapsed_ms(&last, &at),
             }));
             last = at;
@@ -120,6 +145,7 @@ impl StateStore {
             "decision_wait_ms": wait_ms,
         });
         metrics["steps"] = steps.into();
+        metrics["failure_history"] = super::failure_history::summary(&conn, run)?;
         let mut plans = Vec::new();
         // list_attempts captured an ordered prefix, possibly before a concurrent dispatch.
         if !attempts.is_empty() && super::has_table(&conn, "turn_plans")? {
@@ -145,6 +171,33 @@ impl StateStore {
                 );
             }
         }
+        let done = tasks
+            .iter()
+            .filter(|task| task.status == TaskStatus::Done)
+            .count();
+        let mut priced = 0;
+        let mut cost = 0.0;
+        for attempt in attempts {
+            if let Some(value) = usage
+                .get(&attempt.action_id)
+                .and_then(|u| u["cost_usd"].as_f64())
+                .filter(|v| *v >= 0.0)
+            {
+                priced += 1;
+                cost += value;
+            }
+        }
+        // No reference defect set exists in ordinary runs. Findings are not ground truth.
+        metrics["quality"] = json!({
+            "tasks": tasks.len(), "completed": done,
+            "completion_rate": (!tasks.is_empty()).then(|| done as f64 / tasks.len() as f64),
+            "submitted": submitted.len(), "rework_required": rework.len(),
+            "rework_rate": (!submitted.is_empty()).then(|| rework.len() as f64 / submitted.len() as f64),
+            "defect_detection_rate": null,
+            "attempts": attempts.len(), "priced_attempts": priced,
+            "observed_cost_usd": (priced > 0).then_some(cost),
+            "cost_usd": (priced > 0 && priced == attempts.len()).then_some(cost)
+        });
         metrics["attempts"] = attempts
             .iter()
             .map(|attempt| {
@@ -178,6 +231,7 @@ mod tests {
             spec: "private task text".into(),
             allowed_paths: vec![],
             dod_commands: vec![],
+            verification: None,
             depends_on: vec![],
         };
         let id = "timing";
@@ -192,6 +246,10 @@ mod tests {
             store.get_run(id)?.lease_heartbeat_at
         );
         assert_eq!(idle["metrics"]["steps"], json!([]));
+        let quality = &idle["metrics"]["quality"];
+        assert_eq!(quality["tasks"], 1);
+        assert_eq!(quality["completion_rate"], 0.0);
+        assert!(quality["cost_usd"].is_null() && quality["defect_detection_rate"].is_null());
         assert_eq!(idle["metrics"]["decision_wait_ms"], 0);
 
         let action = store
@@ -253,6 +311,8 @@ mod tests {
         )?;
         let blocked = snapshot()?;
         assert_eq!(blocked["metrics"]["open_decision_count"], 1);
+        assert_eq!(blocked["metrics"]["quality"]["cost_usd"], 0.125);
+        assert!(blocked["metrics"]["quality"]["rework_rate"].is_null());
         assert_eq!(blocked["metrics"]["user_interventions"], 0);
         store.resolve_decision(
             id,

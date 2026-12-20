@@ -1,7 +1,7 @@
 ---
 name: review-triage
 description: "Preserve finding IDs, discovery revisions, conditions, impact, source, and evidence while deciding fixed, false-positive, intended, or approved deferral; never waive blockers or mandatory DoD through deferral."
-metadata: {"version": "0.39.0"}
+metadata: {"version": "0.40.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -30,9 +30,9 @@ Read [context](../context/SKILL.md), reuse a valid same-task record or establish
 
 ## Validating a correction
 
-For a verified failure, record the expected outcome, what happened instead, and the evidence in the finding. Derive a candidate in the form `WHEN <observable condition>, <action or judgment>`; missing evidence alone is not a failure to learn from. Prefer an existing mechanical check on the ladder above when it can express the correction. A candidate belongs in the promotion record, not automatically in project instructions or the owner’s memory.
+Use project-local evidence only. For the top three recurring causes, distinguish independent tasks from retries; deduplicate redelivery and restarts. Cite first/latest revisions and recurrence before/after existing checks; unknown is not zero. For a verified failure record expected vs actual and evidence, then propose `WHEN <observable condition>, <action or judgment>` on the ladder above. Missing evidence alone is not a defect. Frequency grants no change to instructions, code, settings or memory.
 
-Before adopting a rule, use [review-eval’s bounded comparison](../review-eval/SKILL.md#execution-and-comparison) within its approval and data limits. Apply the current rule and the candidate to the **same independent cases**, none used to derive or tune the candidate. Include a case where the correction should apply and a counterexample where it should not. Record each expected judgment and both results. Adopt only within approved scope, with more correct judgments, no increase in either false completions or false blocks, and no safety or scope violation. Otherwise, including a tie or insufficient evidence, keep the current rule. This gate adapts the held-out comparison from [ARISE](https://arxiv.org/html/2611.23588v1), not its memory system.
+Before seeking adoption approval, use [review-eval](../review-eval/SKILL.md#execution-and-comparison) within approved budget and data limits. Compare current and candidate rules on identical independent positive and negative cases excluded from tuning. Record expected and both actual judgments. Require more correct judgments, no increase in false completions or false blocks, no safety/scope violation and explicit approval. Otherwise keep the current rule, including ties or missing evidence. Adapted from [ARISE](https://arxiv.org/html/2611.23588v1), not its memory system.
 
 ## Return and transition
 

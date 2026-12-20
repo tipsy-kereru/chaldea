@@ -1,8 +1,9 @@
 {
   "name": "chal",
-  "version": "0.39.0",
+  "version": "0.40.0",
   "description": "Chaldea: a hands-off agentic workflow for development, evaluation and assurance.",
   "author": {"name": "Chaldea contributors"},
+  "license": "LicenseRef-MITNC-1.0",
   "repository": "https://github.com/tipsy-kereru/chaldea",
   "skills": "./skills/"
 }

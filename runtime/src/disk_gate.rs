@@ -1,4 +1,5 @@
 //! Disk evidence shared by worker, reviewer and DoD gates.
+use crate::verification::{evaluate, Contract, Counts};
 use anyhow::{ensure, Context, Result};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,12 +21,26 @@ pub struct FileStatEntry {
 pub struct WorktreeSnapshot {
     pub head_sha: String,
     pub dirty_hash: String,
+    pub(crate) staged_digest: Option<[u8; 32]>,
     pub rev_id: String,
     pub changed_paths: BTreeSet<String>,
     pub file_stats: BTreeMap<String, FileStatEntry>,
     pub diff_check_ok: bool,
     pub diff_stat: String,
     pub git_ok: bool,
+}
+
+impl WorktreeSnapshot {
+    pub(crate) fn content_changed(&self, prior: &Self) -> bool {
+        self.changed_paths != prior.changed_paths
+            || self.file_stats.len() != prior.file_stats.len()
+            || self.file_stats.iter().any(|(path, file)| {
+                prior
+                    .file_stats
+                    .get(path)
+                    .is_none_or(|old| old.sha256 != file.sha256)
+            })
+    }
 }
 
 // A hook or parent shell may be pointing Git at a completely different checkout.
@@ -70,7 +85,18 @@ pub fn exit_code(status: ExitStatus) -> i64 {
 }
 
 fn git(root: &Path, args: &[&str]) -> io::Result<Output> {
-    git_command().args(args).current_dir(root).output()
+    let mut command = git_command();
+    command.args([
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+    ]);
+    command.args(args);
+    if args.first() == Some(&"diff") {
+        command.args(["--no-ext-diff", "--no-textconv"]);
+    }
+    command.current_dir(root).output()
 }
 
 fn relative(raw: &str) -> bool {
@@ -166,6 +192,7 @@ pub fn snapshot_worktree(root: &Path) -> Result<WorktreeSnapshot> {
     let mut git_ok = head.status.success() && status.status.success();
     let mut hash = Sha256::new();
     hash.update(&head_sha);
+    let mut staged_digest = None;
     // Preserve the 0.12.0 digest framing: interrupted runs compare these IDs after resume.
     for (label, args) in [
         ("UNSTAGED", &["diff", "--binary"][..]),
@@ -173,6 +200,9 @@ pub fn snapshot_worktree(root: &Path) -> Result<WorktreeSnapshot> {
     ] {
         let diff = git(root, args)?;
         git_ok &= diff.status.success();
+        if label == "STAGED" && !diff.stdout.is_empty() {
+            staged_digest = Some(Sha256::digest(&diff.stdout).into());
+        }
         hash.update([0]);
         hash.update(label);
         hash.update([0]);
@@ -258,6 +288,7 @@ pub fn snapshot_worktree(root: &Path) -> Result<WorktreeSnapshot> {
     Ok(WorktreeSnapshot {
         head_sha,
         dirty_hash,
+        staged_digest,
         rev_id,
         changed_paths,
         file_stats,
@@ -460,6 +491,7 @@ pub struct CommandRunResult {
     pub exit_code: i64,
     pub stdout: String,
     pub stderr: String,
+    pub(crate) counts: Option<Counts>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -538,7 +570,14 @@ fn collect_output(
     let capture = |file: &mut File| -> io::Result<Vec<u8>> {
         file.rewind()?;
         let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)?;
+        const LIMIT: u64 = 4 * 1024 * 1024;
+        file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > LIMIT {
+            return Err(io::Error::new(
+                ErrorKind::InvalidData,
+                "Verification output exceeds limit",
+            ));
+        }
         Ok(bytes)
     };
     Ok(Output {
@@ -553,9 +592,21 @@ pub fn run_dod_commands(
     commands: &[Vec<String>],
     timeout: Duration,
 ) -> Result<DodResult> {
+    if commands.iter().any(Vec::is_empty) {
+        return Ok(DodResult {
+            passed: false,
+            failure_sig: Some("empty-command".into()),
+            results: vec![],
+        });
+    }
+    run_checks(root, &Contract::legacy(commands), timeout)
+}
+
+pub fn run_checks(root: &Path, contract: &Contract, timeout: Duration) -> Result<DodResult> {
+    contract.validate()?;
     run_guarded_dod(
         root,
-        commands,
+        contract,
         timeout,
         None,
         || Ok(crate::resources::Permit::default()),
@@ -566,24 +617,15 @@ pub fn run_dod_commands(
 
 pub(crate) fn run_guarded_dod(
     root: &Path,
-    commands: &[Vec<String>],
+    contract: &Contract,
     timeout: Duration,
     candidate: Option<&str>,
     mut reserve: impl FnMut() -> Result<crate::resources::Permit>,
     mut launch: impl FnMut(&mut Command, &mut crate::resources::Permit) -> Result<io::Result<Child>>,
 ) -> Result<(DodResult, Option<crate::resources::Permit>)> {
     let mut results = Vec::new();
-    for command in commands {
-        if command.is_empty() {
-            return Ok((
-                DodResult {
-                    passed: false,
-                    failure_sig: Some("empty-command".into()),
-                    results,
-                },
-                None,
-            ));
-        }
+    for check in &contract.checks {
+        let command = &check.argv;
         let mut permit = reserve()?;
         let output = execute(root, command, timeout, &mut permit, &mut launch)?;
         // Audit before another cooperating writer can acquire this worktree.
@@ -608,30 +650,49 @@ pub(crate) fn run_guarded_dod(
                 ));
             }
         }
-        let (exit_code, stdout, stderr) = match output {
-            Ok(o) => (
-                exit_code(o.status),
-                String::from_utf8_lossy(&o.stdout).into_owned(),
-                String::from_utf8_lossy(&o.stderr).into_owned(),
-            ),
-            Err(e) => (
-                if e.kind() == ErrorKind::TimedOut {
-                    124
-                } else {
-                    127
+        let Ok(output) = output else {
+            return Ok((
+                DodResult {
+                    passed: false,
+                    failure_sig: Some("unknown-exit".into()),
+                    results,
                 },
-                String::new(),
-                e.to_string(),
-            ),
+                Some(permit),
+            ));
         };
-        let res = CommandRunResult {
+        let exit_code = exit_code(output.status);
+        let (Ok(stdout), Ok(stderr)) = (
+            String::from_utf8(output.stdout),
+            String::from_utf8(output.stderr),
+        ) else {
+            return Ok((
+                DodResult {
+                    passed: false,
+                    failure_sig: Some("missing-evidence".into()),
+                    results,
+                },
+                Some(permit),
+            ));
+        };
+        let mut res = CommandRunResult {
             command: command.clone(),
             cwd: root.display().to_string(),
             exit_code,
             stdout,
             stderr,
+            counts: None,
         };
-        let failure_sig = (exit_code != 0).then(|| signature(&res));
+        let failure_sig = if !output.status.success() {
+            Some(signature(&res))
+        } else {
+            match evaluate(check, &res.stdout, &res.stderr) {
+                Ok(counts) => {
+                    res.counts = Some(counts);
+                    None
+                }
+                Err(reason) => Some(reason.into()),
+            }
+        };
         results.push(res);
         if failure_sig.is_some() {
             // The supervisor holds this command's marker until the failure receipt commits.

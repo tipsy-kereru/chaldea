@@ -53,6 +53,59 @@ Keep the checkout and its parents stable while the manager is running. Approval 
 
 For **optional reboot recovery**, configure an approved user startup job to repeat the exact invocation with `--resume-only --foreground`. This cannot seed a new run. Use absolute paths and the same trusted profile. The foreground form keeps the OS supervisor attached until watch exits. No service or scheduled task is registered automatically.
 
+## Verification contracts
+
+In a private task replace `dod_commands` with `verification`, or supply both with identical argv in identical order:
+
+```json
+{
+  "version": 1,
+  "checks": [
+    {"id":"build","kind":"build","argv":["cargo","build","--locked"]},
+    {"id":"addition","kind":"test","argv":["cargo","test","--locked","test_add"],
+     "minimum_executed":1,"required_tests":["tests::test_add"]}
+  ],
+  "protected_paths":["scripts/check.sh"],
+  "forbidden_imports":["private_db"]
+}
+```
+
+Use real project IDs and existing checks. `build`, `typecheck`, `lint` and `command` require a successful process, output capture and an unchanged candidate. Pin a separate check for any required build products. `test` and `e2e` require a positive minimum and complete Rust libtest output, including the named cases. An empty selection fails; ignored required cases, malformed/unsupported evidence and unknown exits block. `formal` requires a completed Lake build without `sorry`. `metric` is last; see [target gates](#evidence-and-metric-transitions). Legacy argv are still accepted, including ordinary commands with no output. Do not depend on command-name inference for wrappers: explicitly declare test obligations. An old run without the required contract or evidence cannot certify a new result.
+
+The manager freezes criteria before dispatch. Pin exact project-specific check scripts and configuration in `protected_paths`; missing files block. Changes to protected bytes, removed recognized tests or quality thresholds, new suppressions and prohibited import prefixes stop checks before execution. Name-based detection permits test moves; it is not a parser or a substitute for boundary tools and independent assertion review. A separately approved contract may include `replacement` with exact `revision`, nonempty `reason` and `substitute` (a check ID requiring named tests). That replacement must still execute. A retry decision cannot change the contract.
+
+**Project exceptions.** Before launch the project owner selects the relevant rule families in the trusted external `verification` (or local profile `contract`). For example, `"suppression_policy":{"enforce":["test_selection","failure_mask"]}` checks focused/skipped tests and masked exits but leaves lint annotations to project tooling. `lint` covers suppression directives. Never infer policy from comments or a checkout file. With no policy, workflows preserve existing suppressions and flag additions in all three families; standalone profiles scan suppressions only when explicitly configured.
+
+For a legitimate match, review the exact code and compensating checks. Only the operator adds an `exceptions` entry inside that policy with `rule`, exact repo-relative `path`, one-based `line`, lowercase `sha256` of that UTF-8 line including whitespace but excluding its line ending, a nonempty `reason` and `approved:true`. A copied, moved or changed line needs fresh approval. Workflows compare against their pinned inventory; standalone profiles check the full approved revision. The exception never waives required tests, import boundaries, protected scripts or exit checks. After admission, do not edit a running plan; repair the code or stop for separate reapproval.
+
+Check IDs, results and command/output digests are bound to the attempt and revision outside the checkout. Only a matching worker retry gets an approved file location and compiler code, not raw logs. `status --json` → `metrics.failure_history` separates affected tasks from failed retries. Its recurrence counts describe observed retry guidance, not proof of prevention. Compare the proposed rule on independent positive and negative cases before authorizing adoption. No automatic edits or memory writes.
+
+### Local profile
+
+Run `chaldea-runtime verify --worktree . --profile /private/verify.json --json` with a trusted, private file **outside** the checkout. Exit 0 means PASS, 1 FAIL, 2 BLOCKED. With no approved profile the other workflow commands still work. Inspect and approve the actual host tools, Git metadata, filters, PATH, environment and candidate before execution; these checks do not sandbox a command or establish the truth of a dishonest driver's assertions.
+
+```json
+{
+  "version":1, "approved":true,
+  "worktree":"/project",
+  "revision":"0123456789abcdef0123456789abcdef01234567:0123456789abcdef",
+  "contract":{"version":1,"checks":[
+    {"id":"test","kind":"test","argv":["cargo","test","--locked"],"minimum_executed":1}
+  ]},
+  "features":[{"id":"library","kind":"library","entry":"public API",
+    "prerequisites":["Rust toolchain"],"source":["src/lib.rs"],
+    "scenarios":[{"id":"regression","check":"test","evidence":[]}]}]
+}
+```
+
+Replace the illustrative revision with the inspected candidate, not an automatically accepted value. The feature map connects entry, prerequisites, source and scenarios. For an artifact-producing check use an approved driver and a fresh output directory. The runtime supplies `CHALDEA_ARTIFACT_DIR`, `CHALDEA_INVOCATION`, `CHALDEA_REVISION` and `CHALDEA_CHECK`. Each JSON artifact repeats `invocation`, `revision` and `check` from that invocation. Never include raw credentials, headers, page content or user data in JSON; use isolated synthetic data for images.
+
+- Web/desktop: `screenshot.png`, `console.json` (`errors`), `e2e.json` (`passed`, `failed`, `screenshot_sha256`).
+- API: `success.json` and `failure.json` (`method`, `status`, `response_sha256`).
+- CLI output: `output.json` (`exit_code`, `stdout_sha256`, optional `file_sha256`). Concurrency: `trace.json` (`transitions`, `violations`).
+
+Use the corresponding stems as evidence names. Keep references private, validate the revision and digest before use, and get separate approval before sharing anything. A missing browser or service is not a pass.
+
 ## Managed skill selection
 
 The manager embeds the matching canonical procedures at build time. A verified reviewer gets `chal:review` only. Workers get `chal:debug` for failed checks and amendments. Otherwise the first word of an approved title selects a repair (`Fix`, `Debug`, `Repair`, `수정`, `디버깅`, `버그`) or behavior-preserving change (`Refactor`, `리팩터링`, `리팩토링`); other changes use `chal:implement`. This hint cannot invoke arbitrary skills, assign a role or authorize work. Classify questions and read-only requests before creating an execution plan.
@@ -208,7 +261,15 @@ Print mode uses JSON events, stdin, explicit session UUIDs, a private directory 
 
 Add `--watch --agents-md AGENTS.md --deadline 24h --budget-turns 100 --budget-usd 10` to the usual start arguments, or use `resume --run-id ID --agents-md AGENTS.md --watch` against the same private state directory. Without watch, start still just persists and resume runs a bounded batch. Watch runs in the foreground until completion, cancellation, a limit or an unresolved hold, waiting for human decisions without invoking a model. It requires a deadline set at creation (watch defaults to 24h). No service is installed.
 
-Optional start limits: `--budget-active 2h --budget-tokens 100000 --budget-retries 3`. Active time counts attempt intervals, not idle waits. Token and USD accounts use reported values only, not price estimates; unreported spend and an in-flight turn can exceed a limit. Extra attempts of the same task and role count as retries even after a binding switch. Limits gate new work, not termination of existing processes. A restart never renews them.
+Optional start limits: `--budget-active 2h --budget-tokens 100000 --budget-retries 3`. Active time counts attempt intervals, not idle waits. Token and USD accounts use reported values only, not price estimates; unreported spend and an in-flight turn can exceed a limit. Extra attempts of the same task and role count as retries even after a binding switch. A restart never renews limits.
+
+### Worker timeouts
+
+At admission, set `"worker_timeout":"10m","worker_max_time":"30m"` in the trusted workflow plan, or `start --worker-timeout 10m --worker-max-time 30m` for a manual run. Use positive whole durations (`s`, `m`, `h`, `d`, up to 365 days). The maximum must fit the deadline and active budget. A timeout alone sets a fixed cap. Without either option, existing adapter timeouts and unknown-outcome holds remain unchanged. Reviewers are unaffected.
+
+The worker clock starts at prompt handoff. Setup still counts against the run. At each interval, new Git-visible content changes within the approved scope can extend the **same** worker, never past its cap or remaining wall/active time. The probe gets at most one interval or five seconds, whichever is shorter. Logs, file touches and thinking alone do not extend it. Index changes prevent automatic extension and checkpoint approval. This is a progress signal, not proof of quality. Inspect `limits.worker_timeout_secs` and `limits.worker_max_time_secs` in status.
+
+On timeout the manager stops its own child and leaves edits in place, not in a backup. Only confirmed prompt delivery, confirmed exit and a stable in-scope revision permit a `worker_timeout` decision. Inspect the target revision, outstanding subprocesses or external effects and any unreported cost before choosing. Use `decide --run-id ID --task-id N --decision-id D --approve --note \"...\"` with a reconciliation note, or `--reject` to leave the task stopped. Approval authorizes one fresh worker on that exact revision under the same remaining budgets, not a session replay or a waiver of verification or review. An uncertain outcome stays on `reconcileHold`; do not resend.
 
 The CLI holds a per-run OS lock; process exit releases it. Epoch fencing, PID creation markers and uncertain-send holds still apply after takeover. Status exposes `limits`, `manager_present` and `progress_stalled`; five minutes without progress is a diagnostic, never permission to take over or resend.
 
@@ -228,6 +289,8 @@ Use the same private state directory in both terminals. A signal removes only it
 With a deadline, a known quota reset after fallback exhaustion defers that task; unknown resets require a decision. Slots and measured memory shortages back off locally. Other tasks remain eligible. The watcher checks local SQLite changes while idle (250 ms), rechecks deadlines and heartbeats at least every five seconds while resting, and never calls a model to poll. Cancellation stops new work, not an already-started command.
 
 ## Execution evidence
+
+`status --json` → `metrics.quality` reports completed/all planned tasks, distinct submitted tasks requiring check or review corrections/submitted tasks, and observed USD with priced/total attempts. Missing prices make total cost unknown, not free. Each task counts once even after restart. Ordinary runs lack a reference defect set: use [blinded observations](workflow.md#instruction-ablation) for detection rate. Token use is diagnostic, never a target allocation.
 
 `status --json` separates actual progress from heartbeat and reports attempt timing, bindings, outcomes, observable usage and human decision waits. Missing usage is unknown, not a zero-cost guarantee. `review_findings` tracks discovery attempt, revision and status. Before a non-PASS verdict a reviewer can supply up to twelve `FINDING F1 tests src/main.rs:9` lines with unique IDs F1–F999, category `correctness`, `security`, `tests`, `scope`, `performance` or `docs`, and simple repository-relative ASCII locations. Only allowed locations on the same candidate reach an amendment worker, never free-form review text. Later reviews supersede earlier evidence; independent PASS resolves the task's findings. No finding grants permission or substitutes for verification.
 

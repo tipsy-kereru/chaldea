@@ -4,7 +4,7 @@
 
 Chaldea means **Continuous Hands-off Agentic Loop for Development, Evaluation & Assurance**. The workflow delegates authorized execution to the Rust supervisor. Package files, actual native registration/loading, external integrations and remotely enforced CI are separate claims. No hooks, MCP servers, services, providers or merge authority are automatically added.
 
-For setup, version comparison and required upgrades, [`chal:init`](../skills/init/SKILL.md) runs the [`chal:update`](../skills/update/SKILL.md) procedure within the same task. A missing `Chaldea version: X.Y.Z` declaration means an unversioned old installation. Compare selected source VERSION and actual discovered metadata before install/upgrade, equality checks or downgrade refusal. Follow [installation](install.md) for portable before/after checks or native identity/registration/invocation/routing, plus actual discovery/version of every skill. Queries are read-only; source development does not authorize home or other-project upgrades. Current source 0.39.0 does not establish publication of tag `v0.39.0`.
+For setup, version comparison and required upgrades, [`chal:init`](../skills/init/SKILL.md) runs the [`chal:update`](../skills/update/SKILL.md) procedure within the same task. A missing `Chaldea version: X.Y.Z` declaration means an unversioned old installation. Compare selected source VERSION and actual discovered metadata before install/upgrade, equality checks or downgrade refusal. Follow [installation](install.md) for portable before/after checks or native identity/registration/invocation/routing, plus actual discovery/version of every skill. Queries are read-only; source development does not authorize home or other-project upgrades. Current source 0.40.0 does not establish publication of tag `v0.40.0`.
 
 ## Skill invocation and task handoff
 
@@ -316,6 +316,8 @@ Worker report → coordinator disk inspection → independent reviewer snapshot.
 
 Reviewer verdict includes inspection time and head SHA/dirty-diff hash. If a review read files before they were saved, retain the old verdict as historical evidence and re-review a new snapshot. A post-PASS content change invalidates application of that PASS to new content.
 
+Use [verification contracts](unattended.md#verification-contracts) for unattended checks and local project profiles. A worker report, an old receipt or a successful process with zero selected tests is not proof. Inspect changed assertions and dependency boundaries even if mechanical checks pass.
+
 ## Browser tool selection
 
 Follow [`chal:verify`](../skills/verify/SKILL.md). Respect user-selected tools, higher-priority harness instructions and mandatory project browser/DoD. Within those constraints, prefer **Aside or Lightpanda** after inspecting installed skills, CLI version/help, MCP features and actual connection.
@@ -412,6 +414,10 @@ This is a separate study from the four-arm resume benchmark. The [pilot rule](RO
 ```bash
 cargo run --locked -p chaldea-runtime --bin chaldea-experiments -- --mode score-ablation < observations.json
 ```
+
+For the full pilot use `{"blocks":[...]}` with four such objects in the same 1 MiB limit: E02 and E08 for each of two distinct harnesses, stable model/version/effort/environment per harness, exactly three triples per block. A 36-attempt comparison is not approval; the operator verifies judge and probe provenance.
+
+Measure outcomes, not a prescribed share of verification tokens. Freeze each case's reference defect list outside participant access. Supply its positive `known_defects` count on the study and each sample's independently confirmed, distinct `detected_defects` from that list. Count misses as zero, unavailable judgments as null. `defect_detection_rate` divides total detections by total known opportunities, not by reported findings. Set sample `reworked` when a submitted candidate required correction after checks or review. `rework_rate` counts such attempts among observed attempts. Both measures use complete triples only and report denominators. `completion_rate` is successes over **all** attempts. Report spend with price coverage. Pilot rates pool counts rather than averaging block percentages.
 
 Input is one JSON object (at most 1 MiB) with the case bank's `case` ID and `revision`, an `environment` ID, a `model` object (`id`, `version`, `harness`, `effective_effort` or null for unknown effort), and `trials`. Supply at least three objects with unique `id` strings and all three named samples `A`, `B`, `C`. One sample, illustrating the schema rather than an observed result:
 

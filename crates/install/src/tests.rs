@@ -263,6 +263,7 @@ impl Fixture {
         let copy = self.root.join(name);
         for file in [
             "VERSION",
+            "LICENSE",
             "templates/portable-block.md",
             "skills/catalog.json",
             "skills/respond/LICENSE",

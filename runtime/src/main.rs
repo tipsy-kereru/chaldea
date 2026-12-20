@@ -111,6 +111,12 @@ enum Command {
         /// Active attempt time (s/m/h/d), excluding idle waits
         #[arg(long, value_parser = duration_seconds)]
         budget_active: Option<i64>,
+        /// Worker turn limit (s/m/h/d), or progress interval with --worker-max-time
+        #[arg(long, value_parser = duration_seconds)]
+        worker_timeout: Option<i64>,
+        /// Absolute cap for the same worker; only in-scope changes extend it
+        #[arg(long, value_parser = duration_seconds, requires = "worker_timeout")]
+        worker_max_time: Option<i64>,
         #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
         budget_tokens: Option<i64>,
         #[arg(long, value_parser = clap::value_parser!(i64).range(0..))]
@@ -122,6 +128,15 @@ enum Command {
         agents_md: Option<PathBuf>,
         #[command(flatten)]
         manager: ManagerOptions,
+    },
+    /// Verify a project with an approved external profile, without starting a workflow
+    Verify {
+        #[arg(long)]
+        worktree: PathBuf,
+        #[arg(long)]
+        profile: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
     },
     /// Check installed harness unattended permission capabilities
     Preflight {
@@ -282,7 +297,16 @@ fn load_task_specs(path: &Path) -> Result<Vec<TaskSpec>> {
                 }
             }
         }
-        specs.push(serde_json::from_value(item.take())?);
+        let mut task: TaskSpec = serde_json::from_value(item.take())?;
+        let contract = chaldea_runtime::verification::Contract::compile(
+            task.verification.take(),
+            &task.dod_commands,
+        )?;
+        if task.dod_commands.is_empty() {
+            task.dod_commands = contract.checks.iter().map(|c| c.argv.clone()).collect();
+        }
+        task.verification = (!contract.checks.is_empty()).then_some(contract);
+        specs.push(task);
     }
     Ok(specs)
 }
@@ -492,6 +516,27 @@ fn main() -> Result<ExitCode> {
     let output = match cli.command {
         Command::Handoff(options) => return workflow::handoff(options),
         Command::Workflow(options) => return workflow::launch(options, &state_dir),
+        Command::Verify {
+            worktree,
+            profile,
+            json,
+        } => {
+            let report = chaldea_runtime::profile::verify(&worktree, profile.as_deref())
+                .unwrap_or_else(
+                    |_| json!({"verdict":"BLOCKED","reason":"invalid_profile_or_environment"}),
+                );
+            let verdict = report["verdict"].as_str().unwrap_or("BLOCKED");
+            if json {
+                println!("{report}");
+            } else {
+                println!("{verdict}");
+            }
+            return Ok(match verdict {
+                "PASS" => ExitCode::SUCCESS,
+                "FAIL" => ExitCode::FAILURE,
+                _ => ExitCode::from(2),
+            });
+        }
         Command::Preflight {
             worktree,
             harness,
@@ -529,6 +574,8 @@ fn main() -> Result<ExitCode> {
             budget_usd,
             deadline,
             budget_active,
+            worker_timeout,
+            worker_max_time,
             budget_tokens,
             budget_retries,
             owner_id: owner,
@@ -576,6 +623,8 @@ fn main() -> Result<ExitCode> {
                 RunLimits {
                     deadline_secs: deadline,
                     active_secs: budget_active,
+                    worker_timeout_secs: worker_timeout,
+                    worker_max_time_secs: worker_max_time,
                     tokens: budget_tokens,
                     retries: budget_retries,
                 },
@@ -717,6 +766,8 @@ mod tests {
             Command::Start { deadline: None, manager, .. } if !manager.watch
         ));
         assert!(parse(&["--watch"]).is_err());
+        assert!(parse(&["--worker-max-time", "2m"]).is_err());
+        assert!(parse(&["--worker-timeout", "0s"]).is_err());
         assert!(parse(&["--agents-md", "policy.md"]).is_err());
         assert!(matches!(
             parse(&["--watch", "--agents-md", "policy.md"]).unwrap().command,
@@ -731,6 +782,10 @@ mod tests {
                 "24h",
                 "--budget-active",
                 "1h",
+                "--worker-timeout",
+                "5m",
+                "--worker-max-time",
+                "20m",
                 "--budget-tokens",
                 "100000",
                 "--budget-retries",
@@ -745,6 +800,8 @@ mod tests {
             Command::Start {
                 deadline: Some(86400),
                 budget_active: Some(3600),
+                worker_timeout: Some(300),
+                worker_max_time: Some(1200),
                 budget_tokens: Some(100000),
                 budget_retries: Some(2),
                 budget_turns: 8,

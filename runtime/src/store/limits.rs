@@ -6,8 +6,45 @@ use chrono::{DateTime, Datelike, SecondsFormat, TimeDelta, Utc};
 pub struct RunLimits {
     pub deadline_secs: Option<i64>,
     pub active_secs: Option<i64>,
+    pub worker_timeout_secs: Option<i64>,
+    pub worker_max_time_secs: Option<i64>,
     pub tokens: Option<i64>,
     pub retries: Option<i64>,
+}
+
+impl RunLimits {
+    pub fn worker_window(&self) -> Result<Option<(i64, i64)>> {
+        let Some(interval) = self.worker_timeout_secs else {
+            ensure!(
+                self.worker_max_time_secs.is_none(),
+                "worker_max_time requires worker_timeout"
+            );
+            return Ok(None);
+        };
+        let cap = self.worker_max_time_secs.unwrap_or(interval);
+        ensure!(
+            interval > 0
+                && interval <= cap
+                && cap <= 365 * 86400
+                && self.deadline_secs.is_none_or(|d| cap <= d)
+                && self.active_secs.is_none_or(|a| cap <= a),
+            "Require 0 < worker_timeout <= worker_max_time within the deadline and active budget"
+        );
+        Ok(Some((interval, cap)))
+    }
+}
+
+fn configured_window(conn: &Connection, id: &str) -> Result<Option<(i64, i64)>> {
+    if !has_table(conn, "worker_limits")? {
+        return Ok(None);
+    }
+    Ok(conn
+        .query_row(
+            "SELECT interval_secs,cap_secs FROM worker_limits WHERE run_id=?",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?)
 }
 
 pub(super) fn persist(conn: &Connection, run: &RunRecord, limits: RunLimits) -> Result<()> {
@@ -17,7 +54,18 @@ pub(super) fn persist(conn: &Connection, run: &RunRecord, limits: RunLimits) -> 
         limits.tokens,
         limits.retries,
     ];
-    if values.iter().all(Option::is_none) {
+    if let Some((interval, cap)) = limits.worker_window()? {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS worker_limits(
+            run_id TEXT PRIMARY KEY REFERENCES runs(run_id) ON DELETE CASCADE,
+            interval_secs INTEGER NOT NULL CHECK(interval_secs>0),
+            cap_secs INTEGER NOT NULL CHECK(cap_secs>=interval_secs))",
+        )?;
+        conn.execute(
+            "INSERT INTO worker_limits VALUES(?,?,?)",
+            (&run.run_id, interval, cap),
+        )?;
+    } else if values.iter().all(Option::is_none) {
         return Ok(());
     }
     ensure!(
@@ -52,7 +100,7 @@ pub(super) fn persist(conn: &Connection, run: &RunRecord, limits: RunLimits) -> 
     Ok(())
 }
 
-fn active_seconds(conn: &Connection, id: &str, now: DateTime<Utc>) -> Result<i64> {
+fn active_time(conn: &Connection, id: &str, now: DateTime<Utc>) -> Result<TimeDelta> {
     let mut stmt = conn.prepare(
         "SELECT started_at,ended_at FROM attempts WHERE run_id=?
          AND (ended_at IS NOT NULL OR status!='exited') ORDER BY julianday(started_at),started_at",
@@ -78,7 +126,7 @@ fn active_seconds(conn: &Connection, id: &str, now: DateTime<Utc>) -> Result<i64
             through = end;
         }
     }
-    Ok(elapsed.num_seconds())
+    Ok(elapsed)
 }
 
 fn measured_tokens(conn: &Connection, id: &str) -> Result<u64> {
@@ -106,6 +154,8 @@ fn measured_tokens(conn: &Connection, id: &str) -> Result<u64> {
 struct Snapshot {
     deadline_at: Option<String>,
     budget_max_active_secs: Option<i64>,
+    worker_timeout_secs: Option<i64>,
+    worker_max_time_secs: Option<i64>,
     budget_max_tokens: Option<u64>,
     budget_max_retries: Option<i64>,
     active_secs_used: i64,
@@ -139,9 +189,12 @@ fn snapshot(
             .optional()?
             .unwrap_or_default();
     }
+    if report {
+        (s.worker_timeout_secs, s.worker_max_time_secs) = configured_window(conn, id)?.unzip();
+    }
     // Admission is on the hot path under the write lock. Skip uncapped ledgers there.
     if report || s.budget_max_active_secs.is_some() {
-        s.active_secs_used = active_seconds(conn, id, Utc::now())?;
+        s.active_secs_used = active_time(conn, id, Utc::now())?.num_seconds();
     }
     if report || s.budget_max_tokens.is_some() {
         s.tokens_used = measured_tokens(conn, id)?;
@@ -190,6 +243,38 @@ pub(super) fn stop(
 }
 
 impl StateStore {
+    pub(crate) fn worker_timing(&self, id: &str) -> Result<Option<(Duration, Duration, Duration)>> {
+        let conn = self.connect()?;
+        let Some((interval, cap)) = configured_window(&conn, id)? else {
+            return Ok(None);
+        };
+        let (deadline, active): (Option<String>, Option<i64>) = conn.query_row(
+            "SELECT deadline_at,active_secs FROM run_limits WHERE run_id=?",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let now = Utc::now();
+        let mut remaining = TimeDelta::MAX;
+        if let Some(deadline) = deadline {
+            remaining = remaining.min(deadline.parse::<DateTime<Utc>>()? - now);
+        }
+        if let Some(active) = active {
+            remaining = remaining.min(
+                TimeDelta::try_seconds(active).context("Invalid active budget")?
+                    - active_time(&conn, id, now)?,
+            );
+        }
+        ensure!(
+            remaining > TimeDelta::zero(),
+            "Worker budget exhausted before launch"
+        );
+        Ok(Some((
+            Duration::from_secs(interval as u64),
+            Duration::from_secs(cap as u64),
+            remaining.to_std()?,
+        )))
+    }
+
     pub(crate) fn limit_reason(
         &self,
         id: &str,
@@ -219,6 +304,7 @@ mod tests {
             spec: "Work".into(),
             allowed_paths: vec![],
             dod_commands: vec![],
+            verification: None,
             depends_on: vec![],
         };
         store.create_limited_run(
@@ -361,6 +447,29 @@ mod tests {
         assert_eq!(store.limit_reason(ID, Some((2, "worker")))?, None);
         assert_eq!(store.limit_reason(ID, None)?, None);
         assert_eq!(store.limit_status(ID)?["retries_used"], 1);
+        Ok(())
+    }
+
+    #[test]
+    fn worker_window_respects_spent_active_time_across_restarts() -> Result<()> {
+        let (_tmp, store) = fixture(RunLimits {
+            active_secs: Some(10),
+            worker_timeout_secs: Some(3),
+            worker_max_time_secs: Some(9),
+            ..Default::default()
+        })?;
+        store.connect()?.execute("INSERT INTO attempts(run_id,attempt_id,task_id,action_id,role,harness,model,effort,status,started_at,ended_at)
+            VALUES (?1,1,1,1,'worker','codex','m','high','exited','2025-01-01T00:00:00Z','2025-01-01T00:00:07.5Z')", [ID])?;
+        let reopened = StateStore::open(&store.state_dir, &[], DEFAULT_DB_FILENAME, false)?;
+        assert_eq!(
+            reopened.worker_timing(ID)?,
+            Some((
+                Duration::from_secs(3),
+                Duration::from_secs(9),
+                Duration::from_millis(2500)
+            ))
+        );
+        assert_eq!(reopened.limit_status(ID)?["worker_timeout_secs"], 3);
         Ok(())
     }
 

@@ -223,6 +223,8 @@ mod tests {
     use super::*;
     use crate::decisions::{build_decision_summary, format_decision_table};
     use crate::models::{DeliveryOptions, DeliveryOutcome, TaskSpec};
+    use crate::store::testing;
+    use anyhow::Context;
     use std::fs;
     use tempfile::{tempdir, TempDir};
 
@@ -232,6 +234,7 @@ mod tests {
         let tmp = tempdir()?;
         let repo = tmp.path().join("repo");
         fs::create_dir(&repo)?;
+        testing::init_repo(&repo)?;
         let store = StateStore::new(&tmp.path().join("state"), &[&repo])?;
         let tasks = ["Needs extra perm", "Independent task", "Depends on task 1"]
             .into_iter()
@@ -242,6 +245,7 @@ mod tests {
                 spec: format!("edit {i}"),
                 allowed_paths: vec![format!("src/{i}.rs")],
                 dod_commands: vec![],
+                verification: None,
                 depends_on: if i == 2 { vec![1] } else { vec![] },
             })
             .collect::<Vec<_>>();
@@ -281,6 +285,8 @@ mod tests {
         assert!(scheduler.schedule_next_independent_worker(ID, 1)?.is_none());
         let (_, w2) =
             store.dispatch_action(ID, 1, b.action_id, "worker", "claude", "sonnet", "m", None)?;
+        store.reconcile_action(ID, 1, b.action_id, Some(true), 0.0)?;
+        let rev = testing::revision(&store, ID)?;
         store.receive_delivery_and_schedule(
             ID,
             1,
@@ -289,23 +295,13 @@ mod tests {
             DeliveryOutcome::WorkerExited,
             DeliveryOptions {
                 attempt_id: Some(w2.attempt_id),
-                rev: Some("rev-2"),
+                rev: Some(&rev),
                 reported: true,
                 ..Default::default()
             },
         )?;
-        store.receive_delivery_and_schedule(
-            ID,
-            1,
-            4,
-            2,
-            DeliveryOutcome::DiskVerified,
-            DeliveryOptions {
-                rev: Some("rev-2"),
-                next_action: Some((None, ActionKind::ReviewerTurn, None)),
-                ..Default::default()
-            },
-        )?;
+        testing::certify(&store, ID, 2, Some((None, ActionKind::ReviewerTurn, None)))?
+            .context("Missing independent review")?;
         store.receive_delivery_and_schedule(
             ID,
             1,
@@ -313,7 +309,7 @@ mod tests {
             2,
             DeliveryOutcome::ReviewerPass,
             DeliveryOptions {
-                rev: Some("rev-2"),
+                rev: Some(&rev),
                 ..Default::default()
             },
         )?;
@@ -387,17 +383,8 @@ mod tests {
     fn verified_review_queue_excludes_pending_unknown_and_held_turns() -> Result<()> {
         let (_tmp, store) = fixture()?;
         let scheduler = Scheduler::new(&store);
-        store.receive_delivery_and_schedule(
-            ID,
-            1,
-            1,
-            1,
-            DeliveryOutcome::DiskVerified,
-            DeliveryOptions {
-                rev: Some("rev"),
-                ..Default::default()
-            },
-        )?;
+        testing::report(&store, ID, 1)?;
+        testing::certify(&store, ID, 1, None)?;
         assert_eq!(scheduler.pick_next_verified_task(ID)?.unwrap().task_id, 1);
         let act = store
             .schedule_action(ID, 1, 1, ActionKind::ReviewerTurn, None, None)?
@@ -426,14 +413,8 @@ mod tests {
         let deliver = |did, outcome, options| {
             store.receive_delivery_and_schedule(ID, 1, did, 1, outcome, options)
         };
-        deliver(
-            1,
-            DeliveryOutcome::DiskVerified,
-            DeliveryOptions {
-                rev: Some("rev"),
-                ..Default::default()
-            },
-        )?;
+        let rev = testing::report(&store, ID, 1)?;
+        testing::certify(&store, ID, 1, None)?;
         deliver(
             2,
             DeliveryOutcome::RateLimited,
@@ -468,7 +449,7 @@ mod tests {
         let t = store.get_task(ID, 1)?;
         assert_eq!(t.status, TaskStatus::Verified);
         assert!(!t.reviewer_fallback_active);
-        assert_eq!(t.verified_rev.as_deref(), Some("rev"));
+        assert_eq!(t.verified_rev.as_deref(), Some(rev.as_str()));
         deny(5, "read_only_violation")?;
         store.resolve_decision(
             ID,

@@ -10,7 +10,7 @@ static DENIED: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 pub(super) fn parse_omp_jsonl(stdout: &str, stderr: &str, code: i64, expected: &str) -> ParsedTurn {
-    let mut turn = parse_stream(stdout, expected).unwrap_or_else(|| {
+    let mut turn = parse_stream(stdout, expected, false).unwrap_or_else(|| {
         let mut turn = ParsedTurn::default();
         turn.errors.push("Invalid or incomplete OMP stream".into());
         turn
@@ -58,7 +58,23 @@ fn legacy_terminal() -> bool {
     true
 }
 
-fn parse_stream(stdout: &str, expected: &str) -> Option<ParsedTurn> {
+pub(super) fn interrupted(stdout: &str, expected: &str) -> ParsedTurn {
+    // A forced stop may cut the last JSON line. Never skip a corrupt interior event.
+    let prefix = match stdout.rsplit_once('\n') {
+        Some((prefix, tail))
+            if !tail.is_empty()
+                && serde_json::from_str::<Event>(tail).is_err_and(|e| e.is_eof()) =>
+        {
+            prefix
+        }
+        _ => stdout,
+    };
+    parse_stream(prefix, expected, true)
+        .unwrap_or_default()
+        .finish(-1, "")
+}
+
+fn parse_stream(stdout: &str, expected: &str, interrupted: bool) -> Option<ParsedTurn> {
     // Unlike stream::events, never skip a malformed line or search past a foreign header.
     let mut events = stdout
         .lines()
@@ -142,6 +158,9 @@ fn parse_stream(stdout: &str, expected: &str) -> Option<ParsedTurn> {
             _ => {}
         }
     }
+    if interrupted {
+        return Some(turn);
+    }
     if !turn.saw_result {
         return None;
     }
@@ -203,6 +222,31 @@ mod tests {
 
     fn parse(body: &str) -> ParsedTurn {
         parse_omp_jsonl(&format!("{HEADER}\n{body}\n{END}"), "", 0, ID)
+    }
+
+    #[test]
+    fn interrupted_turn_retains_only_valid_session_and_metering() {
+        let usage = r#"{"type":"message_end","message":{"role":"assistant","stopReason":"toolUse","content":[],"usage":{"input":4,"output":3,"cost":{"total":0.5}}}}"#;
+        let partial = format!("{HEADER}\n{usage}\n{{\"type\":");
+        let turn = interrupted(&partial, ID);
+        assert_eq!(turn.session_id.as_deref(), Some(ID));
+        assert_eq!(
+            (
+                turn.input_tokens,
+                turn.output_tokens,
+                turn.observed_cost_usd
+            ),
+            (Some(4), Some(3), Some(0.5))
+        );
+        assert!(turn.is_error && turn.verdict.is_none() && turn.text.is_empty());
+        assert!(interrupted(&partial, "foreign").session_id.is_none());
+        assert!(interrupted(&format!("{HEADER}\n{HEADER}"), ID)
+            .session_id
+            .is_none());
+        assert!(interrupted(&format!("{HEADER}\n{PASS}\n{END}"), ID)
+            .verdict
+            .is_none());
+        assert!(parse_omp_jsonl(&partial, "", 0, ID).is_error);
     }
 
     #[test]

@@ -149,7 +149,7 @@ pub fn observe_run_snapshot(
     let worker = run
         .active_writer_attempt_id
         .and_then(|id| attempts.iter().find(|a| a.attempt_id == id));
-    let (last_progress_at, metrics) = store.execution_metrics(&run, &attempts, &actions)?;
+    let (last_progress_at, metrics) = store.execution_metrics(&run, &tasks, &attempts, &actions)?;
     let mut summary = build_decision_summary(store, run_id)?;
     let decisions = summary["open_decisions"]
         .as_array()
@@ -261,6 +261,7 @@ pub fn observe_run_snapshot(
             .map(|t| store.retry_plan(t))
             .collect::<Result<Vec<_>>>()?,
     )?;
+    snapshot["verification"] = store.check_receipts(&run, &tasks)?.into();
     snapshot["metrics"] = metrics;
     snapshot["active_worker"] = worker.map_or(Value::Null, |a| {
         json!({

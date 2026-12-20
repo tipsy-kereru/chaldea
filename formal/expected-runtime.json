@@ -1,4 +1,9 @@
 {
+ "recertification-needs-review": {"runStatus":"active","ownerEpoch":1,"turnsUsed":2,"completions":0,"openDecisions":0,"firstDivergence":13},
+ "ready-cannot-complete": {"runStatus":"active","ownerEpoch":1,"turnsUsed":1,"completions":0,"openDecisions":0,"firstDivergence":8},
+ "zero-executed": {"runStatus":"active","ownerEpoch":1,"turnsUsed":1,"completions":0,"openDecisions":0,"firstDivergence":4},
+ "self-relaxation": {"runStatus":"active","ownerEpoch":1,"turnsUsed":1,"completions":0,"openDecisions":0,"firstDivergence":4},
+ "stale-result": {"runStatus":"active","ownerEpoch":1,"turnsUsed":1,"completions":0,"openDecisions":0,"firstDivergence":4},
  "normal-unattended": {"runStatus": "completed", "ownerEpoch": 1, "turnsUsed": 2, "completions": 1, "openDecisions": 0, "firstDivergence": null},
  "restart-and-stale-epoch": {"runStatus": "active", "ownerEpoch": 2, "turnsUsed": 1, "completions": 0, "openDecisions": 0, "firstDivergence": 3},
  "duplicate-delivery-idempotent": {"runStatus": "completed", "ownerEpoch": 1, "turnsUsed": 2, "completions": 1, "openDecisions": 0, "firstDivergence": null},

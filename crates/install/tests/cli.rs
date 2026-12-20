@@ -152,7 +152,8 @@ fn cwd_home_target_and_literal_shell_metacharacters() {
         let skills = cwd.join(format!(".{target}/skills"));
         assert!(skills.join("chal-run/SKILL.md").is_file());
         assert!(skills.join("chal-persistent/SKILL.md").is_file());
-        assert!(run(cmd.arg("--check"), 0).contains("PASS: 23 skills, LICENSE, and AGENTS match"));
+        assert!(run(cmd.arg("--check"), 0)
+            .contains("PASS: 23 skills, license notices, and AGENTS match"));
     }
     run(
         command(&cwd).arg("--project").arg(&project).args([

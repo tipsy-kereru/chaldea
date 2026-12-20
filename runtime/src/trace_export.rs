@@ -24,7 +24,10 @@ pub fn export_runtime_trace(
     let mut events = store.read_raw_trace_events(run_id)?;
     let mut revisions = HashMap::new();
     for event in &mut events {
-        if let Some(rev) = event.get_mut("rev") {
+        for pointer in ["/rev", "/resultRev", "/approval/rev"] {
+            let Some(rev) = event.pointer_mut(pointer) else {
+                continue;
+            };
             if rev.is_null() || rev.is_i64() || rev.is_u64() {
                 continue;
             }

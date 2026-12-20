@@ -8,11 +8,15 @@
 
 ## Testing
 
-| Command or exercised behavior | cwd/environment | Exit or observed result | Head/base/dirty identity | Evidence |
-|---|---|---|---|---|
-| <Actually executed action> | <Value> | <Value> | <Value> | <Path/ID> |
+<Feature Map: user outcome, entry, prerequisites, relevant code, expected result → check IDs. Identify approved baseline, required CI, dependency limits and any approved replacement with reason, revision and executed evidence.>
 
-Not run, failed, missing required CI/human approval or unconfirmed native load: <actual status>. Local test success is not proof of functional execution or remote merge enforcement. Package files, native registration/discovery/invocation, external integration round trips and remote required checks need distinct evidence.
+| Check ID / command or behavior | cwd/environment | Exit, observation, test counts | Head/base/dirty identity | Capture time / private evidence ID |
+|---|---|---|---|---|
+| <Actual check> | <Value> | <Expected vs actual> | <Value> | <Cleared reference> |
+
+For tests/E2E give executed/minimum, skipped and required-name results. Include relevant CLI exit/output/files, API success/error exchanges and contract results, or web/desktop renders, console errors and E2E by reference. No secrets, private paths, raw logs or automatic uploads. A profile grants no install, execution or sharing rights.
+
+Failed, not run or unconfirmed: <status and reason>. Missing mandatory checks, evidence, CI or approval: **BLOCKED**. A local pass does not establish feature behavior, native registration/discovery/invocation, external integration or remote enforcement. Cite each separately.
 
 ## Risk
 
@@ -28,7 +32,7 @@ For installation/upgrades, include actual files, original-state backups, selecte
 
 ## Promotions
 
-<Per blocking or repeated finding: ladder rung (architecture/API, type, lint/static check, test, prose rule), `done`/`proposed`/`none`, evidence or reason. Lint messages name the root-cause fix. Out-of-scope checks are proposed follow-ups.>
+<Per blocking or repeated finding: project-local cause, distinct tasks vs retries, ladder rung (architecture/API, type, lint/static check, test, prose), `done`/`proposed`/`none`, evidence or reason. Lints name the root-cause fix. Compare candidate and current rules on independent positive and negative cases before adoption approval. Out-of-scope checks stay proposed.>
 
 ## Review
 

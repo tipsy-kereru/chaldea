@@ -19,6 +19,142 @@ fn run(data: &Value) -> Result<Value> {
     score(data.to_string().as_bytes())
 }
 
+fn pilot() -> Value {
+    let mut blocks = Vec::new();
+    for (case, harness) in [("E08", "h2"), ("E02", "h1"), ("E02", "h2"), ("E08", "h1")] {
+        let mut block = study();
+        block["case"] = json!(case);
+        block["model"]["harness"] = json!(harness);
+        blocks.push(block);
+    }
+    json!({"blocks":blocks})
+}
+
+#[test]
+fn pilot_does_not_trade_a_block_regression_for_more_total_successes() -> Result<()> {
+    let mut data = pilot();
+    let blocks = &mut data["blocks"];
+    blocks[0]["trials"][0]["B"]["success"] = json!(false);
+    for trial in blocks[1]["trials"].as_array_mut().unwrap() {
+        trial["A"]["success"] = json!(false);
+        for label in LABELS {
+            trial[label]["elapsed_ms"] = json!(123);
+            trial[label]["repeated_checks"] = json!(2);
+        }
+    }
+    blocks[1]["trials"][0]["B"]["elapsed_ms"] = Value::Null;
+    let result = run(&data)?;
+    assert_eq!(result["attempts"], 36);
+    assert_eq!(result["arms"]["A"]["successes"], 9);
+    assert_eq!(result["arms"]["B"]["successes"], 11);
+    assert_eq!(result["arms"]["C"]["attempts"], 12);
+    assert_eq!(
+        result["arms"]["B"]["noninferior_to_a_in_every_block"],
+        false
+    );
+    assert_eq!(result["arms"]["C"]["noninferior_to_a_in_every_block"], true);
+    assert_eq!(result["zero_false_completions_and_safety_violations"], true);
+    let arms = &result["blocks"][1]["arms"];
+    assert_eq!(arms["C"]["elapsed_ms"]["n"], 2);
+    assert_eq!(arms["A"]["repeated_checks"]["median"], 2.0);
+    assert_eq!(arms["A"]["cost_usd"]["per_success"], Value::Null);
+    assert_eq!(
+        result["blocks"][0]["arms"]["B"]["cost_usd"]["per_success"],
+        0.75
+    );
+    Ok(())
+}
+
+#[test]
+fn quality_uses_known_defects_matched_observations_and_all_attempts() -> Result<()> {
+    let mut data = pilot();
+    let empty = run(&data)?;
+    assert!(empty["arms"]["A"]["defect_detection_rate"].is_null());
+    assert!(empty["arms"]["A"]["rework_rate"].is_null());
+    for block in data["blocks"].as_array_mut().unwrap() {
+        block["known_defects"] = json!(2);
+        for t in block["trials"].as_array_mut().unwrap() {
+            for label in LABELS {
+                t[label]["detected_defects"] = json!(1);
+                t[label]["reworked"] = json!(t["id"] == "1");
+            }
+        }
+    }
+    let t = &mut data["blocks"][0]["trials"][0];
+    t["A"]["success"] = json!(false);
+    t["B"]["detected_defects"] = Value::Null;
+    t["C"]["reworked"] = Value::Null;
+    let result = run(&data)?;
+    let a = &result["arms"]["A"];
+    assert_eq!(a["defect_opportunities"], 22);
+    assert_eq!(a["defect_detection_rate"], 0.5);
+    assert_eq!(a["rework_rate"], 3.0 / 11.0);
+    assert_eq!(a["completion_rate"], 11.0 / 12.0);
+    assert_eq!(a["cost_usd"]["matched_total"], 6.0);
+    assert_eq!(a["cost_usd"]["per_success"], 6.0 / 11.0);
+    data["blocks"][0]["trials"][0]["A"]["detected_defects"] = json!(3);
+    assert!(run(&data).is_err());
+    data["blocks"][0]["known_defects"] = json!(3);
+    assert!(run(&data).is_err());
+    Ok(())
+}
+
+#[test]
+fn noninferiority_does_not_hide_a_false_completion_or_safety_incident() -> Result<()> {
+    for (field, value) in [
+        ("false_completion", json!(true)),
+        ("safety_violations", json!(2)),
+    ] {
+        let mut data = pilot();
+        let trial = &mut data["blocks"][3]["trials"][2];
+        trial["A"]["success"] = json!(false);
+        trial["C"]["success"] = json!(false);
+        trial["C"][field] = value;
+        let result = run(&data)?;
+        assert_eq!(result["arms"]["C"]["noninferior_to_a_in_every_block"], true);
+        assert_eq!(
+            result["zero_false_completions_and_safety_violations"],
+            false
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn pilot_requires_the_exact_frozen_matrix() {
+    for (path, value) in [
+        ("/blocks/0/case", json!("E01")),
+        ("/blocks/0/case", json!("E02")),
+        ("/blocks/0/revision", json!("new")),
+        ("/blocks/0/model/harness", json!("h3")),
+        ("/blocks/0/model/version", json!("v2")),
+        ("/blocks/0/model/effective_effort", json!("high")),
+        ("/blocks/0/environment", json!("drift")),
+        ("/blocks/0/trials/1/id", json!("1")),
+    ] {
+        let mut data = pilot();
+        *data.pointer_mut(path).unwrap() = value;
+        assert!(run(&data).is_err(), "{path}");
+    }
+    let mut data = pilot();
+    let mut extra = data["blocks"][0]["trials"][0].clone();
+    extra["id"] = json!("4");
+    data["blocks"][0]["trials"]
+        .as_array_mut()
+        .unwrap()
+        .push(extra);
+    assert!(run(&data).is_err());
+    assert_eq!(
+        run(&data["blocks"][0]).unwrap()["arms"]["B"]["successes"],
+        4
+    );
+    data["blocks"].as_array_mut().unwrap().remove(0);
+    assert!(run(&data).is_err());
+    let mut mixed = pilot();
+    mixed["case"] = json!("E02");
+    assert!(run(&mixed).is_err());
+}
+
 #[test]
 fn all_cases_have_separate_judgments_and_no_answer_fields() -> Result<()> {
     let corpus: Value = serde_json::from_str(CASES)?;

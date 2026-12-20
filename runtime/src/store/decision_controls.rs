@@ -79,6 +79,20 @@ pub(super) fn record(
     let effect = match permission {
         "read_only_violation" | "candidate_changed" => Some("invalidate"),
         "rate_limit_recovery" => Some("reset_fallback"),
+        "worker_timeout" => {
+            ensure!(
+                options.role == "worker"
+                    && conn
+                        .prepare(
+                            "SELECT 1 FROM attempts a JOIN outbox_actions o USING(run_id,action_id)
+                 WHERE a.run_id=? AND a.task_id=? AND a.attempt_id=? AND a.role='worker'
+                 AND a.status='dispatched' AND a.outcome='worker_timeout' AND o.status='confirmed'"
+                        )?
+                        .exists((id, tid, options.attempt_id))?,
+                "Untrusted worker checkpoint"
+            );
+            Some("resume_worker")
+        }
         _ => None,
     };
     let mut next = None;
@@ -141,6 +155,23 @@ pub(super) fn record(
         )?;
     }
     Ok(())
+}
+
+pub(super) fn checkpoint(
+    conn: &Connection,
+    attempt: &AttemptRecord,
+) -> Result<Option<(i64, String)>> {
+    if attempt.role != "worker" || !has_table(conn, "decision_controls")? {
+        return Ok(None);
+    }
+    Ok(conn
+        .query_row(
+            "SELECT decision_id,target FROM decisions JOIN decision_controls USING(decision_id)
+         WHERE run_id=? AND task_id=? AND status='approved' AND effect='resume_worker'",
+            (&attempt.run_id, attempt.task_id),
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?)
 }
 
 pub(super) fn control(

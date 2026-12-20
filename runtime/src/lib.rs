@@ -1,10 +1,12 @@
 pub mod adapters;
+mod criteria;
 pub mod decisions;
 pub mod disk_gate;
 pub mod knowledge;
 pub mod models;
 pub mod orca_bridge;
 pub mod process_fence;
+pub mod profile;
 mod resources;
 pub mod rework;
 pub mod scheduler;
@@ -12,3 +14,4 @@ pub mod store;
 mod strategy;
 pub mod supervisor;
 pub mod trace_export;
+pub mod verification;

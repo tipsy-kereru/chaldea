@@ -1,7 +1,7 @@
 ---
 name: route
 description: "Classify English or Korean user/agent requests and explicit chal leaf invocations, then read and execute the selected skill within actual authority, distinguishing read-only research, leaf work, coordinated runs, version checks, and source development."
-metadata: {"version": "0.39.0"}
+metadata: {"version": "0.40.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -37,7 +37,7 @@ Execute the selected skill; do not just recommend it. Routing draws on pstack re
 | Diff defect judgment / trust-boundary review / finding disposition | [review](../review/SKILL.md) / [security-review](../security-review/SKILL.md) / [review-triage](../review-triage/SKILL.md) | Reviewers remain read-only. |
 | Mandatory CI lookup / risk approval / recovery or stale session cleanup (`남은 세션 정리`) / evaluation | [ci-gate](../ci-gate/SKILL.md) / [risk](../risk/SKILL.md) / [recovery](../recovery/SKILL.md) / [review-eval](../review-eval/SKILL.md) | Preserve leaf boundaries; prior-run sessions need read-only listing and explicit confirmation. |
 | Check version / 새 버전 있나 / explicitly approved installed-copy upgrade | [update](../update/SKILL.md) | Lookup read-only; upgrades only on explicitly approved targets. |
-| Implement/develop Chaldea source version 0.39.0 | implement, or run for coordinated work | No home/installed-copy modification through update. |
+| Implement/develop Chaldea source version 0.40.0 | implement, or run for coordinated work | No home/installed-copy modification through update. |
 | Change response presentation only | [respond](../respond/SKILL.md) | No change to authority, defects, or mandatory reporting. |
 | `chal:settings`, `chal:mode`, `chal:status` | Host settings controls, not skill names | Use only a verified host control. Otherwise report unavailable; never emulate a save by editing files, forwarding prompt text or launching a run. |
 | Explicit `chal:<leaf>` or `/chal:<leaf>` | Corresponding leaf body | Actual caller authority takes precedence over query text. |
@@ -60,7 +60,7 @@ Select the Chaldea leaf **first**. Route or the assigned leaf may then read the 
 | Investigate | `how` for mechanics, `why` for rationale, `recall` for approved project history. For `blast-radius`, a worker/verifier supplies any executable proof; investigation remains read-only. |
 | Implement, refactor | Read the relevant `principle-*` leaf on demand; `typescript-best-practices` for TS/TSX. No principle, including `principle-never-block-on-the-human`, overrides a Chaldea approval gate. |
 | Debug | `tdd` for a requested or cheap local regression test. Use `bug-fix` for reproduction, `runtime-forensics` for a live symptom or `trace-forensics` for an existing capture, as recipes, not end-to-end playbooks. |
-| Verify | `benchmark-checklist` for measured results; `statechart` for a TLA+ model only when the user asks for TLA+; otherwise plan's default Lean model (D022). `create-verification-skill`, `maintain-verification-skill`, `create-formal-verification-skill` and `maintain-formal-verification-skill` author or change verification artifacts: use only with that write scope. |
+| Verify | `benchmark-checklist` for measurements; plan's Lean 4 default (D022). Add `statechart` for TLA+ alongside Lean only on explicit request. `create-verification-skill`, `maintain-verification-skill`, `create-formal-verification-skill` and `maintain-formal-verification-skill` author or change verification artifacts: use only with that write scope. |
 | Review, review-triage | Assess existing `interrogate` repro evidence read-only. An authorized worker/verifier produces repros or arena worktrees; `no-comments` edits belong to a write-authorized worker before review. Neither helper returns Chaldea's independent verdict. |
 | Run | `swarm` for distinct assignments, `arena` for competing candidates, only under approved Chaldea dispatches; `show-me-your-work` for decision evidence. Use `pause-safely` / `session-pickup` as checkpoint recipes in the existing report, not as authority to commit or start new work. |
 | Respond, or write docs in an authorized leaf | `unslop`, `technical-writing`, `ketchup` for a catch-up, `bro` for a plain-language restatement. Keep the user's format and mandatory report fields. |

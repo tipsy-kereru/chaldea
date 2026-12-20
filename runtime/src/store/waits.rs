@@ -211,6 +211,7 @@ mod tests {
             spec: "Work".into(),
             allowed_paths: vec![],
             dod_commands: vec![],
+            verification: None,
             depends_on: vec![],
         });
         let limits = RunLimits {

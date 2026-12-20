@@ -214,6 +214,15 @@ pub(super) fn execute(
     } else {
         None
     };
+    let window = match store {
+        Some(manager) if request.role == "worker" => {
+            super::child::WorkerWindow::new(manager, request)?
+        }
+        _ => None,
+    };
+    let seconds = window
+        .as_ref()
+        .map_or(seconds, |w| w.maximum.as_secs_f64().ceil());
     let (mut child, input, timeout, write_policy) =
         match launch(kind, binary, approval, seconds, request, store, omp) {
             Ok(launch) => launch,
@@ -226,12 +235,22 @@ pub(super) fn execute(
                 })
             }
         };
-    let output = child.communicate(Some(input), timeout, started, store.map(|s| (s, request)));
+    let output = child.communicate(
+        Some(input),
+        timeout,
+        started,
+        store.map(|s| (s, request)),
+        window,
+    );
     let mut result = TurnResult {
         pid: Some(child.pid),
         ..TurnResult::default()
     };
     let output = match output {
+        Err(error) if error.is::<super::child::WorkerTimeout>() => {
+            result.status = "worker_timeout".into();
+            Some(error.downcast::<super::child::WorkerTimeout>()?.0)
+        }
         Err(error) if error.is::<super::child::IncompletePrompt>() => {
             result.pid_start_time = child.marker.clone();
             result.status = "unknown".into();
@@ -260,6 +279,9 @@ pub(super) fn execute(
         Harness::Claude => parse_claude_stream_json(&stdout, &stderr, code),
         Harness::Codex => parse_codex_jsonl(&stdout, &stderr, code),
         Harness::Agy => parse_agy_stream_json(&stdout, &stderr, code),
+        Harness::Omp if result.status == "worker_timeout" => {
+            super::omp::interrupted(&stdout, omp_session.as_deref().unwrap())
+        }
         Harness::Omp => parse_omp_jsonl(&stdout, &stderr, code, omp_session.as_deref().unwrap()),
     };
     result.pid_start_time = child.marker.take();
@@ -273,6 +295,10 @@ pub(super) fn execute(
         log: parsed.log,
     });
     result.cost_usd = parsed.cost_usd;
+    if result.status == "worker_timeout" {
+        // Usage and session identity survive shutdown; content and verdicts never do.
+        return Ok(result);
+    }
     if kind != Harness::Omp {
         result.raw_output = stdout;
     }

@@ -7,6 +7,10 @@ fn main() {
         assert!(env::var_os(key).is_none(), "inherited {key}");
     }
     let args: Vec<_> = env::args().skip(1).collect();
+    if args == ["--descendant"] {
+        thread::sleep(Duration::from_secs(12));
+        return;
+    }
     if args == ["--version"] {
         println!("omp/19.6.1");
         return;
@@ -71,6 +75,49 @@ fn main() {
             })
             .unwrap();
         println!(r#"{{"type":"session","id":"{sid}","version":3}}"#);
+        if role == "worker" && input.contains("Goal: timer-") {
+            if input.contains("continue from the preserved edits") {
+                assert!(!args.iter().any(|a| a.starts_with("--resume=")));
+                assert_eq!(fs::read_to_string("calc.rs").unwrap(), "preserved\n");
+                fs::write("calc.rs", "continued\n").unwrap();
+            } else if input.contains("timer-active") {
+                fs::write("calc.rs", "in progress\n").unwrap();
+                thread::sleep(Duration::from_millis(1450));
+                fs::write("calc.rs", "finished\n").unwrap();
+            } else if input.contains("timer-index") {
+                assert!(std::process::Command::new("git")
+                    .args(["add", "help"])
+                    .status()
+                    .unwrap()
+                    .success());
+                thread::sleep(Duration::from_secs(15));
+            } else if input.contains("timer-tree") {
+                let child = std::process::Command::new(env::current_exe().unwrap())
+                    .arg("--descendant")
+                    .spawn()
+                    .unwrap();
+                fs::write("calc.rs", child.id().to_string()).unwrap();
+                thread::sleep(Duration::from_secs(15));
+            } else if input.contains("timer-noise") {
+                for _ in 0..29 {
+                    eprintln!("still running");
+                    thread::sleep(Duration::from_millis(100));
+                }
+            } else if input.contains("timer-hard") {
+                for i in 0..40 {
+                    fs::write("calc.rs", format!("step {i}\n")).unwrap();
+                    thread::sleep(Duration::from_millis(100));
+                }
+            } else if !input.contains("timer-accounted") {
+                let path = if input.contains("timer-scope") {
+                    "outside.rs"
+                } else {
+                    "calc.rs"
+                };
+                fs::write(path, "preserved\n").unwrap();
+                thread::sleep(Duration::from_secs(15));
+            }
+        }
         let text = if role == "reviewer" {
             "VERDICT: PASS"
         } else {
@@ -80,6 +127,10 @@ fn main() {
             r#"{{"type":"message_end","message":{{"role":"assistant","content":[{{"type":"text","text":"{text}"}}],"stopReason":"stop","usage":{{"input":17,"output":4,"cost":{{"total":0.02}}}}}}}}"#
         );
         println!(r#"{{"type":"agent_end","messages":[]}}"#);
+        if input.contains("timer-accounted") {
+            io::stdout().flush().unwrap();
+            thread::sleep(Duration::from_secs(15));
+        }
         return;
     }
     fs::write("received", input).unwrap();

@@ -741,22 +741,50 @@ fn stopped_workflows_reconcile_exits_but_never_redispatch() -> Result<()> {
         let store = f.store()?;
         let id = &run.run_id;
         let epoch = run.owner_epoch;
-        if kind == ActionKind::ReviewerTurn {
+        let worker = store
+            .schedule_action(id, epoch, 1, ActionKind::WorkerTurn, None, None)?
+            .unwrap();
+        let action = if kind == ActionKind::ReviewerTurn {
+            let (_, attempt) = store.dispatch_action(
+                id,
+                epoch,
+                worker.action_id,
+                "worker",
+                "offline",
+                "model",
+                "medium",
+                None,
+            )?;
+            store.reconcile_action(id, epoch, worker.action_id, Some(true), 0.0)?;
             store.receive_delivery_and_schedule(
                 id,
                 epoch,
                 50,
                 1,
-                DeliveryOutcome::DiskVerified,
+                DeliveryOutcome::WorkerExited,
                 DeliveryOptions {
                     rev: Some(&run.base_rev),
+                    attempt_id: Some(attempt.attempt_id),
+                    reported: true,
+                    exit_code: Some(0),
                     ..Default::default()
                 },
             )?;
-        }
-        let action = store
-            .schedule_action(id, epoch, 1, kind, None, None)?
-            .unwrap();
+            chaldea_runtime::supervisor::UnattendedSupervisor::new(
+                &store,
+                Default::default(),
+                Default::default(),
+                Duration::ZERO,
+            )
+            .step_once(id, epoch)?;
+            store
+                .list_outbox(id)?
+                .into_iter()
+                .find(|a| a.kind == kind)
+                .context("Verification did not schedule review")?
+        } else {
+            worker
+        };
         let (_, attempt) = store.dispatch_action(
             id,
             epoch,
@@ -793,13 +821,22 @@ fn stopped_workflows_reconcile_exits_but_never_redispatch() -> Result<()> {
         }
         let recover = || success(f.workflow().args(["--resume-only", "--foreground"]));
         assert_eq!(recover()?["action"], "stopped");
-        assert_eq!(store.list_attempts(id)?[0].status, "dispatched");
+        assert_eq!(
+            store.list_attempts(id)?.last().unwrap().status,
+            "dispatched"
+        );
         assert!(child.wait()?.success());
         assert_eq!(recover()?["action"], "stopped");
         let attempts = store.list_attempts(id)?;
-        assert_eq!(attempts.len(), 1);
-        assert_eq!(attempts[0].status, "exited");
-        assert_eq!(store.get_run(id)?.turns_used, 1);
+        let expected = if kind == ActionKind::ReviewerTurn {
+            2
+        } else {
+            1
+        };
+        assert_eq!(attempts.len(), expected);
+        assert_eq!(attempts.last().unwrap().attempt_id, attempt.attempt_id);
+        assert_eq!(attempts.last().unwrap().status, "exited");
+        assert_eq!(store.get_run(id)?.turns_used, expected as i64);
         if kind == ActionKind::ReviewerTurn {
             store.cancel_run(id)?;
         }

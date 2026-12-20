@@ -1,7 +1,8 @@
 [package]
 name = "chaldea-install"
-version = "0.39.0"
+version = "0.40.0"
 edition = "2021"
+license-file.workspace = true
 
 [dependencies]
 anyhow = "1"

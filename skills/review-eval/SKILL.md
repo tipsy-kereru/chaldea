@@ -1,7 +1,7 @@
 ---
 name: review-eval
 description: "Evaluate reviews, instruction ablations and handoff quality or resume cost on matched cases. Separate labels from blinded inputs and run only within approved budgets."
-metadata: {"version": "0.39.0"}
+metadata: {"version": "0.40.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -41,18 +41,15 @@ Keep failures and overruns in denominators. Compare success counts and report me
 
 ## Blind ablation and prose pruning
 
-For the source package's fixed E01–E12 cases, `chaldea-experiments --mode score-ablation` scores previously judged A/B/C triples offline, not resume quartets. See the source workflow's “Instruction ablation” protocol. Scoring grants no execution authority.
+Separate opt-in task, never automatic in `chal:run`. Require approved cases, disclosure, providers, judging and spending limits. No new hook, runtime, reviewer, round or authority. Changes need normal review.
 
-Use only on an explicit request with an approved budget, as a separate evaluation task; never run it automatically inside `chal:run`. It adds no runtime, hook, reviewer, round, or authority, and deletes text only through the normal reviewed change path.
+1. Inventory agent-read rules, skills and specs in UTF-8 bytes before/after, including managed blocks and totals. Drop code/config restatements; consolidate duplicates in the owning leaf. Mechanize enforceable rules before removal. Keep concise judgment pending evidence.
+2. Freeze objective rubric, repetitions, margin, controls and stop limits before execution. Vary only instructions on clean isolated revisions: A full baseline, B domain contracts only, C objective/scope/DoD without skills or extra docs. Hold safety controls, tools and budgets fixed. Use fresh randomized triples (at least three per case, more if pre-registered for variance).
+3. Audit injected, opened and unused text separately. A separate blind judge scores anonymized diffs and artifacts with independent probes, never arm labels, branches, SHAs, memos or later fixes. Keep answers and trial records outside participant access.
+4. Source pilot: E02/E08 × two fixed harness/model pairs × three A/B/C triples = 36 attempts plus blind grading. Follow “Instruction ablation” in the source workflow; score offline with `chaldea-experiments --mode score-ablation`. Report known-defect detection, rework, cost and completion rates with coverage, false completions, safety, matched tokens, avoidable checks and time by block. Include failures and overruns; unknowns stay null. No token allocation target.
+5. Require no loss vs A in **any** block, zero false completions and safety violations, and independent failure probes. Prefer shorter text on eligible ties; extra pilot text must earn at least one more success without any block loss. Missing evidence or conflicting tradeoffs: retain current text. Report where text helped or hurt; promote repeat failures to checks.
 
-1. **Inventory and triage.** List agent-read unstructured text (`AGENTS.md`, rules, skills, architecture/spec Markdown) with UTF-8 byte sizes. Classify each claim: (a) repeats code or types: delete; (b) mechanically enforceable: convert to architecture, a type, a lint, or a test first, then delete the prose; (c) irreducible judgment: keep as a candidate only if concise.
-2. **Pre-register the pruning rule** in the evaluation record before any run: the objective score, runs per condition, and keep margin (for example, the larger text set's median must beat the smaller set by an agreed margin). Ties and differences inside the observed noise range delete the larger text set. Do not change the rule after seeing results.
-3. **Isolated A / B / C conditions** on clean commits that differ only in the text under test: A full current instructions and skills; B domain-only instructions; C minimal root instructions with zero skills or extra docs. Run fresh, isolated trials per condition (at least three, more when variance demands) on one or two representative real tasks with objective rubrics and stress tests.
-4. **Transcript audit.** Separate files actually opened, files passively injected into the system prompt, and files never opened. Injected text still costs context and can leak answers; record both.
-5. **Blind judging.** A separate judge model plus automated probe tests score stripped diffs (branch names, SHAs, memos removed) and built artifacts only, never the condition label.
-6. **Scorecard and promotion.** Report per-condition scores, never-opened docs and skills, and where extra text helped or hurt. Delete everything that fails the pre-registered rule. Promote recurring failure modes into tests or lints, not new prose.
-
-**Two-track safety invariants.** Same-revision PASS, read-only review, the three-round cap, no unauthorized merge/install/send, and secret boundaries are never deleted merely because one or two happy-path tasks did not trigger them. Verify them with adversarial failure-mode probes from the roadmap's Stage 4 corpus, or move them into mechanical harness/CI checks first; until then they stay.
+**Safety track:** keep same-revision PASS, read-only review, three-round cap, merge/install/send authority and secret boundaries. Happy paths never justify removal. Require mechanical coverage, adversarial counterexamples and the separate pruning decision; proof claims also require execution evidence.
 
 ## Reporting and limitations
 

@@ -7,6 +7,11 @@ use crate::disk_gate::DodResult;
 pub(crate) enum FailureClass {
     Compile,
     Regression,
+    EmptyFilter,
+    Criteria,
+    Dependency,
+    MissingEvidence,
+    Scope,
     ContextGap,
     FinalCheck42,
     Worker,
@@ -18,6 +23,12 @@ impl FailureClass {
     pub(super) fn from_signature(sig: &str) -> Self {
         match sig {
             "context-gap" => Self::ContextGap,
+            "empty-selection" => Self::EmptyFilter,
+            "regression" => Self::Regression,
+            "protected-criteria" => Self::Criteria,
+            "dependency-boundary" => Self::Dependency,
+            "missing-evidence" | "required-skip" | "unknown-exit" => Self::MissingEvidence,
+            "write_outside_allowed_paths" => Self::Scope,
             "git-diff-check"
             | "unstable-disk-observation"
             | "dod-mutated-worktree"
@@ -38,7 +49,7 @@ impl FailureClass {
         } else if contains("test result: FAILED")
             || contains("AssertionError")
             || contains("assertion failed")
-            || arg(&["test", "pytest", "--test"])
+            || crate::verification::test_command(&failed.command)
         {
             Self::Regression
         } else if arg(&["build", "check", "rustc", "tsc"]) {
@@ -55,7 +66,13 @@ impl FailureClass {
             Self::ContextGap => "Read only the missing approved source and evidence needed for this task. If still ambiguous, stop for clarification.",
             Self::Worker => "Reconcile partial edits with the assignment and recover the missing report from verified work only.",
             Self::Disk => "Check the candidate diff and identify unexpected changes or unstable observations before editing.",
-            Self::Check | Self::FinalCheck42 => "Inspect the failing required check and its inputs. Do not change the acceptance criteria.",
+            Self::Check => "Inspect the failing required check and its inputs. Do not change the acceptance criteria.",
+            Self::EmptyFilter => "Check discovery and the approved test filter. Restore missing test IDs; do not change the filter.",
+            Self::Criteria => "Restore protected criteria and existing exceptions. Do not relax thresholds or remove checks.",
+            Self::Dependency => "Remove the prohibited dependency and use the approved interface.",
+            Self::Scope => "Reconcile edits with the allowed scope. Do not overwrite unrelated work.",
+            Self::MissingEvidence => "Recover required execution evidence; never infer success from an exit code.",
+            Self::FinalCheck42 => "Inspect the final target and its inputs. Preserve the approved metric and regression gates.",
         }
     }
 }
@@ -74,6 +91,8 @@ pub(super) fn escalates(same: i64, total: i64) -> bool {
 }
 
 pub(super) fn note(conn: &Connection, task: &TaskRecord, category: FailureClass) -> Result<i64> {
+    super::failure_history::note(conn, task, category)?;
+    forget_location(conn, &task.run_id, task.task_id)?;
     conn.execute_batch("CREATE TABLE IF NOT EXISTS retry_episode(
         run_id TEXT NOT NULL, task_id INTEGER NOT NULL, failures INTEGER NOT NULL, category TEXT NOT NULL,
         PRIMARY KEY(run_id,task_id), FOREIGN KEY(run_id,task_id) REFERENCES tasks(run_id,task_id))")?;
@@ -84,6 +103,7 @@ pub(super) fn note(conn: &Connection, task: &TaskRecord, category: FailureClass)
 }
 
 pub(super) fn clear(conn: &Connection, id: &str, tid: i64) -> Result<()> {
+    forget_location(conn, id, tid)?;
     if has_table(conn, "retry_episode")? {
         conn.execute(
             "DELETE FROM retry_episode WHERE run_id=? AND task_id=?",
@@ -126,6 +146,75 @@ impl StateStore {
     }
 }
 
+fn forget_location(conn: &Connection, id: &str, tid: i64) -> Result<()> {
+    if has_table(conn, "retry_locations")? {
+        conn.execute(
+            "DELETE FROM retry_locations WHERE run_id=? AND task_id=?",
+            (id, tid),
+        )?;
+    }
+    Ok(())
+}
+
+pub(super) fn save_location(
+    conn: &Connection,
+    run: &RunRecord,
+    task: &TaskRecord,
+    command: &crate::disk_gate::CommandRunResult,
+) -> Result<()> {
+    let Some(rev) = &task.reported_rev else {
+        return Ok(());
+    };
+    let Some(location) = crate::rework::diagnostic(
+        task,
+        Path::new(&run.worktree_path),
+        &command.stderr,
+        &command.stdout,
+    ) else {
+        return Ok(());
+    };
+    conn.execute_batch("CREATE TABLE IF NOT EXISTS retry_locations(
+        run_id TEXT NOT NULL, task_id INTEGER NOT NULL, revision TEXT NOT NULL, location TEXT NOT NULL,
+        PRIMARY KEY(run_id,task_id), FOREIGN KEY(run_id,task_id) REFERENCES tasks(run_id,task_id) ON DELETE CASCADE)")?;
+    conn.execute(
+        "INSERT INTO retry_locations VALUES(?,?,?,?)",
+        (
+            &task.run_id,
+            task.task_id,
+            rev,
+            serde_json::to_string(&location)?,
+        ),
+    )?;
+    Ok(())
+}
+
+impl StateStore {
+    pub(crate) fn diagnostic_location(
+        &self,
+        task: &TaskRecord,
+        rev: &str,
+    ) -> Result<Option<Value>> {
+        let conn = self.connect()?;
+        if task.reported_rev.as_deref() != Some(rev) || !has_table(&conn, "retry_locations")? {
+            return Ok(None);
+        }
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT location FROM retry_locations WHERE run_id=? AND task_id=? AND revision=?",
+                (&task.run_id, task.task_id, rev),
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(raw) = raw else { return Ok(None) };
+        let location: crate::rework::Diagnostic = serde_json::from_str(&raw)?;
+        let run = run(&conn, &task.run_id)?;
+        if !location.allowed(task, Path::new(&run.worktree_path)) {
+            return Ok(None);
+        }
+        Ok(Some(serde_json::to_value(location)?))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,6 +235,7 @@ mod tests {
                     exit_code: 101,
                     stdout: String::new(),
                     stderr: diagnostic.into(),
+                    counts: None,
                 }],
             };
             assert_eq!(FailureClass::from_dod(&dod), class);

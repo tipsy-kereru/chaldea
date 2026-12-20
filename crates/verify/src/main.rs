@@ -23,8 +23,9 @@ mod tests;
 
 type Result<T, E = String> = std::result::Result<T, E>;
 
-const DELIVERABLES: [&str; 10] = [
+const DELIVERABLES: [&str; 11] = [
     "README.md",
+    "LICENSE",
     "docs/00-research.md",
     "docs/ROADMAP.md",
     "docs/install.md",
@@ -303,6 +304,7 @@ fn package_files(root: &Path) -> Result<Vec<String>> {
     let mut paths = vec![catalog.to_owned()];
     for path in [
         "VERSION",
+        "LICENSE",
         "install.sh",
         lints::TEMPLATE,
         "skills/respond/LICENSE",

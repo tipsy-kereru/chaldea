@@ -35,7 +35,7 @@ cp "target/release/chaldea-install$suffix" "target/release/chaldea-runtime$suffi
     runtime_hash=$(digest "$name/bin/chaldea-runtime$suffix")
     printf '%s %s\n' "$version" "${runtime_hash%% *}" > "$name/bin/chaldea-runtime.sha256"
     tar -czf "$name.tar.gz" "$name"
-    tar -czf "runtime-$version-$host.tar.gz" -C "$name/bin" "chaldea-runtime$suffix"
+    tar -czf "runtime-$version-$host.tar.gz" -C "$name" LICENSE -C bin "chaldea-runtime$suffix"
     { cat inputs; echo "bin/chaldea-install$suffix"; echo "bin/chaldea-runtime$suffix"; echo "bin/chaldea-runtime.sha256"; } | sort > expected
     tar -tzf "$name.tar.gz" | sed -e '/\/$/d' -e "s|^$name/||" | sort > actual
     diff -u expected actual
@@ -43,6 +43,7 @@ cp "target/release/chaldea-install$suffix" "target/release/chaldea-runtime$suffi
     tar -xzf "$name.tar.gz" -C unpack
     tar -xzf "runtime-$version-$host.tar.gz" -C unpack
     cmp "unpack/chaldea-runtime$suffix" "unpack/$name/bin/chaldea-runtime$suffix"
+    cmp "unpack/LICENSE" "unpack/$name/LICENSE"
     [[ $("unpack/chaldea-runtime$suffix" --version) == "chaldea-runtime $version" ]]
     "unpack/$name/bin/chaldea-runtime$suffix" workflow --help >/dev/null
     launcher="unpack/$name/install.sh"
@@ -52,6 +53,9 @@ cp "target/release/chaldea-install$suffix" "target/release/chaldea-runtime$suffi
     if bash "$launcher" "${args[@]}" --check; then exit 1; else [[ $? == 1 ]]; fi
     bash "$launcher" "${args[@]}"
     bash "$launcher" "${args[@]}" --check
+    cmp "unpack/LICENSE" "local skills/chal-run/LICENSE"
+    cmp "unpack/LICENSE" "local runtime/chaldea-runtime.LICENSE"
+    cmp "unpack/$name/skills/respond/LICENSE" "local skills/chal-respond/LICENSE"
     [[ $("local runtime/chaldea-runtime$suffix" --version) == "chaldea-runtime $version" ]]
     for archive in *.tar.gz; do
         digest "$archive" > "$archive.sha256"

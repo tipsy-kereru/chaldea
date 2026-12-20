@@ -1,3 +1,6 @@
 [workspace]
 members = ["crates/install", "crates/settings", "crates/verify", "runtime"]
 resolver = "2"
+
+[workspace.package]
+license-file = "LICENSE"

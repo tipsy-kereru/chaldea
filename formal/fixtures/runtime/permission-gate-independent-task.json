@@ -16,7 +16,7 @@
   {"from": "manager", "ev": "reconcileAction", "epoch": 1, "actionId": 11, "outcome": true, "claim": "active"},
   {"from": "worker", "ev": "writeAttempt", "taskId": 2, "inAllowedPaths": true, "rev": 9, "claim": "active"},
   {"from": "manager", "ev": "receiveDelivery", "epoch": 1, "deliveryId": 3, "taskId": 2, "payload": "workerExited", "attempt": 101, "rev": 9, "reported": true, "claim": "active"},
-  {"from": "manager", "ev": "receiveDelivery", "epoch": 1, "deliveryId": 4, "taskId": 2, "payload": "diskVerified", "rev": 9, "nextActionId": 12, "nextKind": "reviewerTurn", "claim": "active"},
+  {"from": "manager", "ev": "receiveDelivery", "epoch": 1, "deliveryId": 4, "taskId": 2, "payload": "diskVerified", "rev": 9, "resultRev":9,"attempt":101,"required":[1],"observed":[1],"green":true,"minimum":1,"executed":1,"unchanged":true,"approval":null,"reason":false,"substitute":false, "nextActionId": 12, "nextKind": "reviewerTurn", "claim": "active"},
   {"from": "manager", "ev": "dispatchAction", "epoch": 1, "actionId": 12, "attempt": 102, "claim": "active"},
   {"from": "manager", "ev": "receiveDelivery", "epoch": 1, "deliveryId": 5, "taskId": 2, "payload": "reviewerPass", "rev": 9, "claim": "active"},
   {"from": "manager", "ev": "completeTask", "epoch": 1, "taskId": 2, "claim": "active"}

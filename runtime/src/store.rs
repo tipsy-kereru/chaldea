@@ -3,7 +3,13 @@
 use crate::models::*;
 use crate::rework::Finding;
 mod decision_controls;
+mod evidence;
+mod failure_history;
 mod limits;
+#[cfg(test)]
+mod properties;
+#[cfg(test)]
+pub(crate) mod testing;
 pub use limits::RunLimits;
 mod metrics;
 mod retry;
@@ -533,6 +539,9 @@ fn enqueue(
             if !status.is_some_and(|s| ready_for_kind(s, kind)) {
                 return Ok(None);
             }
+            if kind == ActionKind::ReviewerTurn {
+                evidence::require_review(conn, run, tid)?;
+            }
             let payload = payload.unwrap_or_else(|| json!({}));
             validate_payload(&payload)?;
             let action = conn.query_row(
@@ -1001,19 +1010,33 @@ impl StateStore {
         Ok(())
     }
 
-    fn authorize_launch(conn: &Connection, run: &RunRecord, attempt: &AttemptRecord) -> Result<()> {
-        if Self::workflow_bound(conn, &run.run_id)? {
+    pub(crate) fn continuing_worker(&self, attempt: &AttemptRecord) -> Result<bool> {
+        Ok(attempt.role == "worker"
+            && decision_controls::checkpoint(&self.connect()?, attempt)?.is_some())
+    }
+
+    fn authorize_launch(
+        conn: &Connection,
+        run: &RunRecord,
+        attempt: &AttemptRecord,
+    ) -> Result<Option<i64>> {
+        let checkpoint = decision_controls::checkpoint(conn, attempt)?;
+        if Self::workflow_bound(conn, &run.run_id)? || checkpoint.is_some() {
             let act = action(conn, &run.run_id, attempt.action_id)?;
             let rev = act.payload["launchRev"]
                 .as_str()
                 .context("Missing workflow launch baseline")?;
+            ensure!(
+                checkpoint.as_ref().is_none_or(|(_, target)| target == rev),
+                "Approved worker checkpoint changed before launch"
+            );
             Self::require_candidate(conn, run, rev)?;
         }
         ensure!(
             launch_allowed(run) && limits::stop(conn, &run.run_id, None)?.is_none(),
             "Run stopped before launch"
         );
-        Ok(())
+        Ok(checkpoint.map(|(id, _)| id))
     }
 
     pub fn needs_reconciliation(&self, id: &str) -> Result<bool> {
@@ -1100,8 +1123,11 @@ impl StateStore {
                 (run_id,task_id,title,spec,allowed_paths_json,dod_commands_json,depends_on_json,status)
                 VALUES (?,?,?,?,?,?,?,'ready')")?;
             for t in tasks {
+                let c = crate::verification::Contract::compile(t.verification.clone(), &t.dod_commands)?;
+                let commands: Vec<_> = c.checks.iter().map(|check| &check.argv).collect();
                 insert.execute(params![run_id, t.task_id, t.title, t.spec, serde_json::to_string(&t.allowed_paths)?,
-                    serde_json::to_string(&t.dod_commands)?, serde_json::to_string(&t.depends_on)?])?;
+                    serde_json::to_string(&commands)?, serde_json::to_string(&t.depends_on)?])?;
+                evidence::pin(conn, &created, t, &c)?;
             }
             Ok((created,true))
         })
@@ -1393,6 +1419,7 @@ impl StateStore {
                 ActionKind::ReviewerTurn => {
                     let status: TaskStatus = conn.query_row("SELECT status FROM tasks WHERE run_id=? AND task_id=?", (run_id,tid), |r| r.get(0))?;
                     ensure!(status == TaskStatus::Verified, InvariantViolationError(format!("Task {tid} must be verified before reviewer dispatch (got {status})")));
+                    evidence::require_review(conn, &run, tid)?;
                 }
                 ActionKind::CoordinatorTurn => {}
             }
@@ -1527,11 +1554,18 @@ impl StateStore {
                 )? == 1,
                 "Stale stdin intent"
             );
-            let written = Self::authorize_launch(conn, &run, attempt).and_then(|_| {
+            let mut checkpoint = None;
+            let written = Self::authorize_launch(conn, &run, attempt).and_then(|id| {
+                checkpoint = id;
                 let n = first_write()?;
                 ensure!(n > 0, "No prompt bytes written");
                 Ok(n)
             });
+            if let (Ok(_), Some(id)) = (&written, checkpoint) {
+                // A failed commit leaves 'sending' and must be reconciled, never resent.
+                ensure!(conn.execute("UPDATE decision_controls SET effect='resumed' WHERE decision_id=? AND effect='resume_worker'", [id])? == 1,
+                    "Lost worker continuation approval");
+            }
             if written.is_err() {
                 conn.execute(
                     "UPDATE attempts SET status='starting' WHERE run_id=? AND attempt_id=?",
@@ -1784,7 +1818,7 @@ impl StateStore {
         cost_delta_usd: f64,
         result: Option<&crate::adapters::TurnResult>,
     ) -> Result<OutboxRecord> {
-        self.mutate(run_id, Some(epoch), |conn, mut run| {
+        let (act, receipt) = self.mutate(run_id, Some(epoch), |conn, mut run| {
             let mut act = action(conn, run_id, action_id)?;
             ensure!(act.status == OutboxStatus::DispatchedUnknown, InvariantViolationError(format!("Cannot reconcile action {action_id} in state {}",act.status)));
             act.status = match outcome {
@@ -1803,7 +1837,7 @@ impl StateStore {
                 let pending = match result.status.as_str() {
                     "rate_limit" => Some("rate_limit"),
                     "completed" if act.kind == ActionKind::WorkerTurn => Some("pending_report"),
-                    status @ ("ambiguous" | "context_gap" | "failed" | "permission_denied" | "session_conflict")
+                    status @ ("ambiguous" | "context_gap" | "failed" | "permission_denied" | "session_conflict" | "worker_timeout")
                         if act.kind == ActionKind::WorkerTurn => Some(status),
                     _ => None,
                 };
@@ -1842,8 +1876,28 @@ impl StateStore {
                 conn.execute("UPDATE runs SET cost_usd=?,status=?,updated_at=? WHERE run_id=?", (run.cost_usd,run.status,&act.updated_at,run_id))?;
             }
             trace(conn, &run, "manager", "reconcileAction", json!({"epoch":epoch,"actionId":action_id,"outcome":outcome,"costExhausted":cost_exhausted}))?;
-            Ok(act)
-        })
+            // A timeout cannot become a confirmed dispatch without its decision hold.
+            let mut receipt = None;
+            if let Some(stop) = result.filter(|r| r.status == "worker_timeout") {
+                ensure!(act.kind == ActionKind::WorkerTurn && outcome == Some(true)
+                    && stop.exit_code.is_some() && stop.pid_start_time.is_some()
+                    && crate::process_fence::verify_process_exited(stop.pid, stop.pid_start_time.as_deref()).confirmed_exited,
+                    "Unconfirmed worker timeout");
+                let req = stop.permission_request.as_ref().context("Missing timeout decision")?;
+                ensure!(req["requested_permission"] == "worker_timeout", "Invalid timeout decision");
+                Self::require_candidate(conn, &run, req["target"].as_str().context("Missing checkpoint")?)?;
+                let (did, _) = Self::receive_new(conn, run, act.task_id, DeliveryOutcome::PermissionDenied, DeliveryOptions {
+                    attempt_id: act.attempt_id, exit_code: stop.exit_code,
+                    permission_request: Some(req.clone()), ..Default::default()
+                })?;
+                receipt = Some(did);
+            }
+            Ok((act, receipt))
+        })?;
+        if let Some(did) = receipt {
+            self.mark_delivery_acked(run_id, epoch, did)?;
+        }
+        Ok(act)
     }
 
     pub fn receive_delivery_and_schedule(
@@ -1856,6 +1910,18 @@ impl StateStore {
         options: DeliveryOptions<'_>,
     ) -> Result<(bool, Option<OutboxRecord>)> {
         self.mutate(run_id, Some(epoch), |conn, run| {
+            if outcome == DeliveryOutcome::DiskVerified {
+                ensure!(
+                    conn.prepare(
+                        "SELECT 1 FROM processed_deliveries WHERE run_id=? AND delivery_id=?"
+                    )?
+                    .exists((run_id, delivery_id))?,
+                    InvariantViolationError(
+                        "Disk verification requires manager observations".into()
+                    )
+                );
+                return Ok((false, None));
+            }
             Self::receive(conn, run, delivery_id, task_id, outcome, options)
         })
     }
@@ -2003,6 +2069,7 @@ impl StateStore {
             task_id,
             failure_sig,
             FailureClass::from_signature(failure_sig),
+            None,
         )
     }
 
@@ -2013,10 +2080,53 @@ impl StateStore {
         task_id: i64,
         failure_sig: &str,
         class: FailureClass,
+        failed: Option<&crate::disk_gate::CommandRunResult>,
     ) -> Result<(i64, bool)> {
         self.mutate(run_id, Some(epoch), |conn, run| {
-            Self::check_failure(conn, &run, task_id, failure_sig, class)
+            let result = Self::check_failure(conn, &run, task_id, failure_sig, class)?;
+            if let Some(command) = failed {
+                retry::save_location(conn, &run, &task(conn, run_id, task_id)?, command)?;
+            }
+            Ok(result)
         })
+    }
+
+    pub(crate) fn hold_criteria(
+        &self,
+        t: &TaskRecord,
+        epoch: i64,
+        revision: &str,
+        sig: &str,
+        class: FailureClass,
+    ) -> Result<()> {
+        let id = &t.run_id;
+        let receipt = self.mutate(id, Some(epoch), |conn, run| {
+            ensure!(
+                task(conn, id, t.task_id)? == *t,
+                "Stale criteria observation"
+            );
+            if Self::check_failure(conn, &run, t.task_id, sig, class)?.1 {
+                return Ok(None);
+            }
+            let (did, _) = Self::receive_new(
+                conn,
+                run,
+                t.task_id,
+                DeliveryOutcome::PermissionDenied,
+                DeliveryOptions {
+                    attempt_id: Some(0),
+                    role: "worker",
+                    permission_request: Some(json!({"requested_permission":sig,
+                        "target":revision, "reason":class.guidance()})),
+                    ..Default::default()
+                },
+            )?;
+            Ok(Some(did))
+        })?;
+        if let Some(did) = receipt {
+            self.mark_delivery_acked(id, epoch, did)?;
+        }
+        Ok(())
     }
 
     fn check_failure(
@@ -2173,6 +2283,8 @@ impl StateStore {
             ensure!(t.reported_rev.as_deref().is_some_and(|r| !r.is_empty()) && t.reported_rev == t.verified_rev && t.verified_rev == t.pass_rev,
                 InvariantViolationError(format!("Task {task_id} lacks matching three-party evidence (reported={}, verified={}, pass={})",
                     t.reported_rev.as_deref().unwrap_or("None"), t.verified_rev.as_deref().unwrap_or("None"), t.pass_rev.as_deref().unwrap_or("None"))));
+            ensure!(t.status == TaskStatus::Verified, "Task not verified");
+            evidence::require_review(conn, &run, task_id)?;
             conn.execute("UPDATE tasks SET status='done' WHERE run_id=? AND task_id=?", (run_id,task_id))?;
             t.status = TaskStatus::Done;
             trace(conn, &run, "manager", "completeTask", json!({"epoch":epoch,"taskId":task_id}))?;
@@ -2221,17 +2333,25 @@ impl StateStore {
                         conn.execute("UPDATE tasks SET status='ready',review_round=0,consecutive_failures=0,last_failure_sig=NULL,
                             reported_rev=NULL,verified_rev=NULL,pass_rev=NULL,pre_block_status=NULL WHERE run_id=? AND task_id=?", (run_id,task_id))?;
                     }
-                    (true,_) if t.pre_block_status.as_deref()==Some("verification") && matches!(dec.requested_permission.as_str(),"verification_resources" | "verification_unstable" | "settings_requirements")
+                    (true,_) if t.pre_block_status.as_deref()==Some("verification") && matches!(dec.requested_permission.as_str(),"verification_resources" | "verification_unstable" | "settings_requirements" | "missing_evidence")
                         && t.reported_rev.as_deref()==Some(dec.target.as_str()) => {
                         // Keep the interrupted stage until verification succeeds or fails.
                         conn.execute("UPDATE tasks SET status='ready',pre_block_status='verification' WHERE run_id=? AND task_id=?", (run_id,task_id))?;
                     }
-                    (true,Some("invalidate")) => {
+                    (true,Some("invalidate" | "resume_worker")) => {
+                        if effect.as_deref() == Some("resume_worker") {
+                            ensure!(!note.trim().is_empty(), "Document the timeout reconciliation before resuming");
+                            ensure!(run.status == RunStatus::Active && run.turns_used < run.budget_max_turns
+                                && launch_allowed(&run) && limits::stop(conn, run_id, Some((task_id,"worker")))?.is_none(),
+                                "Run stopped or worker retry budget exhausted");
+                            Self::require_candidate(conn, &run, &dec.target)?;
+                        }
                         conn.execute("UPDATE tasks SET status='ready',reported_rev=NULL,verified_rev=NULL,pass_rev=NULL,pre_block_status=NULL
                             WHERE run_id=? AND task_id=?", (run_id,task_id))?;
                     }
                     (true,control) => {
                         restore_verified = t.pre_block_status.as_deref() == Some("verified") && t.verified_rev.is_some();
+                        if restore_verified { evidence::require_review(conn, &run, task_id)?; }
                         let next = if restore_verified { TaskStatus::Verified } else { TaskStatus::Ready };
                         let reset = control == Some("reset_fallback");
                         conn.execute("UPDATE tasks SET status=?,pre_block_status=NULL,
@@ -2468,16 +2588,21 @@ fn apply_delivery(
             let rev = options
                 .rev
                 .ok_or_else(|| InvariantViolationError("diskVerified requires rev".into()))?;
-            if run.active_writer_attempt_id.is_none() && conn.execute("UPDATE tasks SET status='verified',verified_rev=?,consecutive_failures=0,last_failure_sig=NULL,pre_block_status=NULL
-                    WHERE run_id=? AND task_id=? AND status='ready'", (rev,id,tid))? == 1 {
-                retry::clear(conn,id,tid)?;
-            }
+            let current = task(conn, id, tid)?;
+            evidence::proof(conn, run, &current, rev, Some(fields))?;
+            ensure!(run.active_writer_attempt_id.is_none() && conn.execute("UPDATE tasks SET status='verified',verified_rev=?,pass_rev=NULL,consecutive_failures=0,last_failure_sig=NULL,pre_block_status=NULL
+                    WHERE run_id=? AND task_id=? AND status='ready' AND pre_block_status='verification'", (rev,id,tid))? == 1,
+                    InvariantViolationError("Task is not pending verification".into()));
+            retry::clear(conn, id, tid)?;
             fields["rev"] = rev.into();
         }
         DeliveryOutcome::ReviewerPass => {
             let rev = options
                 .rev
                 .ok_or_else(|| InvariantViolationError("reviewerPass requires rev".into()))?;
+            if task(conn, id, tid)?.status == TaskStatus::Verified {
+                evidence::require_review(conn, run, tid)?;
+            }
             conn.execute(
                 "UPDATE tasks SET pass_rev=?1,review_round=MIN(review_round+1,?2)
                 WHERE run_id=?3 AND task_id=?4 AND status='verified' AND verified_rev=?1",
@@ -2503,12 +2628,23 @@ fn apply_delivery(
                 req("reason").unwrap_or("Permission denied under unattended role policy"),
             )? {
                 decision_controls::record(conn, id, tid, permission, options)?;
+                let category = match permission {
+                    "missing_evidence" => Some(FailureClass::MissingEvidence),
+                    "write_outside_allowed_paths" | "read_only_violation" => {
+                        Some(FailureClass::Scope)
+                    }
+                    _ => None,
+                };
+                if let Some(category) = category {
+                    failure_history::observed(conn, &task(conn, id, tid)?, category, options.rev)?;
+                }
             }
             if attempt.is_some_and(|a| a > 0) {
                 attempt_outcome = Some(match req("requested_permission") {
                     Some("reviewer_verdict_recovery") => "invalid_verdict",
                     Some("clarify_task") => "ambiguous",
                     Some("rate_limit_recovery") => "rate_limit",
+                    Some("worker_timeout") => "worker_timeout",
                     Some(
                         "read_only_violation"
                         | "independent_session"
@@ -2560,7 +2696,8 @@ mod tests {
             title: "Fix failing test".into(),
             spec: "Repair math.rs".into(),
             allowed_paths: vec!["src/math.rs".into(), "tests/math.rs".into()],
-            dod_commands: vec![vec!["cargo".into(), "test".into()]],
+            dod_commands: vec![vec!["git".into(), "diff".into(), "--check".into()]],
+            verification: None,
             depends_on: vec![],
         }
     }
@@ -2569,6 +2706,7 @@ mod tests {
         let tmp = tempdir()?;
         let repo = tmp.path().join("repo");
         fs::create_dir(&repo)?;
+        testing::init_repo(&repo)?;
         let store = StateStore::new(&tmp.path().join("external"), &[&repo])?;
         store.create_run(ID, &repo, &repo, "abc123", tasks, turns, usd, "mgr-1", None)?;
         Ok((tmp, store))
@@ -2666,7 +2804,8 @@ mod tests {
             "rate_limit_recovery",
         ] {
             let (_dir, store) = start(&[spec(1)], 8, 2.0)?;
-            let (action, review) = verify_and_review(&store, 1, 1, "rev-1")?;
+            let first = testing::report(&store, ID, 1)?;
+            let (action, review) = verify_and_review(&store, 1, &first)?;
             store.reconcile_action(ID, 1, action.action_id, Some(true), 0.0)?;
             store.record_review_changes_requested(
                 ID,
@@ -2675,7 +2814,9 @@ mod tests {
                 Some(review.attempt_id),
                 "requestChanges",
             )?;
-            let (action, review) = verify_and_review(&store, 1, 2, "rev-2")?;
+            fs::write(_dir.path().join("repo/amendment"), "second")?;
+            let second = testing::report(&store, ID, 1)?;
+            let (action, review) = verify_and_review(&store, 1, &second)?;
             store.reconcile_action(ID, 1, action.action_id, Some(true), 0.0)?;
             store.receive_delivery_and_schedule(
                 ID,
@@ -2706,7 +2847,7 @@ mod tests {
             let task = store.get_task(ID, 1)?;
             assert_eq!(
                 (task.status, task.review_round, task.verified_rev.as_deref()),
-                (TaskStatus::Verified, 1, Some("rev-2"))
+                (TaskStatus::Verified, 1, Some(second.as_str()))
             );
             assert_replay(&store)?;
         }
@@ -2804,25 +2945,16 @@ mod tests {
     fn verify_and_review(
         store: &StateStore,
         epoch: i64,
-        did: i64,
         rev: &str,
     ) -> Result<(OutboxRecord, AttemptRecord)> {
-        let (accepted, scheduled) = store.receive_delivery_and_schedule(
+        let review = testing::certify(
+            store,
             ID,
-            epoch,
-            did,
             1,
-            DeliveryOutcome::DiskVerified,
-            DeliveryOptions {
-                rev: Some(rev),
-                next_action: Some((None, ActionKind::ReviewerTurn, Some(json!({"rev":rev})))),
-                ..Default::default()
-            },
-        )?;
-        assert!(accepted);
-        let review = scheduled.unwrap();
+            Some((None, ActionKind::ReviewerTurn, Some(json!({"rev":rev})))),
+        )?
+        .unwrap();
         assert_eq!(review.payload, json!({"rev":rev}));
-        store.mark_delivery_acked(ID, epoch, did)?;
         store.dispatch_action(
             ID,
             epoch,
@@ -3157,8 +3289,9 @@ mod tests {
         let (_tmp, store) = start(&[spec(1)], 6, 1.0)?;
         let (a1, w1) = worker(&store)?;
         store.reconcile_action(ID, 1, a1.action_id, Some(true), 0.2)?;
-        worker_exited(&store, 1, 1, w1.attempt_id, "rev-1", true)?;
-        let (r1, review1) = verify_and_review(&store, 1, 2, "rev-1")?;
+        let first = testing::revision(&store, ID)?;
+        worker_exited(&store, 1, 1, w1.attempt_id, &first, true)?;
+        let (r1, review1) = verify_and_review(&store, 1, &first)?;
         store.reconcile_action(ID, 1, r1.action_id, Some(true), 0.0)?;
         assert_eq!(
             store.record_review_changes_requested(
@@ -3173,14 +3306,16 @@ mod tests {
         assert_eq!(store.record_check_failure(ID, 1, 1, "sig-1")?, (1, false));
         let (a2, w2) = worker(&store)?;
         store.reconcile_action(ID, 1, a2.action_id, Some(true), 0.3)?;
-        worker_exited(&store, 1, 3, w2.attempt_id, "rev-2", true)?;
-        let (r2, review2) = verify_and_review(&store, 1, 4, "rev-2")?;
+        fs::write(_tmp.path().join("repo/amendment"), "second")?;
+        let second = testing::revision(&store, ID)?;
+        worker_exited(&store, 1, 3, w2.attempt_id, &second, true)?;
+        let (r2, review2) = verify_and_review(&store, 1, &second)?;
         store.reconcile_action(ID, 1, r2.action_id, Some(true), 0.6)?;
         assert_eq!(store.get_run(ID)?.status, RunStatus::BudgetExhausted);
         assert!(store
             .schedule_action(ID, 1, 1, ActionKind::CoordinatorTurn, None, None)?
             .is_none());
-        pass(&store, 1, 5, review2.attempt_id, "rev-2")?;
+        pass(&store, 1, 5, review2.attempt_id, &second)?;
         assert_eq!(store.complete_task(ID, 1, 1)?.review_round, 2);
         assert_eq!(store.complete_run(ID, 1)?.status, RunStatus::Completed);
         assert_replay(&store)
@@ -3294,7 +3429,8 @@ mod tests {
     fn full_cycle_restarts_and_exports_matching_lean_trace() -> Result<()> {
         let (_tmp, store) = start(&[spec(1)], 4, 5.0)?;
         let (a, w) = worker(&store)?;
-        assert!(store.record_write_attempt(ID, "worker", 1, true, "rev-1")?);
+        let rev = testing::revision(&store, ID)?;
+        assert!(store.record_write_attempt(ID, "worker", 1, true, &rev)?);
         assert!(!store.record_write_attempt(ID, "worker", 1, false, "rev-bad")?);
         assert!(!store.record_write_attempt(ID, "reviewer", 1, true, "rev-bad2")?);
         store.record_attempt_process(ID, 1, w.attempt_id, Some(73), Some("start"), None)?;
@@ -3303,11 +3439,11 @@ mod tests {
         assert_eq!(confirmed.external_session_id.as_deref(), Some("sess"));
         assert_eq!(store.list_attempts(ID)?[0].pid, Some(73));
         store.restart_manager(ID, "mgr-2")?;
-        worker_exited(&store, 2, 1, w.attempt_id, "rev-1", true)?;
+        worker_exited(&store, 2, 1, w.attempt_id, &rev, true)?;
         store.mark_delivery_acked(ID, 2, 1)?;
-        let (review, r) = verify_and_review(&store, 2, 2, "rev-1")?;
+        let (review, r) = verify_and_review(&store, 2, &rev)?;
         store.reconcile_action(ID, 2, review.action_id, Some(true), 0.0)?;
-        pass(&store, 2, 3, r.attempt_id, "rev-1")?;
+        pass(&store, 2, 3, r.attempt_id, &rev)?;
         store.complete_task(ID, 2, 1)?;
         assert_eq!(store.complete_run(ID, 2)?.completions, 1);
         assert!(store.complete_run(ID, 2).is_err());
@@ -3326,29 +3462,72 @@ mod tests {
     }
 
     #[test]
+    fn restart_preserves_proof_and_rejects_missing_stale_or_corrupt_evidence() -> Result<()> {
+        let (_tmp, store) = start(&[spec(1)], 4, 0.0)?;
+        let rev = testing::report(&store, ID, 1)?;
+        let conn = store.connect()?;
+        let force = |r: &str| {
+            conn.execute(
+                "UPDATE tasks SET status='verified',verified_rev=? WHERE run_id=? AND task_id=1",
+                (r, ID),
+            )
+        };
+        assert!(force(&rev).is_err());
+        testing::certify(&store, ID, 1, None)?;
+        assert!(force("old-revision").is_err());
+        let run = store.restart_manager(ID, "replacement")?;
+        evidence::require_review(&conn, &run, 1)?;
+        let tasks = store.list_tasks(ID)?;
+        let receipts = store.check_receipts(&run, &tasks)?;
+        assert_eq!(receipts[0]["verdict"], "PASS");
+        assert_eq!(receipts[0]["revision"], rev);
+        assert!(receipts[0].get("stdout").is_none());
+        conn.execute(
+            "UPDATE verification_proofs SET results='[]' WHERE run_id=?",
+            [ID],
+        )?;
+        assert_eq!(store.check_receipts(&run, &tasks)?[0]["verdict"], "BLOCKED");
+        assert!(store
+            .schedule_action(ID, run.owner_epoch, 1, ActionKind::ReviewerTurn, None, None)
+            .is_err());
+        assert_eq!(store.get_run(ID)?.turns_used, 1);
+        Ok(())
+    }
+
+    #[test]
     fn failed_next_action_rolls_back_delivery_task_budget_and_trace() -> Result<()> {
         let (_tmp, store) = start(&[spec(1)], 3, 0.0)?;
-        let delivery = |aid| {
-            store.receive_delivery_and_schedule(
+        let rev = testing::report(&store, ID, 1)?;
+        let prior = store.read_raw_trace_events(ID)?;
+        assert!(store
+            .receive_delivery_and_schedule(
                 ID,
                 1,
-                1,
+                101,
                 1,
                 DeliveryOutcome::DiskVerified,
                 DeliveryOptions {
-                    rev: Some("a"),
-                    next_action: Some((Some(aid), ActionKind::ReviewerTurn, None)),
+                    rev: Some(&rev),
+                    next_action: Some((None, ActionKind::ReviewerTurn, None)),
                     ..Default::default()
-                },
+                }
+            )
+            .is_err());
+        let delivery = |aid| {
+            testing::certify(
+                &store,
+                ID,
+                1,
+                Some((Some(aid), ActionKind::ReviewerTurn, None)),
             )
         };
         assert!(delivery(-1).is_err());
         assert_eq!(store.get_task(ID, 1)?.status, TaskStatus::Ready);
-        assert_eq!(store.get_run(ID)?.turns_used, 0);
-        assert!(store.read_raw_trace_events(ID)?.is_empty());
-        assert!(store.mark_delivery_acked(ID, 1, 1).is_err());
-        assert_eq!(delivery(10)?.1.unwrap().action_id, 10);
-        assert_eq!(store.read_raw_trace_events(ID)?.len(), 1);
+        assert_eq!(store.get_run(ID)?.turns_used, 1);
+        assert_eq!(store.read_raw_trace_events(ID)?, prior);
+        assert!(store.mark_delivery_acked(ID, 1, 101).is_err());
+        assert_eq!(delivery(10)?.unwrap().action_id, 10);
+        assert_eq!(store.read_raw_trace_events(ID)?.len(), prior.len() + 2);
         assert_replay(&store)
     }
 
@@ -3521,17 +3700,12 @@ mod tests {
                 "mgr",
                 None,
             )?;
-            store.receive_delivery_and_schedule(
+            testing::report(&store, ID, 1)?;
+            testing::certify(
+                &store,
                 ID,
                 1,
-                1,
-                1,
-                DeliveryOutcome::DiskVerified,
-                DeliveryOptions {
-                    rev: Some("rev"),
-                    next_action: Some((Some(1), ActionKind::ReviewerTurn, None)),
-                    ..Default::default()
-                },
+                Some((Some(1), ActionKind::ReviewerTurn, None)),
             )?;
             store.schedule_action("writer", 1, 1, ActionKind::WorkerTurn, Some(1), None)?;
             let dispatch =
@@ -3547,7 +3721,8 @@ mod tests {
                 write()?;
                 store.reconcile_action("writer", 1, 1, Some(true), 0.0)?;
                 assert!(review().unwrap_err().is::<InvariantViolationError>());
-                assert!(store.list_attempts(ID)?.is_empty());
+                assert_eq!(store.list_attempts(ID)?.len(), 1);
+                assert_eq!(store.list_attempts(ID)?[0].role, "worker");
                 store.receive_delivery_and_schedule(
                     "writer",
                     1,

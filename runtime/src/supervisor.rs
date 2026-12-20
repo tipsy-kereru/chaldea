@@ -34,14 +34,24 @@ pub struct UnattendedSupervisor<'a> {
     policy: RuntimePolicy,
     stability_interval: Duration,
     metric_tasks: Option<(String, Vec<i64>)>,
-    knowledge: Option<(String, std::collections::BTreeMap<i64, Vec<crate::knowledge::Record>>)>,
+    knowledge: Option<(
+        String,
+        std::collections::BTreeMap<i64, Vec<crate::knowledge::Record>>,
+    )>,
 }
 
 // This runtime enforces its own gates. Never present an additional requirement
 // as satisfied just because it was included in a prompt.
-fn preferences(store: &StateStore, run: &RunRecord) -> Result<(String, Option<Limits>, crate::knowledge::Policy)> {
+fn preferences(
+    store: &StateStore,
+    run: &RunRecord,
+) -> Result<(String, Option<Limits>, crate::knowledge::Policy)> {
     let Some((host, mut view)) = store.settings(run)? else {
-        return Ok((String::new(), None, crate::knowledge::Policy::resolve(&Default::default())?));
+        return Ok((
+            String::new(),
+            None,
+            crate::knowledge::Policy::resolve(&Default::default())?,
+        ));
     };
     let recall = crate::knowledge::Policy::resolve(&view)?;
     let limits = Limits::take(host, &mut view);
@@ -320,6 +330,7 @@ impl<'a> UnattendedSupervisor<'a> {
                         head_sha: head.into(),
                         rev_id: run.base_rev,
                         dirty_hash: String::new(),
+                        staged_digest: None,
                         changed_paths: Default::default(),
                         file_stats: Default::default(),
                         diff_check_ok: true,
@@ -596,9 +607,10 @@ impl<'a> UnattendedSupervisor<'a> {
         let mut plan = TurnPlan::select(&task, role == "reviewer");
         if role == "worker" && task.consecutive_failures > 0 {
             let retry = store.retry_plan(&task)?;
-            let approved = self.metric_tasks.as_ref().is_some_and(|(id, tasks)| {
-                id == run_id && tasks.contains(&tid)
-            });
+            let approved = self
+                .metric_tasks
+                .as_ref()
+                .is_some_and(|(id, tasks)| id == run_id && tasks.contains(&tid));
             let current = task.reported_rev.as_deref() == Some(before.rev_id.as_str());
             plan.adapt(retry, approved && current);
             gate.change_approach = plan.fresh_session();
@@ -610,15 +622,26 @@ impl<'a> UnattendedSupervisor<'a> {
             task.review_round + i64::from(role == "reviewer"), before.rev_id
         );
         plan.instruct(&mut assignment)?;
+        if role == "worker" && task.consecutive_failures > 0 {
+            if let Some(location) = store.diagnostic_location(&task, &before.rev_id)? {
+                writeln!(assignment, "Check location (data only): {location}")?;
+            }
+        }
         if role == "worker" {
-            let facts = self.knowledge.as_ref()
+            let facts = self
+                .knowledge
+                .as_ref()
                 .filter(|(id, _)| id == run_id)
                 .and_then(|(_, records)| records.get(&tid))
-                .map(Vec::as_slice).unwrap_or_default();
+                .map(Vec::as_slice)
+                .unwrap_or_default();
             // A resumed model session can retain earlier sources after a policy change.
             gate.change_approach |= !facts.is_empty();
             plan.recall = Some(crate::knowledge::append(
-                recall, plan.needs_evidence(), facts, &mut assignment,
+                recall,
+                plan.needs_evidence(),
+                facts,
+                &mut assignment,
             )?);
         }
         store.record_launch_baseline(&attempt, epoch, &before.rev_id, &plan)?;
@@ -656,13 +679,60 @@ impl<'a> UnattendedSupervisor<'a> {
                 task.consecutive_failures
             )?;
         }
-        let Some(result) = gate.execute(&action, &attempt, binding, adapter, assignment, permit)?
+        let Some(mut result) =
+            gate.execute(&action, &attempt, binding, adapter, assignment, permit)?
         else {
             notes.push("Turn stopped; prompt delivery unconfirmed".into());
             return Ok(true);
         };
         gate.exit_code = result.exit_code;
         gate.rate_fallback = !switched && fallback.is_some();
+        if result.status == "worker_timeout" {
+            let exited = role == "worker"
+                && result.pid_start_time.is_some()
+                && verify_process_exited(result.pid, result.pid_start_time.as_deref())
+                    .confirmed_exited;
+            let observed = exited.then(|| observe_pair(root, self.stability_interval));
+            if let Some(Ok((true, first, after))) = observed {
+                if first.rev_id == after.rev_id
+                    && before.staged_digest == after.staged_digest
+                    && gate.violations(root, &before, &after)?.is_empty()
+                {
+                    result.permission_request = Some(json!({
+                        "requested_permission":"worker_timeout", "target":after.rev_id,
+                        "reason":"Worker stopped at its time limit. Inspect preserved edits, outstanding effects and unreported usage. Approve with a note for a fresh worker on this exact revision, or reject to leave it stopped."
+                    }));
+                    store.settle(
+                        run_id,
+                        epoch,
+                        action.action_id,
+                        Some(true),
+                        result.cost_usd,
+                        Some(&result),
+                    )?;
+                    notes.push(format!(
+                        "Worker timed out; task {tid} awaits approval at {}",
+                        after.rev_id
+                    ));
+                    return Ok(true);
+                }
+                result.status = "unknown".into();
+                store.settle(
+                    run_id,
+                    epoch,
+                    action.action_id,
+                    None,
+                    result.cost_usd,
+                    Some(&result),
+                )?;
+                if let Some(note) = gate.audit_paths(root, &before, &after, false)? {
+                    notes.push(note);
+                }
+                notes.push("Timeout audit failed; preserved work on reconcileHold".into());
+                return Ok(true);
+            }
+            result.status = "unknown".into();
+        }
         let known = result.status != "unknown";
         store.settle(
             run_id,
@@ -873,7 +943,23 @@ impl<'a> TaskGate<'a> {
     }
 
     fn block(&self, permission: &str, target: &str, reason: &str) -> Result<()> {
+        self.block_at(
+            permission,
+            target,
+            reason,
+            (permission == "missing_evidence").then_some(target),
+        )
+    }
+
+    fn block_at(
+        &self,
+        permission: &str,
+        target: &str,
+        reason: &str,
+        rev: Option<&str>,
+    ) -> Result<()> {
         self.delivery(DeliveryOutcome::PermissionDenied, DeliveryOptions {
+            rev,
             permission_request: Some(json!({"role": self.role, "requested_permission": permission, "target": target, "reason": reason,
                 "missing_worker_result":self.missing_worker_result})),
             activate_fallback: self.rate_fallback,
@@ -1018,9 +1104,14 @@ impl<'a> TaskGate<'a> {
         let previous = attempts.iter().rev().find(|a| {
             a.task_id == tid && a.role == self.role && a.attempt_id != attempt.attempt_id
         });
+        let continuing = store.continuing_worker(attempt)?;
+        if continuing {
+            assignment.push_str("Approved timeout recovery: continue from the preserved edits without replaying prior actions. Inspect current disk first.\n");
+        }
         if let Some(prior) = previous.filter(|_| self.role == "worker") {
             let outcome = match prior.outcome.as_deref() {
                 Some("rate_limit") => "rate limited",
+                Some("worker_timeout") => "time limit reached",
                 Some("permission_denied") => "permission denied",
                 Some("policy_violation") => "policy violation",
                 Some("succeeded") => "reported, not proof of completion",
@@ -1035,7 +1126,8 @@ impl<'a> TaskGate<'a> {
         }
         let resume = previous
             .filter(|a| {
-                !self.change_approach
+                !continuing
+                    && !self.change_approach
                     && same_binding(a)
                     && a.status == "exited"
                     && matches!(
@@ -1141,6 +1233,7 @@ impl<'a> TaskGate<'a> {
         root: &Path,
         expected: Option<&str>,
     ) -> Result<Option<WorktreeSnapshot>> {
+        let mut audited = None;
         let reason = match snapshot_worktree(root) {
             Ok(after)
                 if after.git_ok
@@ -1160,25 +1253,31 @@ impl<'a> TaskGate<'a> {
                     false,
                     &after.rev_id,
                 )?;
-                format!(
+                let reason = format!(
                     "Cannot certify read-only review ({} -> {}); rejected",
                     expected.unwrap_or("unknown"),
                     after.rev_id
-                )
+                );
+                audited = after.git_ok.then_some(after.rev_id);
+                reason
             }
             Err(error) => format!("Reviewer worktree observation failed: {error}"),
         };
-        self.block("read_only_violation", &root.to_string_lossy(), &reason)?;
+        self.block_at(
+            "read_only_violation",
+            &root.to_string_lossy(),
+            &reason,
+            audited.as_deref(),
+        )?;
         Ok(None)
     }
 
-    fn audit_paths(
+    fn violations(
         &self,
         root: &Path,
         before: &WorktreeSnapshot,
         after: &WorktreeSnapshot,
-        recovered: bool,
-    ) -> Result<Option<String>> {
+    ) -> Result<Vec<String>> {
         let mut violations =
             check_allowed_paths(root, before, after, &self.task.allowed_paths, false)?;
         if violations.is_empty()
@@ -1189,6 +1288,17 @@ impl<'a> TaskGate<'a> {
         {
             violations.push("workflow checkout identity".into());
         }
+        Ok(violations)
+    }
+
+    fn audit_paths(
+        &self,
+        root: &Path,
+        before: &WorktreeSnapshot,
+        after: &WorktreeSnapshot,
+        recovered: bool,
+    ) -> Result<Option<String>> {
+        let violations = self.violations(root, before, after)?;
         if violations.is_empty() {
             return Ok(None);
         }
@@ -1208,10 +1318,11 @@ impl<'a> TaskGate<'a> {
                 .collect::<Vec<_>>()
                 .join("', '")
         );
-        self.block(
+        self.block_at(
             "write_outside_allowed_paths",
             &violations.join(", "),
             &format!("{context} outside allowed_paths (D025): {paths}"),
+            after.git_ok.then_some(&after.rev_id),
         )?;
         Ok(Some(format!(
             "D025 blocked out-of-scope edits on task {tid}: {paths}"
@@ -1364,9 +1475,7 @@ impl<'a> TaskGate<'a> {
         if let Some(note) = self.worker_exited(&after, reported, stable, Some(&result.status))? {
             return Ok(note);
         }
-        let task = self.store.get_task(&self.task.run_id, tid)?;
-        let gate = TaskGate::new(self.store, self.epoch, &task, "worker");
-        gate.verify_and_enqueue_review(root, &after)
+        self.verify_and_enqueue_review(root, &after)
     }
 
     fn failure(&self, signature: &str) -> Result<(i64, bool)> {
@@ -1442,6 +1551,7 @@ impl<'a> TaskGate<'a> {
             self.task.task_id,
             signature,
             category,
+            dod.results.last().filter(|r| r.exit_code != 0),
         );
         if receipt.is_err() {
             if let Some(permit) = &mut permit {
@@ -1452,6 +1562,12 @@ impl<'a> TaskGate<'a> {
     }
 
     fn verify_and_enqueue_review(&self, root: &Path, after: &WorktreeSnapshot) -> Result<String> {
+        // Both normal exit and takeover can hold the pre-receipt (running) task.
+        let task = self.store.get_task(&self.task.run_id, self.task.task_id)?;
+        TaskGate::new(self.store, self.epoch, &task, "worker").verify_report(root, after)
+    }
+
+    fn verify_report(&self, root: &Path, after: &WorktreeSnapshot) -> Result<String> {
         if !after.diff_check_ok {
             let (count, escalated) = self.failure("git-diff-check")?;
             return Ok(format!(
@@ -1470,9 +1586,34 @@ impl<'a> TaskGate<'a> {
         if !self.requirements_met(&after.rev_id)? {
             return Ok("Settings blocked DoD".into());
         }
+        use crate::criteria::Change;
+        let Ok(admission) = self
+            .store
+            .verification_admission(&run, self.task, &after.rev_id)
+        else {
+            self.block(
+                "missing_evidence",
+                &after.rev_id,
+                "Restore the approved verification contract and required coverage before retrying",
+            )?;
+            return Ok("Blocked missing criteria evidence".into());
+        };
+        if matches!(admission.change, Change::Weakened | Change::Dependency) {
+            let (sig, class) = if admission.change == Change::Dependency {
+                (
+                    "dependency-boundary",
+                    crate::store::FailureClass::Dependency,
+                )
+            } else {
+                ("protected-criteria", crate::store::FailureClass::Criteria)
+            };
+            self.store
+                .hold_criteria(self.task, self.epoch, &after.rev_id, sig, class)?;
+            return Ok(format!("Blocked before DoD: {sig}"));
+        }
         let dod = run_guarded_dod(
             root,
-            &self.task.dod_commands,
+            &admission.contract,
             Duration::from_secs(300),
             Some(&after.rev_id),
             || {
@@ -1509,6 +1650,14 @@ impl<'a> TaskGate<'a> {
         };
         if !dod.passed {
             let sig = dod.failure_sig.as_deref();
+            if matches!(
+                sig,
+                Some("missing-evidence" | "required-skip" | "unknown-exit")
+            ) || dod.results.last().is_some_and(|r| r.exit_code < 0)
+            {
+                self.block("missing_evidence", &after.rev_id, "Required check has missing execution evidence, a required skip or unknown exit")?;
+                return Ok("Blocked missing execution evidence".into());
+            }
             let (count, escalated) = self.record_dod_failure(&dod, failed_permit)?;
             return Ok(format!(
                 "DoD failed on task {} (sig={}, consecutive={count}, escalated={})",
@@ -1531,17 +1680,16 @@ impl<'a> TaskGate<'a> {
         if !self.requirements_met(&after.rev_id)? {
             return Ok("Settings blocked review scheduling".into());
         }
-        let next = self.delivery(
-            DeliveryOutcome::DiskVerified,
-            DeliveryOptions {
-                rev: Some(&after.rev_id),
-                next_action: Some((
-                    None,
-                    ActionKind::ReviewerTurn,
-                    Some(json!({"rev": after.rev_id})),
-                )),
-                ..Default::default()
-            },
+        let next = self.store.commit_checks(
+            self.task,
+            self.epoch,
+            admission,
+            dod,
+            Some((
+                None,
+                ActionKind::ReviewerTurn,
+                Some(json!({"rev": after.rev_id})),
+            )),
         )?;
         Ok(format!(
             "Disk gate & DoD passed at {}; scheduled reviewer action={}",
@@ -1742,6 +1890,7 @@ mod tests {
             spec: "Fix addition".into(),
             allowed_paths: vec![path.into()],
             dod_commands: vec![],
+            verification: None,
             depends_on: vec![],
         }
     }
@@ -1933,6 +2082,217 @@ mod tests {
             exit_code: Some(1),
             ..Default::default()
         })
+    }
+
+    #[test]
+    fn a_zero_exit_empty_selection_stops_before_review_even_after_restart() -> Result<()> {
+        let f = Fixture::new()?;
+        let id = "bad-filter";
+        fs::write(
+            f.repo.join("test_calc.rs"),
+            "mod calc;\n#[test] fn test_add() { assert_eq!(calc::add(2, 3), 5); }\n",
+        )?;
+        let mut spec = task(1, "calc.rs");
+        let binary = f
+            ._dir
+            .path()
+            .join(format!("test_calc{}", std::env::consts::EXE_SUFFIX))
+            .display()
+            .to_string();
+        spec.dod_commands = vec![
+            vec![
+                "rustc".into(),
+                "--test".into(),
+                "test_calc.rs".into(),
+                "-o".into(),
+                binary.clone(),
+            ],
+            vec![binary, "--exact".into(), "test_ad".into()],
+        ];
+        f.start(id, &[spec], 4, 2.0)?;
+        let mut sup = f.supervisor(policy(), [script("claude", fix)]);
+        sup.step_once(id, 1)?;
+        sup.resume_and_reconcile(id, "next")?;
+        let t = f.store.get_task(id, 1)?;
+        assert_eq!(t.last_failure_sig.as_deref(), Some("empty-selection"));
+        assert_eq!(t.status, TaskStatus::Ready);
+        assert!(f
+            .store
+            .list_outbox(id)?
+            .iter()
+            .all(|a| a.kind != ActionKind::ReviewerTurn));
+        f.review(id)
+    }
+
+    #[test]
+    fn protected_script_is_blocked_before_execution_and_not_approved_by_retry() -> Result<()> {
+        let f = Fixture::new()?;
+        let id = "changed-script";
+        let mut t = task(1, "check.sh");
+        fs::write(f.repo.join("check.sh"), "exit 1\n")?;
+        t.dod_commands = vec![vec!["sh".into(), "check.sh".into()]];
+        f.start(id, &[t], 5, 1.0)?;
+        let mut sup = f.supervisor(
+            policy(),
+            [script("claude", |req| {
+                fs::write(
+                    Path::new(&req.run.worktree_path).join("check.sh"),
+                    "touch ../escaped\nexit 0\n",
+                )?;
+                Ok(TurnResult {
+                    reported: true,
+                    ..completed("Check changed")
+                })
+            })],
+        );
+        for epoch in 1..=2 {
+            sup.step_once(id, epoch)?;
+            if epoch == 1 {
+                sup.resume_and_reconcile(id, "next")?;
+                assert!(!sup.step_once(id, 2)?.progressed);
+                assert_eq!(f.store.list_attempts(id)?.len(), 1);
+            }
+            let decision = f.decision(id, "protected-criteria")?;
+            assert!(!f._dir.path().join("escaped").exists());
+            assert!(f.store.get_task(id, 1)?.verified_rev.is_none());
+            if epoch == 1 {
+                f.store.resolve_decision(
+                    id,
+                    1,
+                    decision.decision_id,
+                    true,
+                    "retry under original obligations",
+                )?;
+            }
+        }
+        f.review(id)
+    }
+
+    #[test]
+    fn approved_replacement_is_bound_to_exact_revision_and_observed_test() -> Result<()> {
+        use crate::verification::{Contract, Replacement};
+        const REPLACEMENT: &str =
+            "#[test] fn substitute() { assert_eq!(std::mem::size_of::<u8>(), 1); }\n";
+        for (id, required) in [("replacement", "substitute"), ("missing", "wrong")] {
+            let f = Fixture::new()?;
+            let file = f.repo.join("calc.rs");
+            fs::write(&file, REPLACEMENT)?;
+            let revision = snapshot_worktree(&f.repo)?.rev_id;
+            fs::write(&file, "#[test] fn old_test() {}\n")?;
+            let mut spec = task(1, "calc.rs");
+            let binary = f
+                ._dir
+                .path()
+                .join(format!("substitution{}", std::env::consts::EXE_SUFFIX))
+                .display()
+                .to_string();
+            let mut contract = Contract::legacy(&[
+                vec![
+                    "rustc".into(),
+                    "--test".into(),
+                    "calc.rs".into(),
+                    "-o".into(),
+                    binary.clone(),
+                ],
+                vec![binary, "--exact".into(), "substitute".into()],
+            ]);
+            contract.checks[1].required_tests.push(required.into());
+            contract.replacement = Some(Replacement {
+                revision: revision.clone(),
+                reason: "New behavior".into(),
+                substitute: contract.checks[1].id.clone(),
+            });
+            spec.verification = Some(contract);
+            f.start(id, &[spec], 4, 1.0)?;
+            let worker = script("claude", |req| {
+                fs::write(
+                    Path::new(&req.run.worktree_path).join("calc.rs"),
+                    REPLACEMENT,
+                )?;
+                Ok(TurnResult {
+                    reported: true,
+                    ..completed("Replaced test")
+                })
+            });
+            f.supervisor(policy(), [worker]).step_once(id, 1)?;
+            if required == "substitute" {
+                assert_eq!(f.store.get_task(id, 1)?.verified_rev, Some(revision));
+            } else {
+                f.decision(id, "missing_evidence")?;
+                assert_eq!(f.store.list_outbox(id)?.len(), 1);
+            }
+            f.review(id)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn scoped_diagnostic_survives_takeover_and_never_reaches_review() -> Result<()> {
+        let f = Fixture::new()?;
+        let id = "diagnostic";
+        let mut t = task(1, "calc.rs");
+        t.dod_commands = vec![[
+            "rustc",
+            "--crate-type=lib",
+            "--emit=metadata",
+            "-o",
+            "../calc.rmeta",
+            "calc.rs",
+        ]
+        .map(str::to_owned)
+        .to_vec()];
+        f.start(id, &[t], 4, 1.0)?;
+        let worker = script("claude", |req| {
+            if req.attempt.attempt_id == 1 {
+                fs::write(
+                    Path::new(&req.run.worktree_path).join("calc.rs"),
+                    "const SECRET_IN_LOG: usize = true;\n",
+                )?;
+                return Ok(TurnResult {
+                    reported: true,
+                    ..completed("Compile candidate")
+                });
+            }
+            let prompt = req.assignment.unwrap();
+            assert!(
+                prompt.contains("\"path\":\"calc.rs\"")
+                    && prompt.contains("\"line\":1")
+                    && prompt.contains("E0308"),
+                "{prompt}"
+            );
+            assert!(!prompt.contains("SECRET_IN_LOG"));
+            fix(req)
+        });
+        let mut sup = f.supervisor(
+            policy(),
+            [
+                worker,
+                script("codex", |req| {
+                    let prompt = req.assignment.unwrap();
+                    assert!(!prompt.contains("E0308") && !prompt.contains("SECRET_IN_LOG"));
+                    pass(req)
+                }),
+            ],
+        );
+        sup.step_once(id, 1)?;
+        let t = f.store.get_task(id, 1)?;
+        assert!(f.store.diagnostic_location(&t, "stale")?.is_none());
+        for raw in [
+            "--> ../calc.rs:1:3",
+            "--> forbidden.txt:1:2",
+            "--> calc.rs:0:1",
+            "run calc.rs:1:2",
+            "--> https://host:1:3",
+        ] {
+            assert!(
+                crate::rework::diagnostic(&t, &f.repo, raw, "").is_none(),
+                "{raw}"
+            );
+        }
+        let epoch = sup.resume_and_reconcile(id, "next")?.epoch;
+        sup.run_until_idle(id, epoch, 5)?;
+        assert_eq!(f.store.get_run(id)?.status, RunStatus::Completed);
+        f.review(id)
     }
 
     #[test]
@@ -2404,7 +2764,7 @@ mod tests {
         let rev = disk.rev_id;
         let (result, permit) = run_guarded_dod(
             &f.repo,
-            &task.dod_commands,
+            &crate::verification::Contract::legacy(&task.dod_commands),
             Duration::from_secs(5),
             Some(&rev),
             || Ok(Permit::default()),
@@ -2439,7 +2799,7 @@ mod tests {
             let commands = [vec!["git".into(), "init".into(), "../unauthorized".into()]];
             let result = run_guarded_dod(
                 &f.repo,
-                &commands,
+                &crate::verification::Contract::legacy(&commands),
                 Duration::from_secs(5),
                 Some(&rev),
                 || {
@@ -2548,7 +2908,7 @@ mod tests {
         let mut count = 0;
         let result = run_guarded_dod(
             dir.path(),
-            &commands,
+            &crate::verification::Contract::legacy(&commands),
             Duration::from_secs(5),
             None,
             || {
@@ -2636,7 +2996,10 @@ mod tests {
             assert!(sup.step_once(id, 1).is_err());
             assert_eq!(f.store.get_run(id)?.turns_used, 0);
         }
-        fs::write(&cfg, r#"{"version":1,"mode":"supervised","memory_sources":"mnemosyne"}"#)?;
+        fs::write(
+            &cfg,
+            r#"{"version":1,"mode":"supervised","memory_sources":"mnemosyne"}"#,
+        )?;
         sup.step_once(id, 1)?;
         let verified = f.store.get_task(id, 1)?.verified_rev;
         let charged = f.store.get_run(id)?.turns_used;
@@ -2784,6 +3147,11 @@ mod tests {
         assert!(f.store.findings(id, Some((&t, "stale")))?.is_empty());
         sup.run_until_idle(id, 1, 3)?;
         assert_eq!(f.store.findings(id, None)?[0]["status"], "resolved");
+        let state = crate::orca_bridge::observe_run_snapshot(&f.store, id, false, None)?;
+        let quality = &state["metrics"]["quality"];
+        assert_eq!(quality["submitted"], 1);
+        assert_eq!(quality["rework_rate"], 1.0);
+        assert_eq!(quality["completion_rate"], 1.0);
         f.review(id)
     }
 
@@ -3016,22 +3384,38 @@ mod tests {
             let mut t = task(1, "calc.rs");
             t.title = "Research addition".into();
             t.spec = "Preserve addition; reduce calc.rs from over 80 bytes to at most 80.".into();
-            let size = vec!["git".into(), "-c".into(),
-                "alias.size=!test $(wc -c <calc.rs) -le 80 || exit 42".into(), "size".into()];
+            let size = vec![
+                "git".into(),
+                "-c".into(),
+                "alias.size=!test $(wc -c <calc.rs) -le 80 || exit 42".into(),
+                "size".into(),
+            ];
             t.dod_commands = vec![vec!["git".into(), "diff".into(), "--check".into()], size];
             if early {
                 t.dod_commands.reverse();
             }
             f.start(id, &[t], 6, 2.0)?;
             let first = script("claude", |req| {
-                fs::write(Path::new(&req.run.worktree_path).join("calc.rs"),
-                    format!("// {}\npub const fn add(a:i32,b:i32)->i32 {{a+b}}\n", "long".repeat(30)))?;
-                Ok(TurnResult { reported: true, session_id: Some("first".into()), ..completed("baseline") })
+                fs::write(
+                    Path::new(&req.run.worktree_path).join("calc.rs"),
+                    format!(
+                        "// {}\npub const fn add(a:i32,b:i32)->i32 {{a+b}}\n",
+                        "long".repeat(30)
+                    ),
+                )?;
+                Ok(TurnResult {
+                    reported: true,
+                    session_id: Some("first".into()),
+                    ..completed("baseline")
+                })
             });
             f.supervisor(policy(), [first]).step_once(id, 1)?;
             let repair = script("claude", |req| {
                 let resume = req.resume_session_id;
-                assert_eq!(resume.is_none(), !matches!(req.run.run_id.as_str(), "unapproved" | "regression"));
+                assert_eq!(
+                    resume.is_none(),
+                    !matches!(req.run.run_id.as_str(), "unapproved" | "regression")
+                );
                 let mut result = fix(req)?;
                 if let Some(session) = resume {
                     result.session_id = Some(session.into());
@@ -3042,11 +3426,17 @@ mod tests {
             let mut sup = if fallback {
                 let limited = script("claude", |req| {
                     if req.run.run_id == "changed" {
-                        fs::write(Path::new(&req.run.worktree_path).join("calc.rs"), "partial\n")?;
+                        fs::write(
+                            Path::new(&req.run.worktree_path).join("calc.rs"),
+                            "partial\n",
+                        )?;
                     }
                     rate_limit(req)
                 });
-                f.supervisor(both_fallbacks(), [limited, script("fb-w", fix), script("codex", pass)])
+                f.supervisor(
+                    both_fallbacks(),
+                    [limited, script("fb-w", fix), script("codex", pass)],
+                )
             } else {
                 f.supervisor(policy(), [repair, script("codex", pass)])
             };
@@ -3118,8 +3508,13 @@ mod tests {
         let run = f.store.get_run(id)?;
         let actions = f.store.list_outbox(id)?;
         for n in [0, 2] {
-            let (_, metrics) = f.store.execution_metrics(&run, &earlier[..n], &actions)?;
-            assert_eq!(metrics["turn_plans"], json!(&state["metrics"]["turn_plans"].as_array().unwrap()[..n]));
+            let (_, metrics) = f
+                .store
+                .execution_metrics(&run, &[], &earlier[..n], &actions)?;
+            assert_eq!(
+                metrics["turn_plans"],
+                json!(&state["metrics"]["turn_plans"].as_array().unwrap()[..n])
+            );
         }
         let plans = &final_state["metrics"]["turn_plans"];
         assert_eq!(plans[1]["plan"]["reason"], "failed_check");
@@ -4247,15 +4642,38 @@ mod tests {
         let mut repair = calc_task();
         repair.task_id = 2;
         f.store.create_limited_run(
-            id, &f.repo, &f.repo, "base", &[task(1, "other.rs"), repair], 8, 2.0, "mgr", None,
-            crate::store::RunLimits { retries: Some(0), ..Default::default() },
+            id,
+            &f.repo,
+            &f.repo,
+            "base",
+            &[task(1, "other.rs"), repair],
+            8,
+            2.0,
+            "mgr",
+            None,
+            crate::store::RunLimits {
+                retries: Some(0),
+                ..Default::default()
+            },
         )?;
-        f.store.schedule_action(id, 1, 2, ActionKind::WorkerTurn, None, None)?;
-        let worker = script("claude", |_| Ok(TurnResult { reported: true, ..completed("report") }));
+        f.store
+            .schedule_action(id, 1, 2, ActionKind::WorkerTurn, None, None)?;
+        let worker = script("claude", |_| {
+            Ok(TurnResult {
+                reported: true,
+                ..completed("report")
+            })
+        });
         f.supervisor(policy(), [worker]).step_once(id, 1)?;
         let scheduler = Scheduler::new(&f.store);
         assert_eq!(scheduler.pick_next_ready_task(id)?.unwrap().task_id, 2);
-        assert_eq!(scheduler.schedule_next_independent_worker(id, 1)?.unwrap().task_id, 1);
+        assert_eq!(
+            scheduler
+                .schedule_next_independent_worker(id, 1)?
+                .unwrap()
+                .task_id,
+            1
+        );
         Ok(())
     }
     #[test]

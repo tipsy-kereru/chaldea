@@ -123,6 +123,49 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_decisions_one_open_per_task
     ON decisions(run_id, task_id)
     WHERE status = 'open';
 
+CREATE TABLE IF NOT EXISTS verification_contracts (
+    run_id TEXT NOT NULL,
+    task_id INTEGER NOT NULL,
+    contract TEXT NOT NULL,
+    baseline TEXT,
+    binding TEXT NOT NULL,
+    PRIMARY KEY (run_id,task_id),
+    FOREIGN KEY (run_id,task_id) REFERENCES tasks(run_id,task_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS verification_proofs (
+    run_id TEXT NOT NULL,
+    task_id INTEGER NOT NULL,
+    attempt_id INTEGER NOT NULL,
+    revision TEXT NOT NULL,
+    binding TEXT NOT NULL,
+    replaced INTEGER NOT NULL,
+    results TEXT NOT NULL,
+    evidence_id TEXT NOT NULL,
+    PRIMARY KEY (run_id,task_id,attempt_id),
+    FOREIGN KEY (run_id,attempt_id) REFERENCES attempts(run_id,attempt_id) ON DELETE CASCADE
+);
+
+CREATE TRIGGER IF NOT EXISTS no_initial_verdict
+BEFORE INSERT ON tasks WHEN NEW.status IN ('verified','done')
+BEGIN
+    SELECT RAISE(ABORT, 'New tasks have no verification evidence');
+END;
+
+CREATE TRIGGER IF NOT EXISTS require_verification_proof
+BEFORE UPDATE OF status,reported_rev,verified_rev ON tasks
+WHEN NEW.status IN ('verified','done') AND NOT EXISTS (
+    SELECT 1 FROM verification_proofs p
+    JOIN verification_contracts c USING(run_id,task_id,binding)
+    WHERE p.run_id=NEW.run_id AND p.task_id=NEW.task_id
+      AND p.revision=NEW.reported_rev AND p.revision=NEW.verified_rev
+      AND p.attempt_id=(SELECT MAX(a.attempt_id) FROM attempts a
+          WHERE a.run_id=p.run_id AND a.task_id=p.task_id AND a.role='worker')
+)
+BEGIN
+    SELECT RAISE(ABORT, 'Missing verification proof for this candidate');
+END;
+
 CREATE TABLE IF NOT EXISTS trace_events (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     run_id TEXT NOT NULL,

@@ -20,34 +20,105 @@ impl Finding {
         }) && matches!(
             self.category.as_str(),
             "correctness" | "security" | "tests" | "scope" | "performance" | "docs"
-        ) && self.line > 0
-            && self.path.len() <= 240
-            && self.path.split('/').all(|part| {
-                !part.is_empty()
-                    && !part.ends_with('.')
-                    && !part.eq_ignore_ascii_case(".git")
-                    && part
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-            })
+        ) && safe_location(&self.path, self.line)
     }
 
     pub(crate) fn regular_file(&self, root: &std::path::Path) -> bool {
-        let path = root.join(&self.path);
-        matches!(
-            crate::disk_gate::parents_present(root, &self.path),
-            Ok(true)
-        ) && path.symlink_metadata().is_ok_and(|m| m.is_file())
-            && matches!(crate::store::is_link(&path), Ok(false))
+        regular_file(root, &self.path)
     }
 
     pub(crate) fn in_scope(&self, task: &TaskRecord) -> bool {
-        self.valid()
-            && task
-                .allowed_paths
-                .iter()
-                .any(|p| crate::disk_gate::matches_allowed(&self.path, p))
+        self.valid() && in_scope(task, &self.path)
     }
+}
+
+fn safe_location(path: &str, line: u32) -> bool {
+    line > 0
+        && path.len() <= 240
+        && path.split('/').all(|part| {
+            !part.is_empty()
+                && !part.ends_with('.')
+                && !part.eq_ignore_ascii_case(".git")
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        })
+}
+
+fn regular_file(root: &std::path::Path, relative: &str) -> bool {
+    let path = root.join(relative);
+    matches!(crate::disk_gate::parents_present(root, relative), Ok(true))
+        && path.symlink_metadata().is_ok_and(|m| m.is_file())
+        && matches!(crate::store::is_link(&path), Ok(false))
+}
+
+fn in_scope(task: &TaskRecord, path: &str) -> bool {
+    task.allowed_paths
+        .iter()
+        .any(|p| crate::disk_gate::matches_allowed(path, p))
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Diagnostic {
+    path: String,
+    line: u32,
+    rule: Option<String>,
+}
+
+impl Diagnostic {
+    pub(crate) fn allowed(&self, task: &TaskRecord, root: &std::path::Path) -> bool {
+        safe_location(&self.path, self.line)
+            && in_scope(task, &self.path)
+            && self.rule.as_deref().is_none_or(valid_code)
+            && regular_file(root, &self.path)
+    }
+}
+
+fn valid_code(s: &str) -> bool {
+    s.strip_prefix('E')
+        .or_else(|| s.strip_prefix("TS"))
+        .is_some_and(|n| n.len() == 4 && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+pub(crate) fn diagnostic(
+    task: &TaskRecord,
+    root: &std::path::Path,
+    stderr: &str,
+    stdout: &str,
+) -> Option<Diagnostic> {
+    static LOCATION: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+        r"^(?:--> )?([a-zA-Z0-9_./\\-]{1,240})(?::([0-9]{1,9}):[0-9]+(?:[: ]|$)|\(([0-9]{1,9}),[0-9]+\): error (TS[0-9]{4}):)"
+    ).unwrap()
+    });
+    let mut rule = None;
+    for s in stderr
+        .lines()
+        .chain(stdout.lines())
+        .take(2048)
+        .map(str::trim)
+    {
+        if let Some(error) = s.strip_prefix("error[") {
+            rule = error
+                .split_once("]:")
+                .map(|(code, _)| code)
+                .filter(|s| valid_code(s));
+            continue;
+        }
+        let Some(m) = LOCATION.captures(s) else {
+            continue;
+        };
+        let location = Diagnostic {
+            path: m[1].replace('\\', "/"),
+            line: m.get(2).or_else(|| m.get(3))?.as_str().parse().ok()?,
+            rule: m.get(4).map(|x| x.as_str()).or(rule).map(str::to_owned),
+        };
+        if location.allowed(task, root) {
+            return Some(location);
+        }
+    }
+    None
 }
 
 pub(crate) const BREAKS: [char; 10] = [

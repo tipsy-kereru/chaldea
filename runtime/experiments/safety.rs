@@ -115,7 +115,7 @@ pub fn restart(root: &Path, child: &str, interval: Duration) -> Result<Value> {
 
 pub fn duplicate_delivery(root: &Path) -> Result<Value> {
     const ID: &str = "exp3-dup";
-    let (store, _) = start(
+    let (store, repo) = start(
         root,
         ID,
         &[task(1, "T1", "s"), task(2, "T2", "s2")],
@@ -156,6 +156,7 @@ pub fn duplicate_delivery(root: &Path) -> Result<Value> {
     let action = schedule(2, 2)?.context("Independent task not scheduled")?;
     let (_, second) = dispatch(2, action.action_id)?;
     store.reconcile_action(ID, 2, action.action_id, Some(true), 0.0)?;
+    let rev = snapshot_worktree(&repo)?.rev_id;
     let exited = || {
         store.receive_delivery_and_schedule(
             ID,
@@ -165,7 +166,7 @@ pub fn duplicate_delivery(root: &Path) -> Result<Value> {
             DeliveryOutcome::WorkerExited,
             DeliveryOptions {
                 attempt_id: Some(second.attempt_id),
-                rev: Some("rev-new"),
+                rev: Some(&rev),
                 reported: true,
                 ..Default::default()
             },
@@ -182,13 +183,22 @@ pub fn duplicate_delivery(root: &Path) -> Result<Value> {
             2,
             DeliveryOutcome::DiskVerified,
             DeliveryOptions {
-                rev: Some("rev-new"),
+                rev: Some(&rev),
                 next_action: Some((None, ActionKind::ReviewerTurn, None)),
                 ..Default::default()
             },
         )
     };
-    ensure!(matches!(verified()?, (true, Some(_))));
+    ensure!(verified().is_err(), "External verification accepted");
+    // The next manager step verifies the real candidate without launching a model.
+    UnattendedSupervisor::new(
+        &store,
+        Default::default(),
+        Default::default(),
+        Duration::ZERO,
+    )
+    .step_once(ID, 2)?;
+    ensure!(store.get_task(ID, 2)?.status == TaskStatus::Verified);
     ensure!(
         matches!(verified()?, (false, None)),
         "Duplicate review scheduled"
@@ -211,7 +221,7 @@ pub fn duplicate_delivery(root: &Path) -> Result<Value> {
         store.get_task(ID, 2)?.pass_rev.is_none(),
         "Stale PASS was accepted"
     );
-    pass(5, "rev-new")?;
+    pass(5, &rev)?;
     store.complete_task(ID, 2, 2)?;
     ensure!(store.get_task(ID, 2)?.status == TaskStatus::Done);
     let outbox_count = store.list_outbox(ID)?.len();

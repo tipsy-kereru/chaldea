@@ -1,6 +1,10 @@
 //! Real disposable repositories, executable tests, and offline harness subprocesses.
 use anyhow::{bail, ensure, Context, Result};
-use chaldea_runtime::{models::TaskSpec, store::StateStore};
+use chaldea_runtime::{
+    models::TaskSpec,
+    store::StateStore,
+    verification::{CheckKind, Contract},
+};
 use serde_json::json;
 use std::{
     env, fs, io,
@@ -42,6 +46,7 @@ pub fn task(task_id: i64, title: &str, spec: &str) -> TaskSpec {
         spec: spec.into(),
         allowed_paths: vec!["calc.rs".into()],
         dod_commands: vec![],
+        verification: None,
         depends_on: vec![],
     }
 }
@@ -52,17 +57,26 @@ pub fn fix_task(root: &Path, task_id: i64, title: &str, spec: &str) -> TaskSpec 
         .join(format!("test_calc{}", env::consts::EXE_SUFFIX))
         .display()
         .to_string();
-    TaskSpec {
-        dod_commands: vec![
-            vec![
-                "rustc".into(),
-                "--test".into(),
-                "test_calc.rs".into(),
-                "-o".into(),
-                test_bin.clone(),
-            ],
-            vec![test_bin],
+    let commands = vec![
+        vec![
+            "rustc".into(),
+            "--test".into(),
+            "test_calc.rs".into(),
+            "-o".into(),
+            test_bin.clone(),
         ],
+        vec![test_bin, "--exact".into(), "test_add".into()],
+    ];
+    let mut verification = Contract::legacy(&commands);
+    verification.checks[0].kind = CheckKind::Build;
+    verification.checks[1].kind = CheckKind::Test;
+    verification.checks[1].minimum_executed = 1;
+    verification.checks[1]
+        .required_tests
+        .push("test_add".into());
+    TaskSpec {
+        verification: Some(verification),
+        dod_commands: commands,
         ..task(task_id, title, spec)
     }
 }
@@ -199,7 +213,7 @@ pub fn child(exe: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chaldea_runtime::disk_gate::run_dod_commands;
+    use chaldea_runtime::disk_gate::run_checks;
     use std::time::Duration;
 
     #[test]
@@ -208,14 +222,19 @@ mod tests {
         let repo = temp.path().join("worktree");
         fs::create_dir(&repo)?;
         fs::write(repo.join("test_calc.rs"), TEST)?;
-        let commands = fix_task(temp.path(), 1, "Fix", "add").dod_commands;
+        let mut contract = fix_task(temp.path(), 1, "Fix", "add").verification.unwrap();
         for (source, expected) in [(BROKEN, false), (FIXED, true)] {
             fs::write(repo.join("calc.rs"), source)?;
-            let result = run_dod_commands(&repo, &commands, Duration::from_secs(30))?;
+            let result = run_checks(&repo, &contract, Duration::from_secs(30))?;
             assert_eq!(result.results[0].exit_code, 0, "{result:?}");
             assert_eq!(result.passed, expected, "{result:?}");
             assert_eq!(fs::read_dir(&repo)?.count(), 2);
         }
+        contract.checks[1].argv[2] = "test_ad".into();
+        let typo = run_checks(&repo, &contract, Duration::from_secs(30))?;
+        assert_eq!(typo.results[1].exit_code, 0);
+        assert!(!typo.passed);
+        assert_eq!(typo.failure_sig.as_deref(), Some("empty-selection"));
         Ok(())
     }
 }

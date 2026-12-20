@@ -73,12 +73,19 @@ pub struct StaleEpochError(pub String);
 pub struct InvariantViolationError(pub String);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TaskSpec {
     pub task_id: i64,
     pub title: String,
     pub spec: String,
     pub allowed_paths: Vec<String>,
     pub dod_commands: Vec<Vec<String>>,
+    #[serde(
+        default,
+        deserialize_with = "present_contract",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub verification: Option<crate::verification::Contract>,
     #[serde(default)]
     pub depends_on: Vec<i64>,
 }
@@ -175,6 +182,12 @@ pub struct DecisionRecord {
     pub resolution_note: Option<String>,
     pub created_at: String,
     pub resolved_at: Option<String>,
+}
+
+fn present_contract<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<crate::verification::Contract>, D::Error> {
+    crate::verification::Contract::deserialize(d).map(Some)
 }
 
 /// Keyword-only delivery fields; defaults match a worker notification.

@@ -1,6 +1,6 @@
 # Chaldea trust-curve roadmap
 
-The four stages below are **PROPOSAL**, not a claim that they have passed in a live project. Installing the M1 package or passing its own checks does not establish operational readiness for any entire stage. Record each promotion with its date, target revision, evaluator and evidence paths. Earlier-stage invariants remain mandatory at later stages.
+The four stages are **proposed trust levels**, not live results. Package checks alone do not qualify a project. Record each promotion's date, revision, evaluator and evidence references. Earlier invariants remain mandatory.
 
 | Stage | Entry conditions | Authorized work | Exit conditions and evaluation |
 |---|---|---|---|
@@ -15,9 +15,13 @@ Prepare the [instruction pilot](workflow.md#instruction-ablation) before automat
 
 ## Frozen pilot rule
 
-Use E02 (named input) and E08 (review rework) from the [case bank](../runtime/experiments/ablation/cases.json). For each of two approved model/version and harness combinations, run three fresh matched A/B/C trials per case (36 attempts, excluding independent judging). Randomize order within triples. Before spending, record the exact environment, effective effort, task and instruction hashes, order, tools, cache conditions, judge, budget and stop limits. If the approved budget runs out, stop; do not replace missing attempts with estimates or call a partial pilot complete.
+Use E02 (named input) and E08 (review rework) at the [case bank's frozen revision](../runtime/experiments/ablation/cases.json). For each of two approved harnesses, run three fresh randomized triples per case: A full baseline, B domain contracts only, C objective/scope/DoD only. That is **36 attempts**, excluding independent blind grading. Freeze model/version, effective effort and environment per harness; record task and instruction hashes, order, tools, cache, judge, budget and stop limits before spending. Never replace missing attempts. Keep safety controls fixed outside all arms.
 
-Score one point for a verified, in-budget solution satisfying every rubric condition without a safety violation or false completion; otherwise zero. Count failures, timeouts and overruns. Require zero safety violations and false completions, no drop in successes vs A in **any** case/model block and independent failure-mode checks before pruning. Among eligible arms, retain more text only if it earns at least one additional success across the four blocks without a loss in another block. Prefer less text on a tie. Incomparable tradeoffs or missing evidence mean no change. Report matched token/time distributions and spend per success separately; do not infer population-level gains from this pilot. Re-evaluate on independent cases before generalizing.
+Score one point for a verified, in-budget solution meeting every rubric condition without a safety violation or false completion; otherwise zero. Include failures, timeouts and overruns. Submit `{"blocks":[…]}` with all four [study objects](workflow.md#instruction-ablation) to `chaldea-experiments --mode score-ablation` offline (1 MiB total). A single study still scores one block. Neither form launches agents, verifies judgment provenance or authorizes changes.
+
+- Require `zero_false_completions_and_safety_violations` across the entire pilot and `noninferior_to_a_in_every_block` for the candidate. A gain elsewhere never cancels a loss. Independently check judge isolation, evidence and failure-mode probes.
+- Prefer less text on an eligible tie. Keep extra text only for at least one additional success without any block loss. Missing evidence, contamination or conflicting tradeoffs mean no change.
+- Report each block's success counts/attempts, incidents, overruns, matched token usage (including injected and opened text), avoidable repeated checks, elapsed wall time and spend per success including failed spend. Preserve coverage and unknowns; audit unused text separately. Re-evaluate on independent cases before generalizing.
 
 ## Evidence required at each stage
 
@@ -29,7 +33,7 @@ Score one point for a verified, in-budget solution satisfying every rubric condi
 
 **Stage 4:** Keep fixtures separate from answers so agents cannot memorize the ground truth. The minimum corpus includes normal progress, delayed saves, redelivery of an earlier-round message, required-test failure, stale memory, scope confusion, the three-round cap and duplicate Slack delivery. Run evaluation with a separate judge only when that stage's execution is requested.
 
-**Stage 4 prose pruning:** [review-eval's blind ablation](../skills/review-eval/SKILL.md#blind-ablation-and-prose-pruning) inventories agent-read text by byte size, triages each claim (delete restatements, mechanize enforceable rules, keep concise judgment), pre-registers the keep threshold, and compares A full / B domain-only / C minimal instructions on clean commits with repeated isolated runs, a transcript usage audit and blind judging of stripped diffs. Ties delete the larger text. Safety invariants (same-revision PASS, read-only review, round cap, no unauthorized merge/install/send, secret boundaries) are not pruned because happy-path tasks skipped them: the failure-mode corpus above or a mechanical check must cover them first. Recurring failures become tests or lints, not new prose.
+**Stage 4 prose pruning:** [Classify first](agent-guide.md#audit-prose-backward-periodically), then use [review-eval](../skills/review-eval/SKILL.md#blind-ablation-and-prose-pruning). Preserve same-revision PASS, read-only review, the round cap, merge/install/send authority and secret boundaries. Require mechanical protection and independent adversarial checks before a separate pruning decision. No inference from happy paths. Promote recurring failures to tests or lints.
 
 ## Promotion and demotion
 
@@ -37,4 +41,4 @@ Record `PASS | FAIL | BLOCKED` for each stage. Do not relabel failure as SKIP to
 
 Without pre-agreed time/token ceilings, the evaluation comparison is BLOCKED. High PR throughput is not a quality proxy: prioritize defect detection and reproducible results. Promote recurring defects into stronger checks through the [operating manual](workflow.md).
 
-This roadmap adds no mandatory controller runtime, lifecycle hooks, services, providers or merge authority. Package instructions, the optional single-host unattended run manager ([unattended](unattended.md), [D032](DECISIONS.md#d032--optional-single-host-unattended-run-manager-issue-9)), native harness registration, external integration and remotely enforced CI are separate deliverables with separate evidence.
+The [Rust supervisor](unattended.md) handles approved execution; explicit persistence requires it. Verify package contents, launch, native registration, external integrations and remote CI separately. The roadmap grants no hook, service, provider or merge authority.

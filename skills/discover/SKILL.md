@@ -1,7 +1,7 @@
 ---
 name: discover
 description: "Interview the user before planning: challenge the problem, demand, constraints, and completion criteria one question at a time, compare approaches, and produce an approved discovery brief for plan without implementing anything."
-metadata: {"version": "0.39.0"}
+metadata: {"version": "0.40.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -54,7 +54,7 @@ Select only the questions the current stage needs. Ask product questions first, 
 | P5 Observation | What surprised you while watching someone use it or the workaround? | A first-hand observation, not a demo walkthrough. |
 | P6 Durability | Why does this become more necessary over time, and what would make it obsolete? | A specific thesis, not market growth statistics. For internal work: does it survive losing its sponsor? |
 
-In build mode, replace P1–P6 with generative prompts: the most compelling version, who you would show it to, the fastest path to something usable, the closest existing thing and the difference, and the ten-times version. Ask them one at a time, and propose an unexpected direction before narrowing.
+In build mode replace P1–P6: most compelling version, audience, fastest usable path, nearest alternative and difference, then a 10x possibility. Ask one at a time; propose an unexpected direction before narrowing. Exploration is not MVP scope: choose the smallest useful outcome with yes/no checks.
 
 **Technical questions.** Ask these in both modes unless already answered.
 

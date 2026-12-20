@@ -42,7 +42,17 @@ def parsePayload (j : Json) : Except String DeliveryPayload := do
     return .workerExited (← j.getObjValAs? Nat "attempt") (← j.getObjValAs? Nat "rev")
       (← j.getObjValAs? Bool "reported")
   | "diskVerified" =>
+    let a ← match ← j.getObjVal? "approval" with
+      | .null => pure none
+      | obj => do
+        checkRuntimeKeys obj ["from", "rev"]
+        pure (some (← parseActor (← obj.getObjValAs? String "from"), ← obj.getObjValAs? Nat "rev"))
     return .diskVerified (← j.getObjValAs? Nat "rev")
+      ⟨← j.getObjValAs? Nat "resultRev", ← j.getObjValAs? Nat "attempt",
+       ← j.getObjValAs? (List Nat) "required", ← j.getObjValAs? (List Nat) "observed",
+       ← j.getObjValAs? Bool "green", ← j.getObjValAs? Nat "minimum",
+       ← j.getObjValAs? Nat "executed", ← j.getObjValAs? Bool "unchanged", a,
+       ← j.getObjValAs? Bool "reason", ← j.getObjValAs? Bool "substitute"⟩
   | "reviewerPass" =>
     return .reviewerPass (← j.getObjValAs? Nat "rev")
   | "permissionDenied" =>
@@ -53,7 +63,9 @@ def parsePayload (j : Json) : Except String DeliveryPayload := do
 
 def payloadKeys : String → List String
   | "workerExited" => ["attempt", "rev", "reported"]
-  | "diskVerified" | "reviewerPass" => ["rev"]
+  | "diskVerified" => ["rev", "resultRev", "attempt", "required", "observed", "green",
+      "minimum", "executed", "unchanged", "approval", "reason", "substitute"]
+  | "reviewerPass" => ["rev"]
   | "permissionDenied" | "rateLimited" => ["attempt"]
   | _ => []
 
@@ -167,8 +179,13 @@ def replayRuntime (taskIds : List TaskId) (budget : Nat) (events : List TraceEve
   let (_, st, d) := events.foldl (init := (0, St.init taskIds budget, (none : Option RuntimeDivergence)))
     fun (i, s, d) te =>
       let s' := step s te.actor te.ev
+      let badProof := match te.ev with
+        | .receiveDelivery _ did tid (.diskVerified rev e) _ =>
+          !s.processedIds.contains did && (te.actor != .manager || !e.valid rev ||
+            s'.tasks == s.tasks || (findTask s'.tasks tid).bind TaskRec.verifiedRev != some rev)
+        | _ => false
       let rejected : Option RuntimeDivergence :=
-        if te.actor = .manager ∧ te.ev.isStrictAction ∧ s' = s then
+        if badProof = true ∨ (te.actor = .manager ∧ te.ev.isStrictAction ∧ s' = s) then
           some ⟨i, s!"{te.ev.name} applied", s!"{te.ev.name} rejected in {s.runStatus.name}"⟩
         else none
       let contradicted : Option RuntimeDivergence := te.claim.bind fun c =>

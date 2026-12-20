@@ -7,7 +7,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 pub const START: &str = "<!-- chaldea:start -->";
@@ -138,6 +138,26 @@ fn required(path: &Path) -> Result<Vec<u8>> {
     read_file(path)?
         .filter(|bytes| !bytes.iter().all(u8::is_ascii_whitespace))
         .with_context(|| format!("Missing or empty required package file: {}", path.display()))
+}
+
+fn plan_notice(package: &Path, path: PathBuf, files: &mut Vec<Change>) -> Result<()> {
+    let notice = required(&package.join("LICENSE"))?;
+    if let Some(old) = read_file(&path)? {
+        ensure!(
+            old == notice,
+            "Preserving a conflicting license notice: {}",
+            path.display()
+        );
+    } else {
+        files.push(Change {
+            path,
+            old: None,
+            new: Some(notice),
+            install_mode: None,
+            retired_parent: None,
+        });
+    }
+    Ok(())
 }
 
 fn catalog(package: &Path) -> Result<Value> {
@@ -337,6 +357,11 @@ pub fn plan_runtime(
     };
     #[cfg(not(unix))]
     let (install_mode, mode_drift) = (None, false);
+    plan_notice(
+        &options.package,
+        root.join("chaldea-runtime.LICENSE"),
+        files,
+    )?;
     if binary_changed || mode_drift {
         files.push(Change {
             path,
@@ -472,7 +497,8 @@ pub fn plan_files(options: &Options) -> Result<Vec<Change>> {
     let name_set = names.iter().copied().collect();
     let sources = package.join("skills");
     let mut files = Vec::with_capacity(COUNT);
-    let mut source_paths = Vec::with_capacity(COUNT + 1);
+    let mut source_paths = Vec::with_capacity(COUNT + 2);
+    source_paths.push(package.join("LICENSE"));
     for &name in &names {
         let path = sources.join(name).join("SKILL.md");
         let bytes = required(&path)?;
@@ -540,6 +566,13 @@ pub fn plan_files(options: &Options) -> Result<Vec<Change>> {
         &snippet,
     )?;
     let mut drift = Vec::new();
+    let notice = root.join("chal-run/LICENSE");
+    ensure!(
+        !same_path(&notice, &agents) && !is_source(&notice),
+        "A source/AGENTS path cannot be an install destination: {}",
+        notice.display()
+    );
+    plan_notice(package, notice, &mut drift)?;
     let mut add = |path, old, new| {
         if old != new {
             drift.push(Change {

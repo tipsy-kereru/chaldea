@@ -48,7 +48,10 @@ fn opt_in_checks_and_installs_the_pair_once_under_both_locks() {
     );
     assert_eq!(read(&binary), BINARY);
     assert_eq!(text(&marker), receipt(&VERSION, BINARY));
-    assert_eq!(children(&dir).len(), 2);
+    assert_eq!(
+        read(dir.join("chaldea-runtime.LICENSE")),
+        read(pkg.join("LICENSE"))
+    );
     let after = f.snapshot();
     f.invoke(&pkg, &check, 0, false);
     assert!(f.invoke(&pkg, &args, 0, false).0.starts_with("UNCHANGED:"));
@@ -65,6 +68,20 @@ fn opt_in_checks_and_installs_the_pair_once_under_both_locks() {
         assert_eq!(mode(&binary).mode() & 0o7777, 0o755);
         assert!(backups(&marker).is_empty());
     }
+}
+
+#[test]
+fn runtime_notice_is_checked_independently_of_a_valid_receipt() {
+    let (f, pkg, dir) = setup();
+    let args = ["--runtime-dir", s(&dir)];
+    let path = dir.join("chaldea-runtime.LICENSE");
+    f.invoke(&pkg, &args, 0, false);
+    unlink(&path);
+    let check = [args[0], args[1], "--check"];
+    assert!(f.invoke(&pkg, &check, 1, false).0.contains(s(&path)));
+    assert!(!path.exists());
+    write(&path, "user license");
+    f.refused(&pkg, &args);
 }
 
 #[test]
@@ -203,6 +220,8 @@ fn owned_upgrade_backs_up_both_files_and_receipt_failure_restores_old_mode() {
             assert_eq!(mode(&binary), prior_mode);
             assert_eq!(text(&marker), proof);
             assert!(!f.agents.exists() && !f.skill.exists());
+            assert!(!dir.join("chaldea-runtime.LICENSE").exists());
+            assert!(!f.skills.join("chal-run/LICENSE").exists());
         } else {
             assert_eq!(read(&binary), BINARY);
             assert_eq!(text(&marker), receipt(&VERSION, BINARY));
