@@ -3,6 +3,7 @@
 ## 0.44.0 - 2026-12-22
 
 - Register the approved global installation for automatic discovery during project setup. Compare verified shared versions with local skills without changing existing pins or redirecting registered workflows.
+- Keep private files owned by the current Windows user even when an elevated installer defaults to the Administrators group.
 
 ## 0.43.0 - 2026-12-21
 

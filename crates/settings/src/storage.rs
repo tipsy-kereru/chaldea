@@ -433,7 +433,13 @@ use windows::{checked_len, private};
 mod windows {
     use super::*;
     use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
-    use windows_sys::Win32::Foundation::{LocalFree, HANDLE};
+    use std::ptr::null_mut;
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertStringSecurityDescriptorToSecurityDescriptorA, GetSecurityInfo, SetSecurityInfo,
+        SDDL_REVISION_1, SE_FILE_OBJECT,
+    };
+    use windows_sys::Win32::Security::*;
     use windows_sys::Win32::Storage::FileSystem::*;
 
     fn info(file: &File) -> io::Result<BY_HANDLE_FILE_INFORMATION> {
@@ -509,46 +515,51 @@ mod windows {
             File::options()
                 .create_new(true)
                 .write(true)
-                .access_mode(FILE_GENERIC_WRITE | FILE_READ_ATTRIBUTES | WRITE_DAC)
+                .access_mode(FILE_GENERIC_WRITE | FILE_READ_ATTRIBUTES | WRITE_DAC | WRITE_OWNER)
                 .share_mode(0)
                 .open(path)
         }
     }
 
-    // Accept only the protected, single OWNER RIGHTS grant made by private().
-    // Checking the descriptor on the opened file also binds it to the bytes read.
-    pub(super) fn require_private(file: &File) -> Result<()> {
+    // TokenUser includes a pointer into its own buffer, so keep it in the caller.
+    fn current_user(user: &mut [usize; 32]) -> io::Result<&TOKEN_USER> {
         use std::os::windows::io::{FromRawHandle, OwnedHandle};
-        use std::ptr::null_mut;
-        use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
-        use windows_sys::Win32::Security::*;
         use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
         let mut raw = null_mut();
         // SAFETY: token is an owned output handle, wrapped immediately on success.
         let token = unsafe {
             if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut raw) == 0 {
-                return Err(io::Error::last_os_error().into());
+                return Err(io::Error::last_os_error());
             }
             OwnedHandle::from_raw_handle(raw)
         };
-        // Pointer-aligned space for TOKEN_USER and a maximum-sized SID.
-        let mut user = [0usize; 32];
         let mut size = 0;
-        let (mut owner, mut acl, mut descriptor) = (null_mut(), null_mut(), null_mut());
-        // SAFETY: buffers and handles remain live; Windows validates the descriptor.
-        // All borrowed security pointers expire at LocalFree.
+        // SAFETY: pointer-aligned space for TOKEN_USER and a maximum-sized SID.
         unsafe {
             if GetTokenInformation(
                 token.as_raw_handle(),
                 TokenUser,
                 user.as_mut_ptr().cast(),
-                std::mem::size_of_val(&user) as u32,
+                std::mem::size_of_val(user) as u32,
                 &mut size,
             ) == 0
             {
-                return Err(io::Error::last_os_error().into());
+                return Err(io::Error::last_os_error());
             }
+            Ok(&*user.as_ptr().cast::<TOKEN_USER>())
+        }
+    }
+
+    // Accept only the protected, single OWNER RIGHTS grant made by private().
+    // Checking the descriptor on the opened file also binds it to the bytes read.
+    pub(super) fn require_private(file: &File) -> Result<()> {
+        let mut buffer = [0usize; 32];
+        let user = current_user(&mut buffer)?;
+        let (mut owner, mut acl, mut descriptor) = (null_mut(), null_mut(), null_mut());
+        // SAFETY: buffers and handles remain live; Windows validates the descriptor.
+        // All borrowed security pointers expire at LocalFree.
+        unsafe {
             let error = GetSecurityInfo(
                 file.as_raw_handle(),
                 SE_FILE_OBJECT,
@@ -565,7 +576,7 @@ mod windows {
             let mut ace = null_mut();
             let (mut control, mut revision) = (0, 0);
             let private = !owner.is_null()
-                && EqualSid(owner, (*user.as_ptr().cast::<TOKEN_USER>()).User.Sid) != 0
+                && EqualSid(owner, user.User.Sid) != 0
                 && GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) != 0
                 && control & SE_DACL_PROTECTED != 0
                 && !acl.is_null() && (*acl).AceCount == 1
@@ -584,19 +595,7 @@ mod windows {
     }
 
     pub(super) fn private(file: &File) -> io::Result<()> {
-        use std::ptr::null_mut;
-        #[link(name = "advapi32")]
-        extern "system" {
-            fn ConvertStringSecurityDescriptorToSecurityDescriptorA(
-                text: *const u8,
-                revision: u32,
-                descriptor: *mut HANDLE,
-                size: *mut u32,
-            ) -> i32;
-            fn SetKernelObjectSecurity(file: HANDLE, flags: u32, descriptor: HANDLE) -> i32;
-        }
         const FILE_PERSISTENT_ACLS: u32 = 8;
-        const PROTECTED_DACL: u32 = 0x8000_0004;
         let mut flags = 0;
         // SAFETY: the file and flags stay live; all other outputs are optional.
         if unsafe {
@@ -617,23 +616,47 @@ mod windows {
         if flags & FILE_PERSISTENT_ACLS == 0 {
             return Err(io::Error::other("settings require persistent ACLs"));
         }
-        // Protected DACL: full access for the owner only, before writing any bytes.
-        let mut descriptor = null_mut();
-        // SAFETY: NUL-terminated SDDL; the descriptor is released after SetKernelObjectSecurity.
+        // Elevated tokens can default to Administrators. Set the user and protected
+        // OWNER RIGHTS grant together on the exclusive handle before writing bytes.
+        let mut buffer = [0usize; 32];
+        let user = current_user(&mut buffer)?;
+        let (mut descriptor, mut acl) = (null_mut(), null_mut());
+        let (mut present, mut defaulted) = (0, 0);
+        // SAFETY: the SID and the ACL borrowed from the descriptor outlive SetSecurityInfo.
         unsafe {
             if ConvertStringSecurityDescriptorToSecurityDescriptorA(
                 c"D:P(A;;FA;;;OW)".as_ptr().cast(),
-                1,
+                SDDL_REVISION_1,
                 &mut descriptor,
                 null_mut(),
             ) == 0
             {
                 return Err(io::Error::last_os_error());
             }
-            let ok = SetKernelObjectSecurity(file.as_raw_handle(), PROTECTED_DACL, descriptor);
-            let error = (ok == 0).then(io::Error::last_os_error);
+            let ok = GetSecurityDescriptorDacl(descriptor, &mut present, &mut acl, &mut defaulted);
+            let result = if ok == 0 {
+                Err(io::Error::last_os_error())
+            } else if present == 0 || acl.is_null() {
+                Err(io::Error::other("missing private DACL"))
+            } else {
+                let error = SetSecurityInfo(
+                    file.as_raw_handle(),
+                    SE_FILE_OBJECT,
+                    OWNER_SECURITY_INFORMATION
+                        | DACL_SECURITY_INFORMATION
+                        | PROTECTED_DACL_SECURITY_INFORMATION,
+                    user.User.Sid,
+                    null_mut(),
+                    acl,
+                    null_mut(),
+                );
+                match error {
+                    0 => Ok(()),
+                    code => Err(io::Error::from_raw_os_error(code as i32)),
+                }
+            };
             LocalFree(descriptor);
-            error.map_or(Ok(()), Err)
+            result
         }
     }
 
@@ -739,12 +762,19 @@ mod tests {
         let mut saved = backups(&root);
         saved.sort();
         assert_eq!(saved, [b"second".as_slice(), b"unrelated", original]);
-        #[cfg(unix)]
         for entry in fs::read_dir(root).unwrap() {
-            use std::os::unix::fs::PermissionsExt;
             let entry = entry.unwrap();
-            if entry.file_name() != "config.json.bak-existing" {
+            if entry.file_name() == "config.json.bak-existing" {
+                continue;
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
                 assert_eq!(entry.metadata().unwrap().permissions().mode() & 0o077, 0);
+            }
+            #[cfg(windows)]
+            if entry.file_name() != "config.json.lock" {
+                windows::require_private(&File::open(entry.path()).unwrap()).unwrap();
             }
         }
     }
