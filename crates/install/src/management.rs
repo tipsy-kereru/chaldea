@@ -1,6 +1,7 @@
 //! Interactive choices are made here, never by the transaction or an installer check.
 mod project;
 
+use crate::distribution::discovery;
 use crate::fsops::{absolute, inspect, read_file, same_path};
 use crate::{distribution, package, Change, Options, LOCKS};
 use anyhow::{bail, ensure, Context, Result};
@@ -102,6 +103,7 @@ fn cli(name: &str) -> Command {
         })
         .no_binary_name(true)
         .arg(path_arg("home").help("Trusted private Chaldea root outside the checkout"))
+         .arg(flag("no-register").requires_all(["global","home"]).help("Keep this explicit global installation isolated from user discovery"))
         .arg(path_arg("from").help("Approved extracted package or built source (no download)"))
         .arg(flag("global").conflicts_with_all(["project","projects","use","pin","to","skills-dir","target","harness","skip-version","until-init"]))
         .arg(path_arg("project").num_args(0..=1).default_missing_value(".").conflicts_with("projects"))
@@ -141,9 +143,9 @@ fn path(args: &ArgMatches, name: &str) -> Result<Option<PathBuf>> {
         .transpose()
 }
 
-fn private_root(args: &ArgMatches) -> Result<PathBuf> {
+fn selected_home(args: &ArgMatches) -> Result<Option<PathBuf>> {
     if let Some(dir) = path(args, "home")? {
-        return Ok(dir);
+        return Ok(Some(dir));
     }
     let exe = std::env::current_exe()?;
     if exe.file_stem().is_some_and(|n| n == "chaldea") {
@@ -155,18 +157,12 @@ fn private_root(args: &ArgMatches) -> Result<PathBuf> {
                 .and_then(|s| s.strip_prefix(r"\\?\"))
                 .filter(|s| Path::new(s).is_absolute())
             {
-                return absolute(Path::new(drive));
+                return absolute(Path::new(drive)).map(Some);
             }
-            return absolute(home);
+            return absolute(home).map(Some);
         }
     }
-    #[cfg(windows)]
-    let dir =
-        PathBuf::from(std::env::var_os("LOCALAPPDATA").context("Specify --home")?).join("Chaldea");
-    #[cfg(not(windows))]
-    let dir = crate::fsops::home()?.join(".local/share/chaldea");
-    ensure!(dir.is_absolute(), "Invalid Chaldea root; specify --home");
-    absolute(&dir)
+    Ok(None)
 }
 
 fn source_root(args: &ArgMatches, packaged: Option<OsString>) -> Result<Option<PathBuf>> {
@@ -195,6 +191,7 @@ struct Request<'a> {
     command: &'a str,
     args: ArgMatches,
     root: PathBuf,
+    discovered: bool,
     source: Option<PathBuf>,
     versions: Vec<String>,
     interactive: bool,
@@ -218,13 +215,18 @@ impl Request<'_> {
         let source = self.source.as_deref().context(
             "Supply --from with the verified package or use its install.sh; no automatic downloads",
         )?;
+        let registration =
+            discovery::Registration::plan(&self.root, source, self.args.get_flag("no-register"))?;
         if self.args.get_flag("json") {
             let mut preview = Vec::new();
-            let status = distribution::publish(&self.root, source, true, &mut preview)?;
+            let status = distribution::publish(&self.root, source, true, &mut preview)?
+                .max(u8::from(registration.is_some()));
             writeln!(
                 out,
                 "{}",
-                json!({"home":self.root,"package":source,"version":env!("CARGO_PKG_VERSION"),"changes":String::from_utf8(preview)?,"exit":status})
+                json!({"home":self.root,"package":source,"version":CLI_VERSION,
+                     "register_home":registration.as_ref().map(|r| &r.path),
+                     "changes":String::from_utf8(preview)?,"exit":status})
             )?;
             return Ok(status);
         }
@@ -235,14 +237,32 @@ impl Request<'_> {
             source,
             self.root
         )?;
+        if let Some(plan) = &registration {
+            writeln!(
+                out,
+                "MISSING: register this home for discovery at {:?}.",
+                plan.path
+            )?;
+        }
+        let mut approved = false;
         let status = distribution::publish_approved(&self.root, source, out, |out, contents| {
             writeln!(
                 out,
                 "MISSING: {contents}; publish this release and its management CLI."
             )?;
-            self.confirm(out)
+            approved = self.confirm(out)?;
+            Ok(approved)
         })?;
         if status == 0 {
+            if let Some(plan) = registration {
+                // An unchanged release does not invoke the publication prompt.
+                if !approved && !self.confirm(out)? {
+                    return Ok(1);
+                }
+                plan.publish(&self.root).context(
+                    "Package installed but home registration failed; review and retry with --home",
+                )?;
+            }
             writeln!(
                 out,
                 "Review registered projects with update --projects --check. None selected."
@@ -378,7 +398,13 @@ pub(super) fn run(
                 ensure!(handoff::valid_version(v), "Invalid --{key}; expected X.Y.Z");
             }
         }
-        let root = private_root(&args)?;
+        let (root, discovered) = if let Some(root) = selected_home(&args)? {
+            (root, false)
+        } else if let Some(root) = discovery::lookup()? {
+            (root, true)
+        } else {
+            (discovery::default_home()?, false)
+        };
         let source = source_root(&args, packaged)?;
         let interactive = !structured
             && !args.get_flag("check")
@@ -389,14 +415,26 @@ pub(super) fn run(
             command,
             args,
             root,
+            discovered,
             source,
             versions: Vec::new(),
             interactive,
         };
+        if discovered || !global {
+            req.versions = distribution::versions(&req.root)?;
+        }
+        if discovered {
+            let latest = req.versions.last().with_context(|| {
+                format!(
+                    "Registered home {:?} is missing its packages; verify --home",
+                    req.root
+                )
+            })?;
+            distribution::verify(&req.root, latest)?;
+        }
         if global {
             return req.global(out);
         }
-        req.versions = distribution::versions(&req.root)?;
         for lock in LOCKS {
             ensure!(
                 inspect(&req.root.join(lock))?.is_none(),

@@ -1,7 +1,7 @@
 ---
 name: persistent
 description: "Request persistent execution through chal:run, inspect status, stop or recover the same Rust workflow."
-metadata: {"version": "0.43.0"}
+metadata: {"version": "0.44.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 

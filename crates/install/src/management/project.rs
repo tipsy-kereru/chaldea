@@ -1,5 +1,5 @@
 use super::*;
-use crate::fsops::contains_directory;
+use crate::fsops::{contains_directory, same_directory};
 use crate::package::{compare_versions, refuse_downgrade};
 
 const MODE: &str = "Chaldea installation: ";
@@ -124,7 +124,89 @@ fn local_key(root: &Path) -> Result<PathBuf> {
     bail!("Local skill root has no existing parent")
 }
 
-fn bound(home: &Path, project: &Path) -> Result<Option<PathBuf>> {
+// Keep the exact spelling already rendered for this project. Only the private
+// registry can supply an alias; never open a path from a checkout to compare it.
+fn selection_home<'a>(home: &'a Path, previous: Option<&'a Record>) -> Result<&'a Path> {
+    let Some(old) = previous.filter(|old| old.mode == Mode::Global) else {
+        return Ok(home);
+    };
+    let prior = old
+        .root
+        .ancestors()
+        .nth(3)
+        .context("Invalid registered global root")?;
+    if prior == home {
+        return Ok(home);
+    }
+    ensure!(
+        old.root == prior.join("packages").join(&old.version).join("portable")
+            && same_home_alias(home, prior)?,
+        "Registered global root differs from the selected home"
+    );
+    Ok(prior)
+}
+
+// Let the volume decide case and normalization. Check one name at a time
+// under an already matched parent, not an arbitrary path from the registry.
+fn same_home_alias(home: &Path, prior: &Path) -> Result<bool> {
+    handoff::validate_local_path(prior)?;
+    #[cfg(windows)]
+    {
+        fn drive(path: &Path) -> Option<u8> {
+            use std::path::{Component, Prefix};
+            let Component::Prefix(prefix) = path.components().next()? else {
+                return None;
+            };
+            match prefix.kind() {
+                Prefix::Disk(d) | Prefix::VerbatimDisk(d) => Some(d.to_ascii_uppercase()),
+                _ => None,
+            }
+        }
+        if drive(home) != drive(prior) {
+            return Ok(false);
+        }
+    }
+    let current: Vec<_> = home.ancestors().collect();
+    let recorded: Vec<_> = prior.ancestors().collect();
+    if current.len() != recorded.len() {
+        return Ok(false);
+    }
+    for (a, b) in current.into_iter().zip(recorded).rev() {
+        if !same_directory(a, b)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn bound(home: &Path, project: &Path, local: Option<&Path>) -> Result<Option<PathBuf>> {
+    // A new managed home must not hide a pre-discovery selection or standalone engine.
+    if let Ok(default) = discovery::default_home() {
+        if !same_directory(home, &default)? && inspect(&default)?.is_some() {
+            ensure!(
+                !contains_directory(&default, project)? && !contains_directory(project, &default)?,
+                "Keep the default Chaldea home separate from the project"
+            );
+            if let Some(engine) = registered_engine(&default, project)? {
+                return Ok(Some(engine));
+            }
+            let (registry, _) = Registry::read(&default)?;
+            if !registry.chaldea_projects_v1.is_empty() {
+                let key = local.map(local_key).transpose()?;
+                ensure!(
+                     registry.find(project).is_none()
+                         && !registry.chaldea_projects_v1.iter().any(|r| {
+                             r.mode == Mode::Local && key.as_ref().is_some_and(|p| same_path(p, &r.root))
+                         }),
+                     "Existing selection in {default:?}; use its --home and reconcile before switching"
+                 );
+            }
+        }
+    }
+    registered_engine(home, project)
+}
+
+fn registered_engine(home: &Path, project: &Path) -> Result<Option<PathBuf>> {
     if inspect(home)?.is_none() {
         return Ok(None);
     }
@@ -204,7 +286,7 @@ impl Selection {
         distribution::check_home(root)?;
         let project = &options.project;
         ensure!(
-            bound(root, project)?.is_none(),
+            bound(root, project, options.skills.as_deref())?.is_none(),
             "Registered workflow: reconcile before changing the project"
         );
         if options.package.starts_with(root) {
@@ -320,9 +402,13 @@ impl Request<'_> {
             !contains_directory(&self.root, project)? && !contains_directory(project, &self.root)?,
             "Keep the private Chaldea home separate from the project"
         );
+        if self.discovered {
+            discovery::outside(project)?;
+        }
         let mut declaration = Declaration::read(project)?;
         let (registry, _) = Registry::read(&self.root)?;
         let previous = registry.find(project);
+        let home = selection_home(&self.root, previous)?;
         if self.args.get_flag("projects") {
             ensure!(
                 previous.is_some(),
@@ -389,7 +475,7 @@ impl Request<'_> {
                 .version
                 .as_deref()
                 .context("Missing global version")?;
-            let actual = self.root.join("packages").join(version).join("portable");
+            let actual = home.join("packages").join(version).join("portable");
             ensure!(
                 declaration
                     .root
@@ -398,7 +484,7 @@ impl Request<'_> {
                 "Global root mismatch: check --home and the selected installation"
             );
             active_version = if self.versions.iter().any(|v| v == version) {
-                skill_count = distribution::verify(&self.root, version)?;
+                skill_count = distribution::verify(home, version)?;
                 Some(version)
             } else {
                 skill_count = 0;
@@ -476,7 +562,7 @@ impl Request<'_> {
             })
         };
         let postponed = deferred(recommended);
-        let registration = bound(&self.root, project)?;
+        let registration = bound(&self.root, project, Some(&local))?;
         let blocked = declaration.registered || registration.is_some();
         let mut report = json!({
             "project":project, "mode":current_mode, "installed_version":active_version,
@@ -485,7 +571,7 @@ impl Request<'_> {
             "cli_version":CLI_VERSION,"root_version":global,"skill_count":skill_count,
             "loaded_version":null, "pinned":declaration.pinned, "deferred":postponed,
             "recommendation":recommended,"reason":reason,"registered_engine":registration,
-            "harness":harness,"home":self.root,"local_root":local,
+             "harness":harness,"home":self.root,"home_discovered":self.discovered,"local_root":local,
             "scope":"this project only","remote_version":null,
             "skip_version":previous.and_then(|r| r.skip_version.as_deref()),
             "until_init":previous.is_some_and(|r| r.until_init)
@@ -508,6 +594,9 @@ impl Request<'_> {
             }
         }
         if !structured {
+            if self.discovered && !doctor {
+                writeln!(out, "Verified registered home: {:?}.", self.root)?;
+            }
             let location = match current_mode {
                 Some(Mode::Local) => "local",
                 Some(Mode::Global) => "global",
@@ -710,11 +799,11 @@ impl Request<'_> {
             .as_ref()
             .filter(|_| mode == Mode::Local && source_version.as_deref() == Some(selected));
         let package = if shared {
-            self.root.join("packages").join(selected)
+            home.join("packages").join(selected)
         } else if let Some(source) = local_source {
             source.clone()
         } else if preference_only {
-            self.root.join("packages").join(global.unwrap())
+            home.join("packages").join(global.unwrap())
         } else {
             return finish(out,structured,report,1,"Selected release unavailable locally. Supply its verified package or install it globally; no fallback");
         };
@@ -770,7 +859,7 @@ impl Request<'_> {
             home: (global.is_some()
                 || self.args.contains_id("home")
                 || !registry.chaldea_projects_v1.is_empty())
-            .then(|| self.root.clone()),
+            .then(|| home.to_owned()),
             local_source: local_source
                 .filter(|source| shared && !doctor && !preference_only && *source != &package)
                 .cloned(),

@@ -9,7 +9,10 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-pub use crate::storage::{open_regular, read as read_receipt};
+pub use crate::storage::{
+    create_private_receipt, open_regular, read as read_receipt, read_private_receipt,
+    validate_path as validate_local_path,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]

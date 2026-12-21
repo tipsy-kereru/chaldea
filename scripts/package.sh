@@ -58,6 +58,12 @@ cp "target/release/chaldea-install$suffix" "target/release/chaldea-runtime$suffi
     cmp "unpack/$name/skills/respond/LICENSE" "local skills/chal-respond/LICENSE"
     [[ $("local runtime/chaldea-runtime$suffix" --version) == "chaldea-runtime $version" ]]
     mkdir "shared project"
+    (umask 077; mkdir "test profile")
+    export HOME="$PWD/test profile"
+    if [[ -n "$suffix" ]]; then
+        USERPROFILE=$(cygpath -aw "$HOME")
+        export USERPROFILE LOCALAPPDATA="$USERPROFILE"
+    fi
     private="$PWD/private home"
     global=(install --global --home "$private")
     if bash "$launcher" "${global[@]}" --check; then exit 1; else [[ $? == 1 ]]; fi
@@ -70,6 +76,7 @@ cp "target/release/chaldea-install$suffix" "target/release/chaldea-runtime$suffi
     "$cli" "${shared[@]}" --yes
     "$cli" "${shared[@]}" --check
     "$cli" doctor --project "$PWD/shared project" --json
+    bash "$launcher" doctor --project "$PWD/shared project" --json
     [[ ! -e "shared project/.agents/skills" ]]
     cmp "unpack/LICENSE" "$private/packages/$version/portable/chal-run/LICENSE"
     for archive in *.tar.gz; do

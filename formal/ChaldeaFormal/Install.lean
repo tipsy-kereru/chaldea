@@ -193,4 +193,29 @@ example : admitEngine true (some 2) 2 true = true := by decide
 example : admitEngine true none 2 false = false := by decide
 example : admitEngine false none 2 false = true := by decide
 
+-- A caller-selected home or an installed launcher wins. A broken receipt
+-- cannot silently send a new selection to the platform default.
+def discoverHome (selected registered : Option Nat) (verified : Bool) (fallback : Nat) :
+    Option Nat :=
+  match selected, registered with
+  | some h, _ => some h
+  | none, some h => if verified then some h else none
+  | none, none => some fallback
+
+theorem invalid_registration_holds (h d : Nat) :
+    discoverHome none (some h) false d = none := rfl
+
+theorem selected_home_wins (h d : Nat) (r : Option Nat) (v : Bool) :
+    discoverHome (some h) r v d = some h := rfl
+
+def registerHome (current : Option Nat) (h : Nat) (approved published : Bool) : Option Nat :=
+  if current.isNone && approved && published then some h else current
+
+theorem registration_requires_publication (r : Option Nat) (h : Nat) (a p : Bool)
+    (changed : registerHome r h a p ≠ r) :
+    r = none ∧ a = true ∧ p = true := by
+  cases r <;> simp [registerHome] at * <;> grind
+
+example : discoverHome none (registerHome none 2 true true) true 1 = some 2 := by decide
+
 end Chaldea.Install

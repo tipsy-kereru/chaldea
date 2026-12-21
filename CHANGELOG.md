@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.44.0 - 2026-12-22
+
+- Register the approved global installation for automatic discovery during project setup. Compare verified shared versions with local skills without changing existing pins or redirecting registered workflows.
+
 ## 0.43.0 - 2026-12-21
 
 - Exercise Save and Reopen across two disposable Windows browser windows with local visual checks and continuous focus observation.

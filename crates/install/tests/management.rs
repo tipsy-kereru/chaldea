@@ -36,6 +36,22 @@ impl Fixture {
         path
     }
 
+    fn locator(&self) -> PathBuf {
+        self.root.join(if cfg!(windows) {
+            "chaldea-home.json"
+        } else {
+            ".chaldea-home.json"
+        })
+    }
+
+    fn default_home(&self) -> PathBuf {
+        self.root.join(if cfg!(windows) {
+            "Chaldea"
+        } else {
+            ".local/share/chaldea"
+        })
+    }
+
     fn portable(&self) -> PathBuf {
         self.home.join("packages").join(version()).join("portable")
     }
@@ -46,6 +62,7 @@ impl Fixture {
             .env_remove("CHALDEA_PACKAGE_ROOT")
             .env("HOME", &self.root)
             .env("USERPROFILE", &self.root)
+            .env("LOCALAPPDATA", &self.root)
             .stdin(Stdio::piped());
         cmd
     }
@@ -222,6 +239,442 @@ fn global_install_and_pinned_init_require_approval_and_are_idempotent() {
     run(init().arg("--check"), 0);
     run(init().arg("--yes"), 0);
     assert_eq!(snapshot(&f.root), selected);
+}
+
+#[test]
+fn verified_installer_discovers_a_custom_home_and_preserves_project_choice() {
+    let f = Fixture::new();
+    let p = f.project("new project");
+    let init = || {
+        let mut cmd = f.source();
+        cmd.arg("init").arg("--project").arg(&p);
+        cmd
+    };
+    run(f.cli("install").args(["--global", "--yes"]), 0);
+    let before = snapshot(&f.root);
+    let report: Value = serde_json::from_slice(&run(init().arg("--json"), 1)).unwrap();
+    assert_eq!(report["home"], json!(f.home));
+    assert_eq!(report["home_discovered"], true);
+    assert_eq!(report["recommendation"], "global");
+    assert_eq!(report["skills_root"], json!(f.portable()));
+    let portable: Value =
+        serde_json::from_slice(&run(init().args(["--harness", "portable", "--json"]), 1)).unwrap();
+    assert_eq!(portable["recommendation"], "local");
+    run(f.source().args(["update", "--global", "--check"]), 0);
+    assert_eq!(snapshot(&f.root), before);
+
+    run(init().args(["--pin", version(), "--yes"]), 0);
+    assert!(!p.join(".agents/skills").exists());
+    let selected = snapshot(&f.root);
+    let status: Value = serde_json::from_slice(&run(
+        f.source()
+            .arg("doctor")
+            .arg("--project")
+            .arg(&p)
+            .arg("--json"),
+        0,
+    ))
+    .unwrap();
+    assert_eq!(status["compatibility"], "pinned");
+    assert_eq!(status["skills_root"], json!(f.portable()));
+    run(init().arg("--check"), 0);
+    assert_eq!(snapshot(&f.root), selected);
+}
+
+#[test]
+fn adoption_needs_approval_and_registration_never_clobbers_another_home() {
+    let f = Fixture::new();
+    run(
+        f.cli("install")
+            .args(["--global", "--no-register", "--yes"]),
+        0,
+    );
+    assert!(!f.locator().exists());
+    let before = snapshot(&f.root);
+    let preview: Value =
+        serde_json::from_slice(&run(f.cli("update").args(["--global", "--json"]), 1)).unwrap();
+    assert_eq!(preview["register_home"], json!(f.locator()));
+    run(f.cli("update").args(["--global", "--check"]), 1);
+    without_approval(f.cli("update").arg("--global"));
+    assert_eq!(snapshot(&f.root), before);
+
+    run(f.cli("update").args(["--global", "--yes"]), 0);
+    let registered = snapshot(&f.root);
+    run(
+        f.source()
+            .args(["install", "--global", "--home"])
+            .arg(f.root.join("other"))
+            .arg("--yes"),
+        2,
+    );
+    assert_eq!(snapshot(&f.root), registered);
+    let p = f.project("held");
+    let bin = f.default_home().join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    fs::write(
+        chaldea_settings::handoff::binding_path(&bin, &p).unwrap(),
+        b"unresolved registration",
+    )
+    .unwrap();
+    let before = snapshot(&f.root);
+    run(
+        f.source().args(["init", "--project"]).arg(&p).arg("--yes"),
+        2,
+    );
+    assert_eq!(snapshot(&f.root), before);
+}
+
+#[test]
+fn unsafe_or_stale_registration_never_falls_back_or_overrides_an_explicit_choice() {
+    let f = Fixture::new();
+    let project = f.project("untouched");
+    run(f.cli("install").args(["--global", "--yes"]), 0);
+    let launcher = f
+        .home
+        .join(format!("bin/chaldea{}", std::env::consts::EXE_SUFFIX));
+    let path = f.locator();
+    let valid = fs::read(&path).unwrap();
+    let held = || {
+        let before = snapshot(&f.root);
+        let report: Value = serde_json::from_slice(&run(
+            f.source()
+                .args(["doctor", "--project"])
+                .arg(&project)
+                .arg("--json"),
+            2,
+        ))
+        .unwrap();
+        assert_eq!(report["recommendation"], "hold");
+        run(
+            f.source()
+                .args(["init", "--project"])
+                .arg(&project)
+                .args(["--use", "local", "--yes"]),
+            2,
+        );
+        assert_eq!(snapshot(&f.root), before);
+    };
+    for value in [
+        json!({"chaldea_home_v1":"relative"}),
+        json!({"chaldea_home_v1": f.root.join("absent")}),
+        json!({"chaldea_home_v1": f.home, "command":"ignored"}),
+        json!([f.home]),
+    ] {
+        fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+        held();
+    }
+    fs::write(&path, vec![b' '; 65537]).unwrap();
+    held();
+    f.doctor(&project, 1);
+    run(
+        f.command(&launcher)
+            .args(["doctor", "--project"])
+            .arg(&project)
+            .arg("--json"),
+        1,
+    );
+    fs::write(&path, valid).unwrap();
+    let link = f.root.join("linked");
+    fs::hard_link(&path, &link).unwrap();
+    held();
+    fs::remove_file(link).unwrap();
+    fs::write(launcher, "modified").unwrap();
+    held();
+}
+
+#[test]
+fn discovery_rejects_a_registration_with_additional_access() {
+    let f = Fixture::new();
+    let project = f.project("private");
+    run(f.cli("install").args(["--global", "--yes"]), 0);
+    let locator = f.locator();
+    #[cfg(windows)]
+    {
+        // Grant only SYSTEM extra access, never another interactive user.
+        let result = Command::new("icacls")
+            .arg(&locator)
+            .args(["/grant", "*S-1-5-18:W"])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&locator, fs::Permissions::from_mode(0o620)).unwrap();
+    }
+    let before = snapshot(&f.root);
+    let report: Value = serde_json::from_slice(&run(
+        f.source()
+            .args(["init", "--project"])
+            .arg(&project)
+            .arg("--json"),
+        2,
+    ))
+    .unwrap();
+    assert!(
+        report["error"]
+            .as_str()
+            .unwrap()
+            .contains("private user-owned receipt"),
+        "{report}"
+    );
+    run(
+        f.source()
+            .args(["init", "--project"])
+            .arg(&project)
+            .arg("--yes"),
+        2,
+    );
+    assert_eq!(snapshot(&f.root), before);
+}
+
+#[test]
+fn discovered_home_cannot_turn_an_old_private_release_into_a_project() {
+    let f = Fixture::new();
+    let old = f.default_home();
+    run(
+        f.source()
+            .args(["install", "--global", "--no-register", "--home"])
+            .arg(&old)
+            .arg("--yes"),
+        0,
+    );
+    run(f.cli("install").args(["--global", "--yes"]), 0);
+    let release = old.join("packages").join(version());
+    let before = snapshot(&f.root);
+    run(
+        f.source()
+            .args(["init", "--project"])
+            .arg(&release)
+            .arg("--yes"),
+        2,
+    );
+    assert_eq!(snapshot(&f.root), before);
+    run(
+        f.source()
+            .args(["install", "--global", "--no-register", "--home"])
+            .arg(&old)
+            .arg("--check"),
+        0,
+    );
+}
+
+#[test]
+fn the_default_home_is_not_a_conflicting_alias_of_itself() {
+    let f = Fixture::new();
+    let project = f.project("alias");
+    let default = f.default_home();
+    fs::create_dir_all(&default).unwrap();
+    let alias = default.with_file_name("CHALDEA");
+    let root = if alias.exists() { &alias } else { &default };
+    run(
+        f.source()
+            .args(["install", "--global", "--home"])
+            .arg(root)
+            .arg("--yes"),
+        0,
+    );
+    run(
+        f.source()
+            .args(["init", "--project"])
+            .arg(&project)
+            .arg("--yes"),
+        0,
+    );
+    let before = snapshot(&f.root);
+    run(
+        f.source()
+            .args(["install", "--global", "--home"])
+            .arg(&default)
+            .arg("--check"),
+        0,
+    );
+    run(
+        f.source()
+            .args(["init", "--project"])
+            .arg(&project)
+            .arg("--check"),
+        0,
+    );
+    assert_eq!(snapshot(&f.root), before);
+}
+
+#[test]
+fn global_publication_cannot_occupy_the_reserved_locator_or_its_descendants() {
+    let f = Fixture::new();
+    let path = f.locator();
+    let alias = path.with_file_name(path.file_name().unwrap().to_ascii_uppercase());
+    let before = snapshot(&f.root);
+    for root in [&path, &alias, &alias.join("nested")] {
+        for flags in [&["--check"][..], &["--yes"], &["--no-register", "--yes"]] {
+            run(
+                f.source()
+                    .args(["install", "--global", "--home"])
+                    .arg(root)
+                    .args(flags),
+                2,
+            );
+            assert_eq!(snapshot(&f.root), before);
+        }
+    }
+}
+
+#[test]
+fn alias_adoption_preserves_the_original_pinned_selection_across_entry_points() {
+    let f = Fixture::new();
+    check_pinned_adoption(&f, f.default_home(), "CHALDEA");
+}
+
+#[test]
+fn unicode_alias_adoption_keeps_the_original_pinned_selection() {
+    let f = Fixture::new();
+    check_pinned_adoption(&f, f.root.join("Café"), "CAFÉ");
+}
+
+#[test]
+fn sharp_s_alias_adoption_follows_the_volume_case_rules() {
+    let f = Fixture::new();
+    check_pinned_adoption(&f, f.root.join("Straße"), "STRAẞE");
+}
+
+fn check_pinned_adoption(f: &Fixture, home: PathBuf, alternate: &str) {
+    let project = f.project("pinned before discovery");
+    run(
+        f.source()
+            .args(["install", "--global", "--no-register", "--home"])
+            .arg(&home)
+            .arg("--yes"),
+        0,
+    );
+    run(
+        f.source()
+            .args(["init", "--home"])
+            .arg(&home)
+            .arg("--project")
+            .arg(&project)
+            .args(["--use", "global", "--pin", version(), "--yes"]),
+        0,
+    );
+    let pinned = snapshot(&project);
+    let registry = fs::read(home.join("projects.json")).unwrap();
+    let alias = home.with_file_name(alternate);
+    let adopted = if alias.exists() {
+        &alias
+    } else {
+        // A case-sensitive volume must not let a copied registration redirect a pin.
+        fs::create_dir(&alias).unwrap();
+        fs::write(alias.join("projects.json"), &registry).unwrap();
+        let before = snapshot(&f.root);
+        let report: Value = serde_json::from_slice(&run(
+            f.source()
+                .args(["doctor", "--home"])
+                .arg(&alias)
+                .arg("--project")
+                .arg(&project)
+                .arg("--json"),
+            2,
+        ))
+        .unwrap();
+        assert!(
+            report["error"]
+                .as_str()
+                .unwrap()
+                .contains("Registered global root differs"),
+            "{report}"
+        );
+        assert_eq!(snapshot(&f.root), before);
+        &home
+    };
+    run(
+        f.source()
+            .args(["install", "--global", "--home"])
+            .arg(adopted)
+            .arg("--yes"),
+        0,
+    );
+    assert_eq!(snapshot(&project), pinned);
+    assert_eq!(fs::read(home.join("projects.json")).unwrap(), registry);
+    let bin = home.join(format!("bin/chaldea{}", std::env::consts::EXE_SUFFIX));
+    let before = snapshot(&f.root);
+    for mut cmd in [f.source(), f.command(&bin)] {
+        let report: Value = serde_json::from_slice(&run(
+            cmd.args(["doctor", "--project"])
+                .arg(&project)
+                .arg("--json"),
+            0,
+        ))
+        .unwrap();
+        assert_eq!(report["compatibility"], "pinned");
+        assert_eq!(report["changes"], json!([]));
+    }
+    run(
+        f.source()
+            .args(["init", "--project"])
+            .arg(&project)
+            .arg("--check"),
+        0,
+    );
+    run(
+        f.command(&bin)
+            .args(["init", "--project"])
+            .arg(&project)
+            .arg("--check"),
+        0,
+    );
+    assert_eq!(snapshot(&f.root), before);
+    assert_eq!(fs::read(home.join("projects.json")).unwrap(), registry);
+}
+
+#[test]
+fn a_unicode_spelling_match_cannot_redirect_a_pin_to_a_different_directory() {
+    let f = Fixture::new();
+    check_pinned_adoption(&f, f.root.join("Straße"), "STRASSE");
+}
+
+#[cfg(windows)]
+#[test]
+fn installed_launcher_keeps_a_verbatim_drive_selection() {
+    let f = Fixture::new();
+    let project = f.project("verbatim");
+    fs::create_dir(&f.home).unwrap();
+    let verbatim = f.home.canonicalize().unwrap();
+    assert!(verbatim.to_string_lossy().starts_with(r"\\?\"));
+    run(
+        f.source()
+            .args(["install", "--global", "--home"])
+            .arg(&verbatim)
+            .arg("--yes"),
+        0,
+    );
+    run(
+        f.source()
+            .args(["init", "--project"])
+            .arg(&project)
+            .args(["--pin", version(), "--yes"]),
+        0,
+    );
+    let before = snapshot(&f.root);
+    let bin = f.home.join("bin/chaldea.exe");
+    run(
+        f.command(&bin)
+            .args(["doctor", "--project"])
+            .arg(&project)
+            .arg("--json"),
+        0,
+    );
+    run(
+        f.command(&bin)
+            .args(["init", "--project"])
+            .arg(&project)
+            .arg("--check"),
+        0,
+    );
+    run(
+        f.cli("init").arg("--project").arg(&project).arg("--check"),
+        0,
+    );
+    assert_eq!(snapshot(&f.root), before);
 }
 
 #[test]
@@ -483,6 +936,18 @@ fn legacy_preferences_survive_batch_updates_and_require_explicit_override() {
         assert_eq!(status["installed_version"], "0.1.0");
         assert_eq!(status["pinned"], name == "pin");
         assert_eq!(status["deferred"], name != "pin");
+        if name == "pin" {
+            let discovered: Value = serde_json::from_slice(&run(
+                f.source().args(["init", "--project"]).arg(&p).arg("--json"),
+                0,
+            ))
+            .unwrap();
+            assert_eq!(discovered["local_version"], "0.1.0");
+            assert_eq!(discovered["global_versions"], json!([version()]));
+            assert_eq!(discovered["recommendation"], "local");
+            assert_eq!(discovered["target_version"], "0.1.0");
+            assert_eq!(snapshot(&p), old);
+        }
         run(
             f.cli("update")
                 .args(["--projects", "--select"])
@@ -591,10 +1056,7 @@ fn temporarily_unavailable_releases_do_not_erase_a_local_skip() {
 #[test]
 fn default_home_still_checks_registered_root_ownership() {
     let f = Fixture::new();
-    #[cfg(windows)]
-    let home = f.root.join("Chaldea");
-    #[cfg(not(windows))]
-    let home = f.root.join(".local/share/chaldea");
+    let home = f.default_home();
     let parent = f.project("parent");
     let child = parent.join("child");
     fs::create_dir(&child).unwrap();
@@ -625,6 +1087,16 @@ fn default_home_still_checks_registered_root_ownership() {
         }
     }
     assert_eq!(snapshot(&f.root), before);
+    run(f.cli("install").args(["--global", "--yes"]), 0);
+    let registered = snapshot(&f.root);
+    run(
+        f.source()
+            .args(["init", "--project"])
+            .arg(parent.join("child"))
+            .args(["--use", "local", "--yes"]),
+        2,
+    );
+    assert_eq!(snapshot(&f.root), registered);
 }
 
 #[test]

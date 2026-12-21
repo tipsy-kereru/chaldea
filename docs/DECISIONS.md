@@ -379,3 +379,8 @@ Decisions D001–D011 describe the authority and interfaces at the time of each 
 - M10–M11 share [recovery evidence](../formal/ChaldeaFormal/Watch.lean). Release ordinary reservations on confirmed completion. A crashed supervisor does not prove a child exited. Require operator confirmation, an exclusive lease, exact ownership and no outstanding work before reclaiming a single abandoned slot. Recovery advice cannot authorize dispatch.
 - M12 extends [settings floors](../formal/ChaldeaFormal/Settings.lean). Preview is advisory; actual admission rechecks capacity. M13 compares local [observed outcomes](unattended.md) and recommends only matched evaluation, never automatic spending or a verification-token quota.
 - M14 retains immutable global versions and project-specific approval. Validate historical package contents before trusting them. Neither a new skill inventory nor a newer management CLI authorizes replacing project files or redirecting an active workflow.
+
+## D044 — Discover the approved global home without searching projects
+
+- M17 registers one user-private location after approved publication. An explicit root or installed launcher takes priority. Only an absent locator permits the platform fallback; invalid evidence or conflicting ownership holds. Discovery verifies content, not provenance or execution authority.
+- Preserve D041 selection rules, including older default-home registrations. No PATH edit, project scan, implicit migration or workflow restart. Isolated global installations can opt out of registration.

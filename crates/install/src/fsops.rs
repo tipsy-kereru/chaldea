@@ -138,6 +138,11 @@ fn directory_id(path: &Path) -> Result<(u64, u64)> {
     ))
 }
 
+pub fn same_directory(a: &Path, b: &Path) -> Result<bool> {
+    Ok(a == b
+        || (inspect(a)?.is_some() && inspect(b)?.is_some() && directory_id(a)? == directory_id(b)?))
+}
+
 // Compare physical ancestors, including aliases on case-insensitive filesystems.
 // An absent skill root can still be a descendant of an existing package.
 pub fn contains_directory(root: &Path, child: &Path) -> Result<bool> {

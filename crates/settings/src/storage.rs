@@ -18,6 +18,41 @@ pub fn read(path: &Path) -> Result<Option<Vec<u8>>> {
     dir.read(name)
 }
 
+/// Only a single publisher may claim a missing user locator. No lock file,
+/// backup, or replacement: simultaneous publishers must not redirect it.
+pub fn create_private_receipt(path: &Path, bytes: &[u8]) -> Result<()> {
+    ensure!(bytes.len() <= LIMIT, "receipt exceeds 64 KiB");
+    let (parent, name) = split(path)?;
+    let dir = Directory::pin(parent)?;
+    let staged = dir.stage(bytes)?;
+    #[cfg(windows)]
+    windows::require_private(&dir.open(staged.path.file_name().unwrap().to_str().unwrap())?)?;
+    staged.publish(name, false)
+}
+
+pub fn read_private_receipt(path: &Path) -> Result<Option<Vec<u8>>> {
+    let (parent, name) = split(path)?;
+    let Some(dir) = optional(Directory::pin(parent))? else {
+        return Ok(None);
+    };
+    let Some(file) = optional(dir.open(name))? else {
+        return Ok(None);
+    };
+    #[cfg(windows)]
+    windows::require_private(&file)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let info = file.metadata()?;
+        // SAFETY: geteuid has no preconditions.
+        ensure!(
+            info.uid() == unsafe { libc::geteuid() } && info.mode() & 0o077 == 0,
+            "expected a private user-owned receipt"
+        );
+    }
+    read_bounded(file).map(Some)
+}
+
 /// Hold shared locks through the last layer read. A read-only client must
 /// not create a missing directory or Windows lock file. Cooperating writers
 /// never remove either marker, so a final absence check also catches ABA.
@@ -145,7 +180,7 @@ fn optional<T>(result: io::Result<T>) -> io::Result<Option<T>> {
     }
 }
 
-fn validate_path(path: &Path) -> Result<()> {
+pub fn validate_path(path: &Path) -> Result<()> {
     ensure!(path.is_absolute(), "settings path must be absolute");
     for component in path.components() {
         match component {
@@ -222,17 +257,18 @@ struct Staged<'a> {
     published: bool,
 }
 
+fn read_bounded(file: File) -> Result<Vec<u8>> {
+    let len = checked_len(&file)?;
+    ensure!(len <= LIMIT as u64, "settings exceed 64 KiB");
+    let mut bytes = Vec::with_capacity(len as usize);
+    file.take(LIMIT as u64 + 1).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= LIMIT, "settings exceed 64 KiB");
+    Ok(bytes)
+}
+
 impl Directory<'_> {
     fn read(&self, name: &str) -> Result<Option<Vec<u8>>> {
-        let Some(file) = optional(self.open(name))? else {
-            return Ok(None);
-        };
-        let len = checked_len(&file)?;
-        ensure!(len <= LIMIT as u64, "settings exceed 64 KiB");
-        let mut bytes = Vec::with_capacity(len as usize);
-        file.take(LIMIT as u64 + 1).read_to_end(&mut bytes)?;
-        ensure!(bytes.len() <= LIMIT, "settings exceed 64 KiB");
-        Ok(Some(bytes))
+        optional(self.open(name))?.map(read_bounded).transpose()
     }
 
     fn stage(&self, bytes: &[u8]) -> Result<Staged<'_>> {
@@ -477,6 +513,74 @@ mod windows {
                 .share_mode(0)
                 .open(path)
         }
+    }
+
+    // Accept only the protected, single OWNER RIGHTS grant made by private().
+    // Checking the descriptor on the opened file also binds it to the bytes read.
+    pub(super) fn require_private(file: &File) -> Result<()> {
+        use std::os::windows::io::{FromRawHandle, OwnedHandle};
+        use std::ptr::null_mut;
+        use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
+        use windows_sys::Win32::Security::*;
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+        let mut raw = null_mut();
+        // SAFETY: token is an owned output handle, wrapped immediately on success.
+        let token = unsafe {
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut raw) == 0 {
+                return Err(io::Error::last_os_error().into());
+            }
+            OwnedHandle::from_raw_handle(raw)
+        };
+        // Pointer-aligned space for TOKEN_USER and a maximum-sized SID.
+        let mut user = [0usize; 32];
+        let mut size = 0;
+        let (mut owner, mut acl, mut descriptor) = (null_mut(), null_mut(), null_mut());
+        // SAFETY: buffers and handles remain live; Windows validates the descriptor.
+        // All borrowed security pointers expire at LocalFree.
+        unsafe {
+            if GetTokenInformation(
+                token.as_raw_handle(),
+                TokenUser,
+                user.as_mut_ptr().cast(),
+                std::mem::size_of_val(&user) as u32,
+                &mut size,
+            ) == 0
+            {
+                return Err(io::Error::last_os_error().into());
+            }
+            let error = GetSecurityInfo(
+                file.as_raw_handle(),
+                SE_FILE_OBJECT,
+                OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                &mut owner,
+                null_mut(),
+                &mut acl,
+                null_mut(),
+                &mut descriptor,
+            );
+            if error != 0 {
+                return Err(io::Error::from_raw_os_error(error as i32).into());
+            }
+            let mut ace = null_mut();
+            let (mut control, mut revision) = (0, 0);
+            let private = !owner.is_null()
+                && EqualSid(owner, (*user.as_ptr().cast::<TOKEN_USER>()).User.Sid) != 0
+                && GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) != 0
+                && control & SE_DACL_PROTECTED != 0
+                && !acl.is_null() && (*acl).AceCount == 1
+                && GetAce(acl, 0, &mut ace) != 0
+                && (*ace.cast::<ACE_HEADER>()).AceType == 0 // ACCESS_ALLOWED_ACE_TYPE
+                && (*ace.cast::<ACE_HEADER>()).AceFlags == 0
+                && (*ace.cast::<ACCESS_ALLOWED_ACE>()).Mask == FILE_ALL_ACCESS
+                && IsWellKnownSid(
+                    std::ptr::addr_of_mut!((*ace.cast::<ACCESS_ALLOWED_ACE>()).SidStart).cast(),
+                    WinCreatorOwnerRightsSid,
+                ) != 0;
+            LocalFree(descriptor);
+            ensure!(private, "expected a private user-owned receipt");
+        }
+        Ok(())
     }
 
     pub(super) fn private(file: &File) -> io::Result<()> {

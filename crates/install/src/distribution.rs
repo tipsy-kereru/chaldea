@@ -1,6 +1,8 @@
 //! A release is published once. Its private origin binds the canonical assets,
 //! portable rendering, optional engine and launcher; it is not a trust anchor
 //! for an unauthenticated download. No project selection lives here.
+pub(super) mod discovery;
+
 use crate::fsops::{contains_directory, inspect, update_if_unchanged, PinnedDir};
 use crate::package::{self, RECEIPT, RUNTIME};
 use crate::{Options, LOCKS};
