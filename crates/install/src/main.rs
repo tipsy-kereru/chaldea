@@ -631,7 +631,16 @@ fn run(
     {
         let command = command.to_owned();
         args.next();
-        return management::run(&command, args, out, err);
+        // The installed launcher must not adopt a caller's checkout or package environment.
+        let packaged = if std::env::current_exe()?
+            .file_stem()
+            .is_some_and(|s| s == "chaldea-install")
+        {
+            std::env::var_os("CHALDEA_PACKAGE_ROOT")
+        } else {
+            None
+        };
+        return management::run(&command, args, packaged, out, err);
     }
     if std::env::current_exe()?
         .file_stem()

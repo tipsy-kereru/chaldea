@@ -291,6 +291,106 @@ fn supervised_worker_progress_checkpoint_and_fresh_continuation() -> Result<()> 
 }
 
 #[test]
+fn omp_second_probe_can_revoke_capacity_before_worker_or_reviewer_spawn() -> Result<()> {
+    use crate::store::{testing, StateStore};
+    use crate::supervisor::UnattendedSupervisor;
+
+    let dir = tempdir()?;
+    let binary = compile_fixture(dir.path());
+    let host = tempdir()?;
+    let global = tempdir()?;
+    for role in ["worker", "reviewer"] {
+        let root = dir.path().join(role);
+        fs::create_dir(&root)?;
+        testing::init_repo(&root)?;
+        fs::write(root.join("help"), super::super::preflight::tests::HELP)?;
+        fs::write(
+            root.join(".git/late-floor.json"),
+            r#"{"version":1,"min_cpu_threads":65535}"#,
+        )?;
+        let state = tempdir()?;
+        let store = StateStore::new(state.path(), &[&root])?;
+        let spec = crate::models::TaskSpec {
+            task_id: 1,
+            title: "Fix".into(),
+            spec: "Fix add".into(),
+            allowed_paths: vec!["calc.rs".into()],
+            dod_commands: vec![],
+            verification: None,
+            depends_on: vec![],
+        };
+        let turns = if role == "worker" { 1 } else { 2 };
+        store.create_run(
+            role,
+            &root,
+            &root,
+            &crate::disk_gate::snapshot_worktree(&root)?.rev_id,
+            &[spec],
+            turns,
+            1.0,
+            "mgr",
+            Some((global.path(), host.path())),
+        )?;
+        if role == "reviewer" {
+            testing::report(&store, role, 1)?;
+            testing::certify(
+                &store,
+                role,
+                1,
+                Some((None, ActionKind::ReviewerTurn, None)),
+            )?;
+        }
+        let worker = RoleBinding {
+            harness: "omp".into(),
+            model: "provider/model".into(),
+            effort: "high".into(),
+        };
+        let policy = RuntimePolicy {
+            approval: "auto".into(),
+            reviewer: RoleBinding {
+                model: "provider/independent".into(),
+                ..worker.clone()
+            },
+            worker,
+            ..Default::default()
+        };
+        let adapter = OmpAdapter {
+            binary: Some(binary.clone()),
+            approval: "auto".into(),
+            ..Default::default()
+        };
+        let mut sup = UnattendedSupervisor::new(
+            &store,
+            [("omp".into(), Box::new(adapter) as Box<dyn HarnessAdapter>)].into(),
+            policy,
+            std::time::Duration::ZERO,
+        );
+        sup.step_once(role, 1)?;
+        assert!(root.join(".chaldea-settings.json").is_file());
+        assert!(!root.join(".git/spawned").exists());
+        let decision = store.list_decisions(role, true)?.pop().unwrap();
+        assert_eq!(decision.requested_permission, "launch_interrupted");
+        assert!(decision.reason.contains("CPU threads"), "{decision:?}");
+        assert_eq!(
+            store.list_outbox(role)?.last().unwrap().status,
+            OutboxStatus::Failed
+        );
+        assert!(!sup.step_once(role, 1)?.progressed);
+        let run = store.get_run(role)?;
+        assert_eq!(
+            (run.turns_used, run.active_writer_attempt_id),
+            (turns, None)
+        );
+        assert_eq!(store.limit_status(role)?["retries_used"], 0);
+        assert!(store.resource_slots(role, None)?["slots"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+    }
+    Ok(())
+}
+
+#[test]
 fn omp_supervised_subprocess_binds_role_tools_session_and_usage() -> Result<()> {
     let temp = tempdir()?;
     let root = temp.path();
@@ -301,6 +401,10 @@ fn omp_supervised_subprocess_binds_role_tools_session_and_usage() -> Result<()> 
         ..Default::default()
     };
     let mut ids = Vec::new();
+    let guard = Supervision {
+        store: &store,
+        permit: &crate::resources::Permit::default(),
+    };
     crate::store::testing::init_repo(root)?;
     for role in ["worker", "reviewer"] {
         let spec = crate::models::TaskSpec {
@@ -346,9 +450,7 @@ fn omp_supervised_subprocess_binds_role_tools_session_and_usage() -> Result<()> 
                 .execute_turn(request, Some(&mut |_, _, _| panic!("unauthorized prompt")))
                 .is_err());
             assert!(adapter
-                .execute_supervised(request, &store, &mut |_, _, _| panic!(
-                    "unauthorized prompt"
-                ))
+                .execute_supervised(request, guard, &mut |_, _, _| panic!("unauthorized prompt"))
                 .is_err());
         };
         if role == "worker" {
@@ -384,7 +486,7 @@ fn omp_supervised_subprocess_binds_role_tools_session_and_usage() -> Result<()> 
             adapter.check_auth = false;
             assert_eq!(store.list_attempts(role)?[0].status, "reserved");
         }
-        let result = adapter.execute_supervised(request, &store, &mut |pid, marker, _| {
+        let result = adapter.execute_supervised(request, guard, &mut |pid, marker, _| {
             store.authorize_prompt(&attempt, 1, pid, marker)
         })?;
         assert_eq!(result.status, "completed", "{}", result.summary);
@@ -437,7 +539,7 @@ fn omp_supervised_subprocess_binds_role_tools_session_and_usage() -> Result<()> 
                 resume_session_id: Some(&ids[0]),
                 ..request
             };
-            let again = adapter.execute_supervised(resumed, &store, &mut |pid, marker, _| {
+            let again = adapter.execute_supervised(resumed, guard, &mut |pid, marker, _| {
                 store.authorize_prompt(&attempt, 1, pid, marker)
             })?;
             assert_eq!(again.session_id.as_ref(), Some(&ids[0]));
@@ -670,7 +772,11 @@ fn execute_stdin_timeout_stale_epoch_prespawn_and_reconcile() -> Result<()> {
         };
         fs::write(&received, "")?;
         let mut started = None;
-        let result = agy.execute_supervised(request, &store, &mut |pid, marker, _| {
+        let guard = Supervision {
+            store: &store,
+            permit: &crate::resources::Permit::default(),
+        };
+        let result = agy.execute_supervised(request, guard, &mut |pid, marker, _| {
             started = Some((pid, marker.map(str::to_owned)));
             if after_callback {
                 store.authorize_prompt(&attempt, 1, pid, marker)?;

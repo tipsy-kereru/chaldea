@@ -252,7 +252,48 @@ fn checked_rows(
     Ok((attempt, identity, rows))
 }
 
+// A public delivery with a revision alone is not a managed reviewer receipt.
+// Attempt order, not task ID, identifies the final reviewed checkout.
+pub(super) fn managed_revision(
+    conn: &Connection,
+    run_id: &str,
+    tid: Option<i64>,
+) -> Result<Option<String>> {
+    if !has_table(conn, "turn_receipts")? {
+        return Ok(None);
+    }
+    Ok(conn
+        .query_row(
+            "SELECT json_extract(o.payload_json,'$.launchRev')
+         FROM attempts a JOIN outbox_actions o USING(run_id,action_id)
+         JOIN turn_receipts USING(run_id,action_id)
+         WHERE a.run_id=?1 AND (?2 IS NULL OR a.task_id=?2) AND a.role='reviewer'
+           AND a.attempt_id=(SELECT MAX(b.attempt_id) FROM attempts b
+                             WHERE b.run_id=a.run_id AND b.task_id=a.task_id)
+           AND a.status='exited' AND a.outcome='pass' AND o.status='confirmed'
+         ORDER BY a.attempt_id DESC LIMIT 1",
+            (run_id, tid),
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
 impl StateStore {
+    pub(crate) fn pending_pass<'a>(
+        &self,
+        tasks: &'a [TaskRecord],
+    ) -> Result<Option<&'a TaskRecord>> {
+        for t in tasks
+            .iter()
+            .filter(|t| t.status == TaskStatus::Verified && t.pass_rev.is_some())
+        {
+            if managed_revision(&self.connect()?, &t.run_id, Some(t.task_id))? == t.pass_rev {
+                return Ok(Some(t));
+            }
+        }
+        Ok(None)
+    }
+
     pub(crate) fn check_receipts(
         &self,
         run: &RunRecord,

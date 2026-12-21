@@ -7,7 +7,8 @@ use super::{
     omp_command::command as omp_command,
     resolve_binary,
     stream::{limit, permission_target},
-    Captured, Execution, Harness, ProcessStarted, TurnRequest, TurnResult, WritePolicy,
+    Captured, Execution, Harness, ProcessStarted, Supervision, TurnRequest, TurnResult,
+    WritePolicy,
 };
 use crate::models::TaskRecord;
 use anyhow::{anyhow, Result};
@@ -68,7 +69,7 @@ fn launch(
     approval: &str,
     seconds: f64,
     request: TurnRequest<'_>,
-    store: Option<&crate::store::StateStore>,
+    guard: Option<Supervision<'_>>,
     omp: Option<(&str, &Path)>,
 ) -> Result<(OwnedChild, String, Duration, WritePolicy)> {
     let TurnRequest {
@@ -138,13 +139,17 @@ fn launch(
     };
     let timeout = Duration::try_from_secs_f64(timeout)?;
     let spawn = || OwnedChild::spawn(&cmd[0], &cmd[1..], worktree);
-    let child = match store {
-        Some(store) => store.launch(request.attempt, run.owner_epoch, || {
-            let child = spawn()?;
-            let pid = child.pid;
-            let marker = child.marker.clone();
-            Ok((child, Some(pid), marker))
-        })?,
+    let child = match guard {
+        Some(guard) => {
+            guard
+                .store
+                .launch(request.attempt, run.owner_epoch, guard.permit, || {
+                    let child = spawn()?;
+                    let pid = child.pid;
+                    let marker = child.marker.clone();
+                    Ok((child, Some(pid), marker))
+                })?
+        }
         None => spawn()?,
     };
     Ok((child, prompt, timeout, policy))
@@ -158,8 +163,9 @@ pub(super) fn execute(
     seconds: f64,
     request: TurnRequest<'_>,
     started: Option<&mut ProcessStarted<'_>>,
-    store: Option<&crate::store::StateStore>,
+    guard: Option<Supervision<'_>>,
 ) -> Result<TurnResult> {
+    let store = guard.map(|g| g.store);
     let run = request.run;
     if run.budget_max_usd > 0.0 && run.cost_usd >= run.budget_max_usd {
         return Ok(TurnResult {
@@ -224,7 +230,7 @@ pub(super) fn execute(
         .as_ref()
         .map_or(seconds, |w| w.maximum.as_secs_f64().ceil());
     let (mut child, input, timeout, write_policy) =
-        match launch(kind, binary, approval, seconds, request, store, omp) {
+        match launch(kind, binary, approval, seconds, request, guard, omp) {
             Ok(launch) => launch,
             Err(err) if store.is_some() => return Err(err),
             Err(err) => {
@@ -290,6 +296,7 @@ pub(super) fn execute(
     result.input_tokens = parsed.input_tokens;
     result.output_tokens = parsed.output_tokens;
     result.observed_cost_usd = parsed.observed_cost_usd;
+    result.cost_complete = parsed.cost_complete;
     result.execution = Some(Execution {
         write_policy,
         log: parsed.log,

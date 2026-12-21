@@ -1,8 +1,8 @@
 //! Read-only Orca observation (D031). Detaching never changes run or task status.
 use crate::adapters::{resolve_binary, run_capture, Captured};
 use crate::decisions::build_decision_summary;
-use crate::models::{OutboxStatus, RunStatus};
-use crate::scheduler::Scheduler;
+use crate::models::{OutboxStatus, RunStatus, TaskStatus};
+use crate::scheduler::{Scheduler, Selection};
 use crate::store::StateStore;
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
@@ -142,6 +142,11 @@ pub fn observe_run_snapshot(
     probe_orca: bool,
     orca_readiness: Option<&OrcaReadiness>,
 ) -> Result<Value> {
+    let probe = (orca_readiness.is_none() && probe_orca).then(|| probe_orca_readiness(None));
+    // A manager can dispatch and exit while status reads different tables.
+    let observer = store.connect()?;
+    let version = || observer.query_row("PRAGMA data_version", [], |r| r.get::<_, i64>(0));
+    let before = version()?;
     let run = store.get_run(run_id)?;
     let tasks = store.list_tasks(run_id)?;
     let attempts = store.list_attempts(run_id)?;
@@ -154,28 +159,65 @@ pub fn observe_run_snapshot(
     let decisions = summary["open_decisions"]
         .as_array()
         .context("Missing open decisions")?;
+    // The verification marker can outlive a crashed manager without a SQLite commit.
+    let present = store.manager_present(run_id)?;
+    let activity = crate::resources::recovery::Activity::inspect(store, &run, &attempts, &actions)?;
+    let waits = store.waits(run_id)?;
     let mut unknown = Vec::new();
     let mut held = Vec::new();
+    let mut prepaid_wait = false;
     for action in actions {
         match action.status {
             OutboxStatus::DispatchedUnknown => unknown.push(action.action_id),
             OutboxStatus::ReconcileHold => held.push(action),
+            OutboxStatus::Prepared if run.status == RunStatus::BudgetExhausted => {
+                prepaid_wait |= waits
+                    .iter()
+                    .any(|w| w["kind"] == "resource" && w["task_id"] == action.task_id)
+                    && tasks.iter().any(|t| {
+                        t.task_id == action.task_id
+                            && crate::store::ready_for_kind(t.status, action.kind)
+                    });
+            }
             _ => {}
         }
     }
-    let verification_hold =
-        crate::store::verification_marker(&store.state_dir, &run).try_exists()?;
+    let verification_hold = activity.verification;
+    let mut limits = store.limit_status(run_id)?;
+    let selection = if !present
+        || !waits.is_empty()
+        || !decisions.is_empty()
+        || limits["budget_max_retries"].is_number()
+        || verification_hold
+    {
+        Some(Scheduler::new(store).select(&run)?)
+    } else {
+        None
+    };
+    if let Some(Selection::Limited(reason)) = selection {
+        if limits["stop_reason"].is_null() {
+            limits["stop_reason"] = reason.into();
+        }
+    }
+    let runnable = matches!(selection, Some(Selection::Runnable(..)));
+    let eligible = runnable
+        || (!tasks.is_empty() && tasks.iter().all(|t| t.status == TaskStatus::Done))
+        || store.pending_pass(&tasks)?.is_some();
+    let decision_blocked = !decisions.is_empty() && !runnable;
     let waiting_reason = match run.status {
         RunStatus::Completed => "completed".into(),
         RunStatus::Cancelled => "cancelled".into(),
         RunStatus::BudgetExhausted
             if crate::store::launch_allowed(&run)
-                && verification_hold
-                && !Scheduler::new(store)
-                    .list_prepared_actions(run_id)?
-                    .is_empty() =>
+                && limits["stop_reason"].is_null()
+                && (runnable || prepaid_wait) =>
         {
-            "verification_hold".into()
+            if verification_hold {
+                "verification_hold"
+            } else {
+                "ready"
+            }
+            .into()
         }
         RunStatus::BudgetExhausted => "budget_exhausted".into(),
         RunStatus::Escalated => "escalated".into(),
@@ -196,7 +238,7 @@ pub fn observe_run_snapshot(
                     .map(|d| d["decision_id"].as_i64())
                     .collect::<Option<_>>()
                     .context("Missing decision ID")?;
-                if Scheduler::new(store).list_ready_tasks(run_id)?.is_empty() {
+                if decision_blocked {
                     format!("waiting_human_decisions:{ids:?}")
                 } else {
                     format!("partial_decisions_open:{ids:?}_independent_tasks_ready")
@@ -206,7 +248,6 @@ pub fn observe_run_snapshot(
             }
         }
     };
-    let probe = (orca_readiness.is_none() && probe_orca).then(|| probe_orca_readiness(None));
     let orca = orca_readiness.or(probe.as_ref()).map(|rd| {
         json!({
             "available": rd.available, "ready": rd.ready, "binary": rd.binary,
@@ -223,15 +264,7 @@ pub fn observe_run_snapshot(
         "completions": run.completions, "waiting_reason": waiting_reason,
         "verification_hold": verification_hold,
     });
-    snapshot["limits"] = store.limit_status(run_id)?;
-    if snapshot["limits"]["budget_max_retries"].is_number()
-        && snapshot["limits"]["stop_reason"].is_null()
-    {
-        if let crate::scheduler::Selection::Limited(reason) = Scheduler::new(store).select(&run)? {
-            snapshot["limits"]["stop_reason"] = reason.into();
-        }
-    }
-    let present = store.manager_present(run_id)?;
+    snapshot["limits"] = limits;
     snapshot["manager_present"] = present.into();
     snapshot["progress_stalled"] = (present
         && run.status == RunStatus::Active
@@ -241,18 +274,15 @@ pub fn observe_run_snapshot(
     if run.status == RunStatus::Active && !snapshot["limits"]["stop_reason"].is_null() {
         snapshot["waiting_reason"] = snapshot["limits"]["stop_reason"].clone();
     }
-    let waits = store.waits(run_id)?;
     if !waits.is_empty()
         && snapshot["waiting_reason"] == "ready"
-        && matches!(
-            Scheduler::new(store).select(&run)?,
-            crate::scheduler::Selection::Idle
-        )
+        && matches!(selection, Some(Selection::Idle))
     {
         snapshot["waiting_reason"] = "waiting_event".into();
         snapshot["progress_stalled"] = false.into();
     }
     snapshot["waits"] = waits.into();
+    snapshot["session_hold"] = (!present && store.has_open_sessions(run_id)?).into();
     snapshot["review_findings"] = store.findings(run_id, None)?.into();
     snapshot["retry_plans"] = serde_json::to_value(
         tasks
@@ -284,6 +314,8 @@ pub fn observe_run_snapshot(
         })
         .collect();
     snapshot["orca"] = orca.unwrap_or(Value::Null);
+    snapshot["observation_changed"] = (version()? != before).into();
+    snapshot["recovery"] = activity.advice(&run, &snapshot, eligible, decision_blocked);
     Ok(snapshot)
 }
 

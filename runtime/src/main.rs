@@ -10,6 +10,10 @@ use chaldea_runtime::decisions::{build_decision_summary, format_decision_table};
 use chaldea_runtime::disk_gate::{git_command, snapshot_worktree};
 use chaldea_runtime::models::{RunRecord, TaskSpec};
 use chaldea_runtime::orca_bridge::{attach_orca, detach_orca, observe_run_snapshot};
+use chaldea_runtime::session_ledger::{
+    check_sessions, list_sessions, mark_reconciled, register_session, sweep_sessions,
+    DefaultSessionCloser, RegisterSession, SessionRole, SessionSurface,
+};
 use chaldea_runtime::store::{
     default_state_dir, resolve_git_common_root, validate_state_dir, RunLimits, StateStore,
     DEFAULT_DB_FILENAME,
@@ -137,6 +141,17 @@ enum Command {
         profile: Option<PathBuf>,
         #[arg(long)]
         json: bool,
+        /// Assemble a Verification-First Review Dossier alongside check results (D042)
+        #[arg(long)]
+        dossier: bool,
+        /// Optional run ID for session hygiene checks inside --dossier
+        #[arg(long, requires = "dossier")]
+        run_id: Option<String>,
+    },
+    /// Manage run-owned session ledger, single-target sweep, and completion gate (D042)
+    Session {
+        #[command(subcommand)]
+        action: SessionCommand,
     },
     /// Check installed harness unattended permission capabilities
     Preflight {
@@ -148,6 +163,24 @@ enum Command {
         role: String,
         #[arg(long)]
         check_auth: bool,
+        #[arg(long, requires = "settings_host")]
+        settings_global: Option<PathBuf>,
+        #[arg(long, requires = "settings_global")]
+        settings_host: Option<PathBuf>,
+    },
+    /// List this run's host reservations or release one after confirming all associated exits
+    Slots {
+        #[arg(long)]
+        run_id: String,
+        #[arg(long, requires = "confirm_exit")]
+        release: Option<String>,
+        #[arg(long, requires = "release")]
+        confirm_exit: bool,
+    },
+    /// Project-scoped historical outcomes and advisory strategy comparisons (JSON)
+    Insights {
+        #[arg(long)]
+        run_id: String,
     },
     /// Show run progress, active worker, waiting reason, and decisions
     Status {
@@ -236,6 +269,67 @@ enum Command {
     OrcaDetach {
         #[arg(long)]
         run_id: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum SessionCommand {
+    /// Register a run-owned worker, reviewer, research, verify, or helper session
+    Register {
+        #[arg(long)]
+        run_id: String,
+        #[arg(long)]
+        task_id: i64,
+        #[arg(long, value_parser = ["worker", "reviewer", "research", "verify", "helper"])]
+        role: String,
+        #[arg(long, value_parser = ["orca-worker", "orca-terminal", "claude", "omp", "pid"])]
+        surface: String,
+        #[arg(long)]
+        handle: String,
+        #[arg(long)]
+        pid: Option<u32>,
+        #[arg(long)]
+        keep_reason: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Mark a run-owned task session as reconciled and ready for immediate sweep
+    Reconcile {
+        #[arg(long)]
+        run_id: String,
+        #[arg(long)]
+        task_id: i64,
+        #[arg(long)]
+        handle: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Close reconciled sessions owned by this run; --include-kept includes reconciled holds
+    Sweep {
+        #[arg(long)]
+        run_id: String,
+        #[arg(long)]
+        task_id: Option<i64>,
+        #[arg(long)]
+        include_kept: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Fail closed if any completed (or, with --final, any) run-owned session stays open
+    Check {
+        #[arg(long)]
+        run_id: String,
+        #[arg(long = "final")]
+        final_gate: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// List recorded sessions read-only
+    List {
+        #[arg(long)]
+        run_id: Option<String>,
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -459,6 +553,11 @@ fn print_status(store: &StateStore, run_id: &str, snap: &Value) -> Result<()> {
         snap["budget_max_turns"],
         snap["waiting_reason"].as_str().unwrap()
     );
+    println!(
+        "  recovery: {} — {}",
+        snap["recovery"]["route"].as_str().unwrap(),
+        snap["recovery"]["reason"].as_str().unwrap()
+    );
     if snap["verification_hold"] == true && snap["waiting_reason"] != "verification_hold" {
         println!("  worktree: verification_hold");
     }
@@ -495,6 +594,19 @@ fn main() -> Result<ExitCode> {
         cli.state_dir.is_none() || !matches!(cli.command, Command::Handoff(_)),
         "Handoff uses the bound host state; --state-dir is not allowed"
     );
+    if matches!(
+        &cli.command,
+        Command::Session { .. }
+            | Command::Verify {
+                run_id: Some(_),
+                ..
+            }
+    ) {
+        ensure!(
+            cli.state_dir.as_ref().is_some_and(|p| p.is_absolute()),
+            "Supply the trusted absolute --state-dir from the host receipt before the command"
+        );
+    }
     let state_dir = std::cell::LazyCell::new(|| cli.state_dir.unwrap_or_else(default_state_dir));
     if matches!(
         &cli.command,
@@ -520,11 +632,19 @@ fn main() -> Result<ExitCode> {
             worktree,
             profile,
             json,
+            dossier,
+            run_id,
         } => {
-            let report = chaldea_runtime::profile::verify(&worktree, profile.as_deref())
-                .unwrap_or_else(
-                    |_| json!({"verdict":"BLOCKED","reason":"invalid_profile_or_environment"}),
-                );
+            let report = chaldea_runtime::profile::verify_with_options(
+                &worktree,
+                profile.as_deref(),
+                dossier,
+                run_id.as_deref(),
+                run_id.as_ref().map(|_| state_dir.as_path()),
+            )
+            .unwrap_or_else(
+                |_| json!({"verdict":"BLOCKED","reason":"invalid_profile_or_environment"}),
+            );
             let verdict = report["verdict"].as_str().unwrap_or("BLOCKED");
             if json {
                 println!("{report}");
@@ -537,12 +657,183 @@ fn main() -> Result<ExitCode> {
                 _ => ExitCode::from(2),
             });
         }
+        Command::Session { action } => {
+            let read_only = matches!(
+                action,
+                SessionCommand::Check { .. } | SessionCommand::List { .. }
+            );
+            ensure!(
+                read_only || std::env::var_os("CHALDEA_MANAGED_TURN").is_none(),
+                "Managed turns cannot change session ownership or close sessions"
+            );
+            let cwd = std::env::current_dir()?;
+            let state = validate_state_dir(&state_dir, &[&cwd])?;
+            for ancestor in state.ancestors() {
+                ensure!(
+                    !ancestor.join(".git").try_exists()?,
+                    "Session state must be outside all checkouts"
+                );
+            }
+            for suffix in ["", "-wal", "-shm", "-journal"] {
+                let path = state.join(format!("{DEFAULT_DB_FILENAME}{suffix}"));
+                if path.try_exists()? {
+                    chaldea_settings::handoff::open_regular(&path)?;
+                }
+            }
+            let store = StateStore::open(
+                &state,
+                &[&cwd],
+                DEFAULT_DB_FILENAME,
+                matches!(action, SessionCommand::Register { .. }),
+            )?;
+            match action {
+                SessionCommand::Register {
+                    run_id,
+                    task_id,
+                    role,
+                    surface,
+                    handle,
+                    pid,
+                    keep_reason,
+                    json: as_json,
+                } => {
+                    let row = register_session(
+                        &store,
+                        RegisterSession {
+                            run_id,
+                            task_id,
+                            role: SessionRole::parse(&role)?,
+                            surface: SessionSurface::parse(&surface)?,
+                            handle,
+                            pid,
+                            pid_start_marker: None,
+                            keep_reason,
+                        },
+                    )?;
+                    if as_json {
+                        println!("{}", serde_json::to_string(&row)?);
+                    } else {
+                        println!("registered {}", row.session_key);
+                    }
+                    return Ok(ExitCode::SUCCESS);
+                }
+                SessionCommand::Reconcile {
+                    run_id,
+                    task_id,
+                    handle,
+                    json: as_json,
+                } => {
+                    let updated = mark_reconciled(&store, &run_id, task_id, &handle)?;
+                    if as_json {
+                        println!(
+                            "{}",
+                            json!({"run_id": run_id, "task_id": task_id, "reconciled": updated})
+                        );
+                    } else {
+                        println!("reconciled={updated}");
+                    }
+                    return Ok(ExitCode::SUCCESS);
+                }
+                SessionCommand::Sweep {
+                    run_id,
+                    task_id,
+                    include_kept,
+                    json: as_json,
+                } => {
+                    let report = sweep_sessions(
+                        &store,
+                        &run_id,
+                        task_id,
+                        include_kept,
+                        &DefaultSessionCloser,
+                    )?;
+                    if as_json {
+                        println!("{}", serde_json::to_string(&report)?);
+                    } else {
+                        println!(
+                            "sweep closed={} unconfirmed={} skipped_kept={}",
+                            report.closed, report.unconfirmed, report.skipped_kept
+                        );
+                    }
+                    return Ok(if report.unconfirmed == 0 {
+                        ExitCode::SUCCESS
+                    } else {
+                        ExitCode::FAILURE
+                    });
+                }
+                SessionCommand::Check {
+                    run_id,
+                    final_gate,
+                    json: as_json,
+                } => {
+                    let report = check_sessions(&store, &run_id, final_gate)?;
+                    if as_json {
+                        println!("{}", serde_json::to_string(&report)?);
+                    } else if report.passed {
+                        println!("PASS");
+                    } else {
+                        println!(
+                            "FAIL open_completed={} unconfirmed={}",
+                            report.open_completed_sessions, report.unconfirmed_exits
+                        );
+                    }
+                    return Ok(if report.passed {
+                        ExitCode::SUCCESS
+                    } else {
+                        ExitCode::FAILURE
+                    });
+                }
+                SessionCommand::List {
+                    run_id,
+                    json: as_json,
+                } => {
+                    let rows = list_sessions(&store, run_id.as_deref())?;
+                    if as_json {
+                        println!("{}", serde_json::to_string(&rows)?);
+                    } else {
+                        println!("sessions={}", rows.len());
+                    }
+                    return Ok(ExitCode::SUCCESS);
+                }
+            }
+        }
+        Command::Slots {
+            run_id,
+            release,
+            confirm_exit,
+        } => {
+            ensure!(
+                release.is_some() == confirm_exit,
+                "Confirm all associated exits"
+            );
+            let (store, _) = existing(&run_id)?;
+            store.resource_slots(&run_id, release.as_deref())?
+        }
+        Command::Insights { run_id } => {
+            let (store, run) = existing(&run_id)?;
+            store.project_insights(&run)?
+        }
         Command::Preflight {
             worktree,
             harness,
             role,
             check_auth,
+            settings_global,
+            settings_host,
         } => {
+            let resources = chaldea_runtime::store::resource_preflight(
+                &worktree,
+                &role,
+                settings_global.as_deref().zip(settings_host.as_deref()),
+            )
+            .unwrap_or_else(|err| json!({"ok":false, "reason":err.to_string()}));
+            if settings_host.is_some() && resources["ok"] != true {
+                println!(
+                    "{:#}",
+                    json!({"ok":false, "resources":resources, "preflight":[], "harness_skipped":"resources_blocked"})
+                );
+                return Ok(ExitCode::FAILURE);
+            }
             let mut results = Vec::new();
             if harness == "claude" || harness == "all" {
                 results.push(probe_claude_capabilities(&role, &worktree, check_auth));
@@ -556,8 +847,12 @@ fn main() -> Result<ExitCode> {
             if harness == "omp" || (harness == "all" && resolve_binary("omp", None).is_some()) {
                 results.push(probe_omp_capabilities(&role, &worktree, check_auth));
             }
-            println!("{:#}", json!({"preflight": results}));
-            return Ok(if results.iter().all(|r| r.ok) {
+            let ok = resources["ok"] == true && results.iter().all(|r| r.ok);
+            println!(
+                "{:#}",
+                json!({"preflight": results, "resources": resources, "ok": ok})
+            );
+            return Ok(if ok {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::FAILURE

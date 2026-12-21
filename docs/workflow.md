@@ -1,16 +1,16 @@
 # Chaldea milestone-loop operating manual
 
-**An execution contract for the harness.** [`chal:run`](../skills/run/SKILL.md) owns the milestone loop; [`chal:route`](../skills/route/SKILL.md) classifies a request and executes the appropriate skill. The [catalog](../skills/catalog.json) lists all 23 skills. Actual CI, PR and Slack operations require project authority, tools and environment. Never exceed the approved [trust-curve stage](ROADMAP.md).
+**An execution contract for the harness.** [`chal:run`](../skills/run/SKILL.md) owns the milestone loop; [`chal:route`](../skills/route/SKILL.md) classifies a request and executes the appropriate skill. The [catalog](../skills/catalog.json) lists all 24 skills. Actual CI, PR and Slack operations require project authority, tools and environment. Never exceed the approved [trust-curve stage](ROADMAP.md).
 
 Chaldea means **Continuous Hands-off Agentic Loop for Development, Evaluation & Assurance**. The workflow delegates authorized execution to the Rust supervisor. Package files, actual native registration/loading, external integrations and remotely enforced CI are separate claims. No hooks, MCP servers, services, providers or merge authority are automatically added.
 
 ## Project selection and updates
 
-[`chal:init`](../skills/init/SKILL.md) compares the managed `Chaldea version: X.Y.Z` (missing means unversioned legacy), discovered metadata, verified packages and any project pin. [`chal:update`](../skills/update/SKILL.md) handles an approved change in the same task. Source 0.41.0 proves neither tag `v0.41.0` publication nor installation authority.
+[`chal:init`](../skills/init/SKILL.md) compares the managed `Chaldea version: X.Y.Z` (missing means unversioned legacy), discovered metadata, verified packages and any project pin. [`chal:update`](../skills/update/SKILL.md) handles an approved change in the same task. Source 0.42.0 proves neither tag `v0.42.0` publication nor installation authority.
 
 - **Inspect:** `chal:doctor` routes to the [read-only local CLI](install.md#private-global-installation-and-project-selection), not a new skill or slash command. A supporting host can check local state on first entry. For `chal:status` use the trusted settings control below; distinguish configured selection from loaded paths. No per-turn polling or background remote checks.
 - **Decide:** Ask in the user's language only when a decision is needed, never on lookup. First choose where skills come from, then the version. Prefer verified global reuse for new projects with reliable discovery; keep existing local, custom or native installations by default. Respect pin, skip once, skip a release or revisit at next init. Explain the impact before each change.
-- **Apply:** Adding a global version and switching each selected project need separate approvals. Check before and after, then verify all 23 skills in a fresh session. Never change versions during a workflow. Before dispatch match the selected version, loaded skills, runtime and any host receipt. Keep pending work on its original engine and budget; reconcile registration separately.
+- **Apply:** Adding a global version and switching each selected project need separate approvals. Check before and after, then verify every skill in the selected verified catalog in a fresh session. Never change versions during a workflow. Before dispatch match the selected version, loaded skills, runtime and any host receipt. Keep pending work on its original engine and budget; reconcile registration separately.
 
 ## Skill invocation and task handoff
 
@@ -326,12 +326,11 @@ Use [verification contracts](unattended.md#verification-contracts) for unattende
 
 ## Browser tool selection
 
-Follow [`chal:verify`](../skills/verify/SKILL.md). Respect user-selected tools, higher-priority harness instructions and mandatory project browser/DoD. Within those constraints, prefer **Aside or Lightpanda** after inspecting installed skills, CLI version/help, MCP features and actual connection.
+Follow [`chal:verify`](../skills/verify/SKILL.md), user-selected tools, higher-priority harness instructions and mandatory project DoD. Verify installed capabilities and actual connections before use.
 
-- **Aside first:** User interaction/handoff, login/MFA, user approval, real-screen verification or tasks unavailable in ordinary headless browsing. For intervention, use a session/mode the user can see and operate.
-- **Lightpanda first:** Fast lightweight headless navigation, DOM/JavaScript extraction and automation without user interaction or visual verification. Inspect necessary Web API/CDP support; record a demonstrated limitation before switching to Aside. DOM/text success does not establish visual/layout correctness.
-- **Aside headless is allowed:** Aside is not always interactive. If no intervention/visual check is needed and Lightpanda is missing, disconnected or unsupported, use supported Aside headless mode.
-- **Fallback and boundary:** Use an existing approved browser that meets requirements if preferred tools are unavailable. BLOCK only work whose required handoff/verification cannot be replaced. Never automatically install/change browser, MCP, host/global settings, bypass user consent or copy cookies, credentials or private material across tools/providers without permission.
+- **Autonomous verification:** Follow the [background verification contract](ui-verification.md). Prefer disposable headless Flashwright for web content. Require continuous focus observation and bind native background input to the approved window. Never attach to the active profile, take focus or retry in the foreground. Missing required capabilities block that verification.
+- **Interactive handoff:** Prefer Aside for visible user intervention, login/MFA or approvals. For non-visual DOM extraction prefer Lightpanda, then supported Aside headless. DOM/text does not prove visual correctness.
+- **Boundary:** Never install or change browsers, MCP or host settings, bypass consent or copy private data between tools without explicit authorization.
 
 Record tool, version, mode, choice/switch reason, actual results and unverified limits in the existing verification report. A recommendation is not measured speed/memory improvement or proof of execution. The installer distributes instructions/markers, not browsers or MCP registrations.
 

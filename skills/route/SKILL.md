@@ -1,7 +1,7 @@
 ---
 name: route
 description: "Classify English or Korean user/agent requests and explicit chal leaf invocations, then read and execute the selected skill within actual authority, distinguishing read-only research, leaf work, coordinated runs, version checks, and source development."
-metadata: {"version": "0.41.0"}
+metadata: {"version": "0.42.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -34,10 +34,11 @@ Execute the selected skill; do not just recommend it. Routing draws on pstack re
 | Improve one metric over several measured attempts; optimize, tune, benchmark repeatedly / 반복 측정하면서 최적화해 줘 | [optimize](../optimize/SKILL.md) | Explicit request and a maximum number of attempts. One known-cause change stays with implement or debug. Recommends paper-moon, never installs it unasked. |
 | Structural change preserving observed behavior | [refactor](../refactor/SKILL.md) | Behavior change needs separate approval. |
 | Test/build/runtime/UI evidence collection | [verify](../verify/SKILL.md) | Execute only as permitted by request/DoD. |
+| Verification-first pre-review dossier or promote recurring review defects into executable constraints (`chal:ratchet`, 리뷰 자동화·제약 승격) | [ratchet](../ratchet/SKILL.md) | Mode A (`dossier`) is read-only; Mode B (`ratchet`) requires explicit write scope and a failing defect fixture. |
 | Diff defect judgment / trust-boundary review / finding disposition | [review](../review/SKILL.md) / [security-review](../security-review/SKILL.md) / [review-triage](../review-triage/SKILL.md) | Reviewers remain read-only. |
 | Mandatory CI lookup / risk approval / recovery or stale session cleanup (`남은 세션 정리`) / evaluation | [ci-gate](../ci-gate/SKILL.md) / [risk](../risk/SKILL.md) / [recovery](../recovery/SKILL.md) / [review-eval](../review-eval/SKILL.md) | Preserve leaf boundaries; prior-run sessions need read-only listing and explicit confirmation. |
 | `chal:doctor`, installation status, check version / 새 버전 있나, global install/update or selected project upgrades | [update](../update/SKILL.md) | Local diagnostics use `doctor`. Lookups never prompt or write. Global and each project need separate approval. |
-| Implement/develop Chaldea source version 0.41.0 | implement, or run for coordinated work | No home/installed-copy modification through update. |
+| Implement/develop Chaldea source version 0.42.0 | implement, or run for coordinated work | No home/installed-copy modification through update. |
 | Change response presentation only | [respond](../respond/SKILL.md) | No change to authority, defects, or mandatory reporting. |
 | `chal:settings`, `chal:mode`, `chal:status` | Host settings controls, not skill names | Use only a verified host control. Otherwise report unavailable; never emulate a save by editing files, forwarding prompt text or launching a run. |
 | Explicit `chal:<leaf>` or `/chal:<leaf>` | Corresponding leaf body | Actual caller authority takes precedence over query text. |

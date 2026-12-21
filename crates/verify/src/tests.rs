@@ -224,7 +224,7 @@ fn oversized_leaf_core_and_aggregate_fail_independently() {
     let errors = meta_lints(dir.path(), &names);
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(errors[0].starts_with("All skills total"));
-    assert!(errors[0].ends_with("ceiling is 180224 (D021)"));
+    assert!(errors[0].ends_with("ceiling is 188416 (D021)"));
 }
 
 #[test]

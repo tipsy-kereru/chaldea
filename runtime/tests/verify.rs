@@ -94,10 +94,11 @@ fn test_add() {
         })
     }
 
-    fn invoke(&self, profile: Option<&Path>, code: i32) -> Result<Value> {
+    fn invoke(&self, profile: Option<&Path>, code: i32, flags: &[&str]) -> Result<Value> {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_chaldea-runtime"));
         cmd.current_dir(&self.tree)
-            .args(["verify", "--worktree", ".", "--json"]);
+            .args(["verify", "--worktree", ".", "--json"])
+            .args(flags);
         if let Some(path) = profile {
             cmd.arg("--profile").arg(path);
         } else {
@@ -118,7 +119,20 @@ fn test_add() {
 
     fn run(&self, code: i32) -> Result<Value> {
         fs::write(&self.file, serde_json::to_vec(&self.profile)?)?;
-        self.invoke(Some(&self.file), code)
+        self.invoke(Some(&self.file), code, &[])
+    }
+
+    fn dossier(&self, code: i32) -> Result<Value> {
+        fs::write(&self.file, serde_json::to_vec(&self.profile)?)?;
+        let report = self.invoke(Some(&self.file), code, &["--dossier"])?;
+        let dossier = &report["dossier"];
+        assert_eq!(report["verdict"], dossier["verification"]["verdict"]);
+        assert_eq!(report["reason"], dossier["verification"]["reason"]);
+        assert_eq!(
+            dossier["gate_verdict"],
+            ["READY_FOR_REVIEW", "BOUNCE_TO_WORKER", "BLOCKED"][code as usize]
+        );
+        Ok(report)
     }
 }
 
@@ -195,8 +209,8 @@ fn checkout_cannot_supply_authority_or_replace_the_baseline() -> Result<()> {
     let local = f.tree.join(".config/chaldea/verify.json");
     fs::create_dir_all(local.parent().unwrap())?;
     fs::write(&local, serde_json::to_vec(&f.profile)?)?;
-    assert_eq!(f.invoke(None, 2)?["revision"], f.profile["revision"]);
-    f.invoke(Some(&local), 2)?;
+    assert_eq!(f.invoke(None, 2, &[])?["revision"], f.profile["revision"]);
+    f.invoke(Some(&local), 2, &[])?;
     f.profile["approved"] = json!(false);
     f.run(2)?;
     f.profile["approved"] = json!(true);
@@ -230,7 +244,7 @@ fn checkout_cannot_supply_authority_or_replace_the_baseline() -> Result<()> {
     assert!(!marker.exists());
     f.profile["revision"] = stale["revision"].clone();
     fs::write(&f.file, serde_json::to_vec(&f.profile)?)?;
-    f.invoke(None, 0)?;
+    f.invoke(None, 0, &[])?;
     assert!(marker.join("HEAD").is_file());
     Ok(())
 }
@@ -243,8 +257,208 @@ fn profile_may_not_redirect_into_checkout() -> Result<()> {
     fs::write(&local, serde_json::to_vec(&f.profile)?)?;
     std::os::unix::fs::symlink(&local, &f.file)?;
     assert_eq!(
-        f.invoke(Some(&f.file), 2)?["reason"],
+        f.invoke(Some(&f.file), 2, &[])?["reason"],
         "missing-or-invalid-profile"
+    );
+    Ok(())
+}
+
+#[test]
+fn dossier_cannot_certify_removed_tests_from_the_candidate_alone() -> Result<()> {
+    let mut f = Fixture::new()?;
+    f.profile["contract"]["checks"][0] =
+        json!({"id":"addition","kind":"command","argv":["git","--version"]});
+    f.profile["contract"]["protected_paths"] = json!(["tests/cli.rs"]);
+    fs::write(f.tree.join("tests/cli.rs"), "// test_add removed\n")?;
+    f.profile["revision"] = json!(snapshot_worktree(&f.tree)?.rev_id);
+    f.run(0)?;
+    let report = f.dossier(2)?;
+    assert_eq!(report["reason"], "missing-criteria-baseline");
+    assert_eq!(report["dossier"]["criteria_guard"]["status"], "unobserved");
+    assert_eq!(report["checks"][0]["exit_code"], 0);
+    assert_eq!(
+        report["dossier"]["three_questions"]["state_changed_as_intended"],
+        "blocked"
+    );
+
+    fs::write(f.tree.join("tests/cli.rs"), "use private_db::client;\n")?;
+    f.profile["revision"] = json!(snapshot_worktree(&f.tree)?.rev_id);
+    f.profile["contract"]["forbidden_imports"] = json!(["private_db"]);
+    let failed = f.dossier(1)?;
+    assert_eq!(failed["dossier"]["criteria_guard"]["status"], "dependency");
+    assert_eq!(failed["reason"], "forbidden-import");
+    assert_eq!(failed["checks"], json!([]));
+    Ok(())
+}
+
+#[test]
+fn run_id_requires_a_dossier_and_observable_state() -> Result<()> {
+    use chaldea_runtime::profile::verify_with_options;
+    let mut f = Fixture::new()?;
+    f.profile["contract"]["checks"][0] =
+        json!({"id":"addition","kind":"command","argv":["git","--version"]});
+    fs::write(&f.file, serde_json::to_vec(&f.profile)?)?;
+    let state = f.file.with_file_name("state");
+    let out = Command::new(env!("CARGO_BIN_EXE_chaldea-runtime"))
+        .current_dir(&f.tree)
+        .arg("--state-dir")
+        .arg(&state)
+        .args([
+            "verify",
+            "--worktree",
+            ".",
+            "--run-id",
+            "absent",
+            "--profile",
+        ])
+        .arg(&f.file)
+        .output()?;
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--dossier"));
+    let verify = |dossier, dir: Option<&Path>| {
+        verify_with_options(&f.tree, Some(&f.file), dossier, Some("absent"), dir)
+    };
+    assert!(verify(false, Some(&state)).is_err());
+    assert!(verify(true, None).is_err());
+    let blocked = verify(true, Some(&state))?;
+    assert_eq!(blocked["verdict"], "BLOCKED");
+    assert_eq!(blocked["dossier"]["session_hygiene"]["status"], "blocked");
+    assert!(!state.exists());
+    chaldea_runtime::store::StateStore::new(&state, &[&f.tree])?;
+    assert_eq!(
+        verify(true, Some(&state))?["reason"],
+        "session-check-unavailable"
+    );
+    Ok(())
+}
+
+fn ui_probe(check: &str) -> Result<()> {
+    let dir = PathBuf::from(env::var_os("CHALDEA_ARTIFACT_DIR").unwrap());
+    let invocation = env::var("CHALDEA_INVOCATION")?;
+    let revision = env::var("CHALDEA_REVISION")?;
+    let receipt = |kind: &str, mut data: Value| -> Result<()> {
+        data["invocation"] = json!(invocation);
+        data["revision"] = json!(revision);
+        data["check"] = json!(check);
+        serde_json::to_writer(
+            fs::File::create_new(dir.join(format!("{kind}.json")))?,
+            &data,
+        )?;
+        Ok(())
+    };
+    // One black and one white pixel, respectively.
+    let before = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\0\0\0\0\x3a\x7e\x9b\x55\
+        \0\0\0\x0aIDAT\x78\x9c\x63\x60\0\0\0\x02\0\x01\x48\xaf\xa4\x71\0\0\0\0IEND\xae\x42\x60\x82";
+    let after = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\0\0\0\0\x3a\x7e\x9b\x55\
+        \0\0\0\x0aIDAT\x78\x9c\x63\xf8\x0f\0\x01\x01\x01\0\xb1\x38\xf6\x14\0\0\0\0IEND\xae\x42\x60\x82";
+    let hash = format!("{:x}", Sha256::digest(after));
+    receipt("console", json!({"errors":0}))?;
+    receipt(
+        "e2e",
+        json!({
+            "passed":1,"failed":u32::from(check == "ui-both"),"screenshot_sha256":hash
+        }),
+    )?;
+    if check == "ui-legacy" {
+        fs::write(dir.join("screenshot.png"), after)?;
+        return Ok(());
+    }
+    let now = || chrono::Utc::now().to_rfc3339();
+    let start = now();
+    fs::write(dir.join("before.png"), before)?;
+    let first = now();
+    fs::write(dir.join("after.png"), after)?;
+    receipt(
+        "frames",
+        json!({
+            "target_id":"web:1","frames":[
+                {"frame_id":"first","step_id":"open","phase":"before","file":"before.png",
+                 "media_type":"image/png","sha256":format!("{:x}",Sha256::digest(before)),"capture_time":first},
+                {"frame_id":"last","step_id":"save","phase":"after","file":"after.png",
+                 "media_type":"image/png","sha256":hash,"capture_time":now()}
+            ]
+        }),
+    )?;
+    receipt(
+        "focus",
+        json!({
+            "platform":"windows","tool":"flashwright","tool_version":"1","target_id":"web:1",
+            "delivery_mode":"headless-disposable","continuous_observer":true,"observer_reliable":true,
+            "focus_stolen":matches!(check, "ui-both" | "ui-focus" | "ui-no-visual" | "ui-exit-focus"),
+            "wrong_window":false,"focus_events_count":3,"started_at":start,"ended_at":now()
+        }),
+    )?;
+    if check == "ui-exit-focus" {
+        std::process::exit(127);
+    }
+    if check != "ui-no-visual" {
+        receipt(
+            "visual",
+            json!({
+                "model":"local","model_version":"1","rubric_version":"1",
+                "network_isolated":true,"tools_disabled":true,"redacted_inputs_only":true,
+                "criteria":[{"criterion_id":"saved","frame_refs":["last"],
+                    "observation":"White result pixel","verdict":"pass"}]
+            }),
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn dossier_requires_independent_evidence_for_each_ui_check() -> Result<()> {
+    if let Ok(check) = env::var("CHALDEA_CHECK") {
+        if check.starts_with("ui-") {
+            return ui_probe(&check);
+        }
+    }
+    let mut f = Fixture::new()?;
+    let name = "dossier_requires_independent_evidence_for_each_ui_check";
+    let exe = env::current_exe()?;
+    f.profile["features"][0]["kind"] = json!("web");
+    for (ids, code, state, visual, focus) in [
+        (&["ui-legacy"][..], 2, "pass", "blocked", "blocked"),
+        (&["ui-ok", "ui-legacy"], 2, "pass", "blocked", "blocked"),
+        (&["ui-focus"], 1, "pass", "pass", "fail"),
+        (&["ui-both"], 1, "fail", "pass", "fail"),
+        (&["ui-no-visual"], 1, "pass", "blocked", "fail"),
+        (&["ui-exit-focus"], 1, "blocked", "blocked", "fail"),
+        (&["ui-ok"], 0, "pass", "pass", "pass"),
+    ] {
+        let mut checks = Vec::new();
+        let mut scenarios = Vec::new();
+        for &id in ids {
+            checks.push(json!({"id":id,"kind":"test","minimum_executed":1,
+                "argv":[exe,"--exact",name],"required_tests":[name]}));
+            let evidence = if id == "ui-legacy" {
+                json!(["screenshot", "console", "e2e"])
+            } else {
+                json!(["frames", "focus", "console", "e2e", "visual"])
+            };
+            scenarios.push(json!({"id":id,"check":id,"evidence":evidence}));
+        }
+        f.profile["contract"]["checks"] = Value::Array(checks);
+        f.profile["features"][0]["scenarios"] = Value::Array(scenarios);
+        if ids == ["ui-legacy"] {
+            f.run(0)?;
+        }
+        let report = f.dossier(code)?;
+        assert_eq!(report["dossier"]["criteria_guard"]["status"], "na");
+        assert_eq!(
+            report["dossier"]["three_questions"],
+            json!({"state_changed_as_intended":state, "user_saw_right_result":visual,
+                   "user_and_invariants_undisturbed":focus}),
+            "{ids:?}: {report}"
+        );
+    }
+    f.profile["features"][0]["scenarios"][0]["persistence"] = json!(true);
+    f.dossier(2)?;
+    f.profile["features"][0]["scenarios"][0]["persistence"] = json!(false);
+    f.profile["features"][0]["kind"] = json!("desktop");
+    let desktop = f.dossier(2)?;
+    assert_eq!(
+        desktop["dossier"]["three_questions"]["user_and_invariants_undisturbed"],
+        "blocked"
     );
     Ok(())
 }

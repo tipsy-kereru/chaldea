@@ -22,6 +22,7 @@ pub struct ParsedTurn {
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
     pub observed_cost_usd: Option<f64>,
+    pub(super) cost_complete: Option<bool>,
     pub cost_usd: f64,
     pub is_error: bool,
     pub saw_result: bool,

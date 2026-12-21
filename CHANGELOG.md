@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.42.0 - 2026-12-21
+
+- Use `chal:ratchet` to assemble review evidence and turn recurring defects into executable checks. UI verification can check focus continuity and visual results without taking over the active window.
+- Track run-owned sessions and block completion until their exits are confirmed.
+
+- List run-owned host reservations and release a single abandoned slot only after exit confirmation and reconciliation. Manager leases no longer depend on inherited descriptors closing.
+- Read the next recovery step in `status` without taking over a live manager, resending uncertain calls or clearing holds.
+- Preview resource limits alongside harness checks. Enforce host and project floors for free worktree disk space and available CPU threads at launch.
+- Compare project completion, rework and priced outcomes with `insights`. Suggestions are for controlled evaluation, never automatic model changes.
+- Check older global packages against their own skill inventory and reject unsafe project upgrades.
+
 ## 0.41.0 - 2026-12-21
 
 - License original Chaldea work under the standard MIT License. Third-party terms remain unchanged.

@@ -176,3 +176,23 @@ CREATE TABLE IF NOT EXISTS trace_events (
     created_at TEXT NOT NULL,
     FOREIGN KEY (run_id) REFERENCES runs(run_id) ON DELETE CASCADE
 );
+
+-- D042: Run-owned worker/reviewer/helper session ledger for Close-on-Reconcile
+-- and completion blocking. Intentionally independent of `runs` FK so both
+-- interactive Orca coordinators and unattended Rust runs share one ledger.
+CREATE TABLE IF NOT EXISTS owned_sessions (
+    session_key TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    task_id INTEGER NOT NULL CHECK (task_id >= 0),
+    role TEXT NOT NULL CHECK (role IN ('worker', 'reviewer', 'research', 'verify', 'helper')),
+    surface TEXT NOT NULL CHECK (surface IN ('orca-worker', 'orca-terminal', 'claude', 'omp', 'pid')),
+    handle TEXT NOT NULL,
+    pid INTEGER,
+    pid_start_marker TEXT,
+    keep_reason TEXT,
+    state TEXT NOT NULL CHECK (state IN ('open', 'reconciled', 'closing', 'closed', 'unconfirmed')),
+    registered_at TEXT NOT NULL,
+    closed_at TEXT,
+    close_evidence TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_owned_sessions_run_state ON owned_sessions(run_id, state);

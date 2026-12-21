@@ -235,4 +235,99 @@ theorem recall_disabled (g r a f n : Bool) : recallFor .off g r a f n = false :=
 
 example : recallFor .both true false true true true = true := by decide
 example : recallFor .ai true false true false true = false := by decide
+
+/-- The observer can recommend returning to the original request, never a new dispatch. -/
+inductive Recovery where
+  | observe | inspect | reconcile | stopped | decideHuman | waitEvent | original
+  deriving DecidableEq
+
+def route (manager stalled changed verifying unsettled stopped decision waiting eligible : Bool) : Recovery :=
+  if manager then if stalled then .inspect else .observe
+  else if changed || verifying then .inspect
+  else if unsettled then .reconcile
+  else if stopped then .stopped
+  else if decision then .decideHuman
+  else if waiting then .waitEvent
+  else if eligible then .original else .stopped
+
+theorem original_requires_quiescence {m s c v u t d w e : Bool}
+    (h : route m s c v u t d w e = .original) :
+    m = false ∧ c = false ∧ v = false ∧ u = false ∧ t = false ∧ d = false ∧ w = false ∧ e = true := by
+  unfold route at h
+  split at h
+  · split at h <;> contradiction
+  repeat' split at h <;> try contradiction
+  simp_all
+
+example : route false false false false false false false false true = .original := by decide
+example : route false false false false true true false false true = .reconcile := by decide
+example : route true true false false false false false false true = .inspect := by decide
+example : route false false true false false false false false true = .inspect := by decide
+example : route false false false false false false false false false = .stopped := by decide
+
+/-- Entry excludes handoff; manager and writer exclusion cover the final check through removal. -/
+def releaseSlot (sameInstance approved entry manager writer exited verifying unsettled : Bool) : Bool :=
+  sameInstance && approved && entry && manager && writer && exited && !verifying && !unsettled
+
+theorem release_requires_evidence {o a h m w e v u : Bool} (ok : releaseSlot o a h m w e v u) :
+    o = true ∧ a = true ∧ h = true ∧ m = true ∧ w = true ∧ e = true ∧ v = false ∧ u = false := by
+  simpa [releaseSlot, and_assoc] using ok
+
+example : releaseSlot true true true true true true false false = true := by decide
+example : releaseSlot false true true true true true false false = false := by decide
+example : releaseSlot true true true true false true false false = false := by decide
+example : releaseSlot true true true true true true false true = false := by decide
+example : releaseSlot true true true true true false false false = false := by decide
+
+/-- Only the winner of the reconciled-to-closing transition may signal a session. -/
+inductive Lifecycle where
+  | active | reconciled | closing | uncertain | closed
+  deriving DecidableEq
+
+-- A PID generation is shared across surfaces; closed receipts no longer hold it.
+def mayRegister (run : Nat) (owners : List (Nat × Lifecycle)) : Bool :=
+  owners.all fun row => row.2 == .closed || row.1 == run
+
+theorem one_run_per_generation {run owner : Nat} {s : Lifecycle} {rows : List (Nat × Lifecycle)}
+    (h : mayRegister run rows) (member : (owner, s) ∈ rows) (live : s ≠ .closed) :
+    owner = run := by
+  simpa [live] using (List.all_eq_true.mp h) (owner, s) member
+
+example : mayRegister 1 [(2, .uncertain)] = false := by decide
+example : mayRegister 1 [(1, .active), (2, .closed)] = true := by decide
+
+def claimSession (coordinator externalState owned sameLaunch : Bool) (s : Lifecycle) : Lifecycle × Bool :=
+  if coordinator && externalState && owned && sameLaunch && s == .reconciled
+  then (.closing, true) else (s, false)
+
+theorem claim_authorized {a b c d : Bool} {s : Lifecycle}
+    (h : (claimSession a b c d s).2 = true) :
+    a = true ∧ b = true ∧ c = true ∧ d = true ∧ s = .reconciled := by
+  unfold claimSession at h
+  split at h
+  · rename_i ok
+    simpa [and_assoc] using ok
+  · contradiction
+
+theorem no_double_close (a b c d : Bool) (s : Lifecycle) :
+    (claimSession true true true true (claimSession a b c d s).1).2 =
+      (s == .reconciled && !(a && b && c && d)) := by
+  cases s <;> cases a <;> cases b <;> cases c <;> cases d <;> decide
+
+def confirmSession (sameTarget terminalExit processExit : Bool) : Lifecycle :=
+  if sameTarget && terminalExit && processExit then .closed else .uncertain
+
+theorem confirmed_exit {s t p : Bool} (h : confirmSession s t p = .closed) :
+    s = true ∧ t = true ∧ p = true := by
+  unfold confirmSession at h
+  split at h
+  · rename_i ok
+    simpa [and_assoc] using ok
+  · contradiction
+
+example : claimSession true true true true .reconciled = (.closing, true) := by decide
+example : claimSession true true true true .uncertain = (.uncertain, false) := by decide
+example : confirmSession true true false = .uncertain := by decide
+example : confirmSession true true true = .closed := by decide
+
 end Chaldea.Watch

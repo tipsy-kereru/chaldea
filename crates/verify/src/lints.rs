@@ -2,11 +2,11 @@ use crate::{read_text, sha256, Result};
 use std::fs;
 use std::path::Path;
 
-// D021: raise budgets only with a recorded decision. D024 and D026 added one leaf each.
+// D021: raise budgets only with a recorded decision. D024, D026 and D042 added one leaf each.
 const START: &str = "<!-- chaldea:start -->";
 const END: &str = "<!-- chaldea:end -->";
 const BLOCK_MAX: usize = 4500;
-const SKILLS_TOTAL_MAX: usize = 180224;
+const SKILLS_TOTAL_MAX: usize = 188416;
 const SAMPLE_ROOT: &str = "/home/representative-user/.agents/skills/chaldea-root";
 pub(crate) const TEMPLATE: &str = "templates/portable-block.md";
 

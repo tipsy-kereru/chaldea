@@ -53,6 +53,16 @@ Keep the checkout and its parents stable while the manager is running. Approval 
 
 For **optional reboot recovery**, configure an approved user startup job to repeat the exact invocation with `--resume-only --foreground`. This cannot seed a new run. Use absolute paths and the same trusted profile. The foreground form keeps the OS supervisor attached until watch exits. No service or scheduled task is registered automatically.
 
+## Run-owned sessions
+
+Only the coordinator registers external sessions. Use the trusted launch receipt's absolute private state directory outside all checkouts. Run from the launch worktree and prefix each command with `chaldea-runtime --state-dir STATE`. Never use a worker-supplied state path or process identifier.
+
+1. `session register --run-id ID --task-id N --role worker --surface SURFACE --handle HANDLE` records a verified launch. Use the exact Orca dispatch or terminal handle, Claude background ID, OMP unit ID from the current scope (not a label), or canonical decimal PID. A recorded `--pid` must be live and its process generation verifiable.
+2. After saving the result and confirming ownership and idle state, `session reconcile --run-id ID --task-id N --handle HANDLE` marks only that launch eligible. Reconcile each helper separately. `session sweep --run-id ID [--task-id N]` closes reconciled sessions only. Include `--include-kept` only after clearance. If an exit is uncertain, verify it manually; subsequent sweeps observe rather than repeat the destructive call.
+3. `session check --run-id ID --json` requires no outstanding reconciled or unconfirmed sessions before review. Add `--final` to require every registered session closed before completion. Unknown interactive runs cannot certify an empty ledger. `session list` and `session check` inspect an existing database without initializing or migrating it.
+
+Use `chaldea-runtime --state-dir STATE verify --worktree . --profile /private/verify.json --dossier --run-id ID --json` for the same run. A standalone dossier without a run omits both `--state-dir STATE` and `--run-id ID`; this does not establish session closure. Missing protected baseline evidence blocks the dossier; use the managed comparison instead. Legacy screenshot-only verification is not a substitute for [background evidence](ui-verification.md).
+
 ## Verification contracts
 
 In a private task replace `dod_commands` with `verification`, or supply both with identical argv in identical order:
@@ -188,9 +198,12 @@ Pass the Git worktree **root**, not a subdirectory. Dirty submodules block verif
 
 ```bash
 chaldea-runtime preflight --worktree /abs/worktree --harness all --role worker
+chaldea-runtime preflight --worktree /abs/worktree --harness omp --role reviewer --settings-global /private/global --settings-host /private/host
 chaldea-runtime --state-dir /abs/outside/state start --worktree /abs/worktree --spec /abs/tasks.json --budget-turns 6 --budget-usd 5.0
 chaldea-runtime --state-dir /abs/outside/state resume --run-id <run_id> --agents-md /abs/worktree/AGENTS.md
 chaldea-runtime --state-dir /abs/outside/state status --run-id <run_id> --json
+chaldea-runtime --state-dir /abs/outside/state slots --run-id <run_id>
+chaldea-runtime --state-dir /abs/outside/state insights --run-id <run_id>
 chaldea-runtime --state-dir /abs/outside/state decisions --run-id <run_id>
 chaldea-runtime --state-dir /abs/outside/state decide --run-id <run_id> --task-id 1 --decision-id <decision_id> --approve --note "Granted"
 chaldea-runtime --state-dir /abs/outside/state cancel --run-id <run_id>
@@ -198,6 +211,8 @@ chaldea-runtime --state-dir /abs/outside/state export-trace --run-id <run_id> --
 ```
 
 Use the exact ID returned by `decisions` for both `--approve` and `--reject`. A closed or mismatched ID cannot resolve a later request on the same task. If the reply is lost, list decisions again and assess any new request separately.
+
+`status` reports `recovery.route` and `recovery.reason`. `observe` means a manager held the lease. `inspect` means stalled progress, an outstanding verification hold or a concurrent state change (`observation_changed`); refresh before acting. Without a manager, `reconcile` covers uncertain calls, writers and run-owned sessions (`session_hold`), even after cancellation. `stopped` means a terminal state, a hard limit or no eligible work (for example, rejected prerequisites). `resolve_decision` and `wait_event` preserve their respective gates. Only `resume_original` suggests returning to the exact original request after rechecking identity, authority and limits. Advice never dispatches work or overrides a hold. For a supervised workflow follow the [receipt procedure](#automatic-workflow-handoff) using the original handoff or `workflow --resume-only`, not manual `resume`.
 
 Replay any exported trace against the Lean 4 runtime model:
 
@@ -227,11 +242,13 @@ For example, `host.json` may contain `{"version":1,"max_workers":2,"max_reviewer
 
 Initial admission precedes scheduling a fresh worker. Already prepared actions, including reviewers queued and charged by successful verification, retain their charge while waiting. Retry after capacity returns. If DoD admission fails, approve the `verification_resources` decision only after checking the reason. The supervisor rechecks the reported revision and repeats DoD without paying for another worker. Commands must be safe to repeat. A changed revision requires separate revalidation. Cancellation or ownership transfer fences each subsequent command, not a command already started.
 
-An interrupted supervisor or uncertain child exit can leave a reservation (`role.roleCap.heavyCap.supervisorPID.nonce`). Never infer exit from age or a PID alone. Stop admissions, reconcile the owning run, confirm all associated processes exited and obtain operator approval before removing **only** the identified empty slot directory. If ownership is unclear, keep it and investigate. Never remove the shared lock, clear the ledger or override a pending decision to force progress.
+Set `min_free_disk_mib` (1–4294967295) and `min_cpu_threads` (1–65535) on the host or project; the higher minimum wins. These measure caller-available space on the worktree volume and available parallelism, not reserved bytes or idle CPU. `preflight` with both settings paths reports `resources.required`, `observed`, `slots` and a blocking reason before running harness probes. Without settings it only reports observations. A preview reserves nothing; the supervisor checks again at admission and before launch. Missing required readings block launch.
+
+An interrupted supervisor can leave a reservation (`role.roleCap.heavyCap.supervisorPID.nonce`). `slots` lists only reservations bound to this state database, run and nonce. `configured: false` means the run did not join the host ledger. A null `hold` is **not** proof that all children exited. Stop admissions, reconcile the run and verify every associated exit, including descendants. With operator approval, append `--release SLOT --confirm-exit` to the `slots` command for that exact reservation. The command requires exclusive management, a confirmed supervisor exit, no unsettled action, verification or session, and an intact ownership marker. It never kills a process or clears any other hold. Legacy and unowned slots stay counted; investigate them separately. Never clear the shared lock or ledger.
 
 Each supervised DoD command owns an empty `dod-<worktree hash>` directory in the external state directory through confirmed exit, disk audit and recording any failure. `status` reports `verification_hold` if this marker blocks an otherwise ready run, including a paid turn at the turn limit. A replacement manager waits even if the host has spare capacity. If a crash or takeover interrupts a failure receipt, exit alone is not clearance: keep the hold, reconcile the result and require a new scope decision if the failure count cannot be established or reached three. Apply the same explicit cleanup approval as for a host reservation. Never clear an unresolved hold to rerun the command.
 
-A worktree mutation or unreadable disk audit after a command stops subsequent commands and counts as a failed check. Admission failures, including inability to create the marker, do not count as command failures. Another writer's edits during a denial are not attributed to DoD. After a successful worker receipt, recovery resumes verification of the reported revision, not a new worker. A failed final resource check leaves an already charged action prepared for retry.
+A worktree mutation or unreadable disk audit after a command stops subsequent commands and counts as a failed check. Admission failures, including inability to create the marker, do not count as command failures. Another writer's edits during a denial are not attributed to DoD. After a successful worker receipt, recovery resumes verification of the reported revision, not a new worker. A resource denial during reservation leaves an already charged action prepared for retry. After dispatch intent is committed, a definitive pre-spawn denial follows the launch interruption path: no process starts, the charge and attempt history remain, and a new turn requires a decision and available budget.
 
 If retry observations are unstable, `verification_unstable` retains the report. Stop competing edits before approving another observation. Only a stable revision mismatch invalidates the report. A repeatable `git diff --check` failure counts towards the three-failure limit. The supervisor records it with the worker receipt, even on the last budgeted turn, before another manager can take over.
 
@@ -291,6 +308,10 @@ With a deadline, a known quota reset after fallback exhaustion defers that task;
 ## Execution evidence
 
 `status --json` → `metrics.quality` reports completed/all planned tasks, distinct submitted tasks requiring check or review corrections/submitted tasks, and observed USD with priced/total attempts. Missing prices make total cost unknown, not free. Each task counts once even after restart. Ordinary runs lack a reference defect set: use [blinded observations](workflow.md#instruction-ablation) for detection rate. Token use is diagnostic, never a target allocation.
+
+`insights --run-id ID` aggregates the same repository root in this private state database, including failed attempts and review cost per successful task. Only complete prices count toward `priced_attempts` and `cost_coverage`. Partial OMP charges still count toward observed spending and the budget, but an interrupted, partially priced or historical OMP turn without proof of full pricing makes the total unknown.
+
+Tasks are grouped by first worker procedure and observed harness/model/requested effort. A comparison needs at least two runs, three tasks and two completions per binding. Missing prices or outcomes, mixed workers, sparse evidence, ties, quality tradeoffs or more than eight bindings cause abstention. `evaluate_on_matched_tasks` means observed cost per completion was lower by more than $0.000001 without worse completion or rework, not proven savings. No binding, policy or budget changes automatically.
 
 `status --json` separates actual progress from heartbeat and reports attempt timing, bindings, outcomes, observable usage and human decision waits. Missing usage is unknown, not a zero-cost guarantee. `review_findings` tracks discovery attempt, revision and status. Before a non-PASS verdict a reviewer can supply up to twelve `FINDING F1 tests src/main.rs:9` lines with unique IDs F1–F999, category `correctness`, `security`, `tests`, `scope`, `performance` or `docs`, and simple repository-relative ASCII locations. Only allowed locations on the same candidate reach an amendment worker, never free-form review text. Later reviews supersede earlier evidence; independent PASS resolves the task's findings. No finding grants permission or substitutes for verification.
 

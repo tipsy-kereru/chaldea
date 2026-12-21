@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 
 pub(super) use project::{annotate, Selection};
 
+const CLI_VERSION: &str = env!("CARGO_PKG_VERSION");
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Mode {
@@ -167,24 +169,18 @@ fn private_root(args: &ArgMatches) -> Result<PathBuf> {
     absolute(&dir)
 }
 
-fn source_root(args: &ArgMatches) -> Result<Option<PathBuf>> {
+fn source_root(args: &ArgMatches, packaged: Option<OsString>) -> Result<Option<PathBuf>> {
     if let Some(root) = path(args, "from")? {
         return Ok(Some(root));
     }
-    // The installed launcher must not adopt a caller's checkout or package environment.
-    if std::env::current_exe()?
-        .file_stem()
-        .is_some_and(|s| s == "chaldea-install")
-    {
-        if let Some(root) = std::env::var_os("CHALDEA_PACKAGE_ROOT") {
-            ensure!(
-                Path::new(&root).is_absolute(),
-                "Expected an absolute package root"
-            );
-            return Ok(Some(absolute(Path::new(&root))?));
-        }
-    }
-    Ok(None)
+    let Some(root) = packaged else {
+        return Ok(None);
+    };
+    ensure!(
+        Path::new(&root).is_absolute(),
+        "Expected an absolute package root"
+    );
+    Ok(Some(absolute(Path::new(&root))?))
 }
 
 fn ask(out: &mut dyn Write, message: &str) -> Result<String> {
@@ -279,12 +275,13 @@ impl Request<'_> {
                     out,
                     "{}",
                     json!({"inventory_only":true,"projects":registry.chaldea_projects_v1,
-                    "global_versions":self.versions,"exit":0})
+                    "global_versions":self.versions,"cli_version":CLI_VERSION,
+                    "root_version":self.versions.last(),"exit":0})
                 )?;
             } else {
                 writeln!(
                     out,
-                    "Inventory only; files not checked. Shared releases: {:?}",
+                    "Inventory only; files not checked. CLI {CLI_VERSION}, shared releases: {:?}",
                     self.versions
                 )?;
                 for item in registry.chaldea_projects_v1 {
@@ -343,6 +340,7 @@ impl Request<'_> {
 pub(super) fn run(
     command: &str,
     args: impl Iterator<Item = OsString>,
+    packaged: Option<OsString>,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<u8> {
@@ -367,13 +365,21 @@ pub(super) fn run(
             command != "doctor" || !args.get_flag("yes"),
             "doctor is read-only"
         );
+        ensure!(
+            command != "doctor"
+                || (!args.get_flag("until-init")
+                    && !["use", "pin", "to", "skip-version"]
+                        .iter()
+                        .any(|key| args.contains_id(key))),
+            "doctor checks the active selection; preview changes with init or update --check"
+        );
         for key in ["to", "pin", "skip-version"] {
             if let Some(v) = args.get_one::<String>(key) {
                 ensure!(handoff::valid_version(v), "Invalid --{key}; expected X.Y.Z");
             }
         }
         let root = private_root(&args)?;
-        let source = source_root(&args)?;
+        let source = source_root(&args, packaged)?;
         let interactive = !structured
             && !args.get_flag("check")
             && !args.get_flag("yes")
@@ -408,7 +414,9 @@ pub(super) fn run(
             writeln!(
                 out,
                 "{}",
-                json!({"mode":null,"installed_version":null,"global_versions":[],"recommendation":"hold","error":format!("{e:#}"),"exit":2})
+                json!({"mode":null,"installed_version":null,"global_versions":[],
+                "cli_version":CLI_VERSION,"root_version":null,"compatibility":"hold",
+                "recommendation":"hold","error":format!("{e:#}"),"exit":2})
             )?;
             Ok(2)
         }

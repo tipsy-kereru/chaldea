@@ -14,7 +14,7 @@ Audit backward too, periodically: list this file, rules and agent-read docs with
 
 Connect strong gates to required CI checks. AGENTS/skill prose alone is a weak constraint. Use defect fixtures to establish that a failed contract command actually blocks the commit/merge transition; a local pass or CI file is not remotely enforced protection.
 
-The managed block uses `<!-- chaldea:start -->` / `<!-- chaldea:end -->` and declares `Chaldea version: X.Y.Z`. It routes `chal:run`, `chal:route`, `chal:init` and the [23 skills](../skills/catalog.json) to actual paths. [init](../skills/init/SKILL.md) compares versions and initializes/upgrades; missing declaration means an unversioned old installation, not permission to overwrite newer actual metadata. Write the VERSION of the source actually selected and successfully installed, not a permanently hard-coded value. [update](../skills/update/SKILL.md) implements the same-task upgrade step or standalone lookup.
+The managed block uses `<!-- chaldea:start -->` / `<!-- chaldea:end -->` and declares `Chaldea version: X.Y.Z`. It routes `chal:run`, `chal:route`, `chal:init`, `chal:ratchet` and the [24 skills](../skills/catalog.json) to actual paths. [init](../skills/init/SKILL.md) compares versions and initializes/upgrades; missing declaration means an unversioned old installation, not permission to overwrite newer actual metadata. Write the VERSION of the source actually selected and successfully installed, not a permanently hard-coded value. [update](../skills/update/SKILL.md) implements the same-task upgrade step or standalone lookup.
 
 Preserve project authority and DoD. Portable installation requires checks before/after with the same target/root. Native-only requires pinned plugin identity, approved registration/invocation and native AGENTS routing, never a second portable install. Both require actual skill discovery/version evidence. Read-only comparison also forbids marker normalization. Follow the [version-first installation contract](../docs/install.md#0-version-pinned-installation-and-upgrades) and its bounded, backed-up `.caldea`/`.calidea` → `.chaldea` project-state migration.
 
@@ -56,10 +56,10 @@ Preserve project authority and DoD. Portable installation requires checks before
 
 ## Browser selection
 
-- Respect user-selected tools, higher-priority harness instructions and mandatory project browser/DoD. Within that boundary, prefer installed, connected **Aside or Lightpanda** when browser execution is needed. Inspect relevant skills, CLI version/help, MCP capabilities and actual connections; use supported syntax.
-- **Aside:** User interaction/handoff, login/MFA, user confirmation/approval, real-screen verification or work unavailable in ordinary headless mode. Use a mode/session the user can see and operate when intervention is required.
-- **Lightpanda:** Fast lightweight headless navigation, DOM/JavaScript extraction and automation without user intervention or visual verification. If required Web API/CDP features are unsupported, record the evidence and switch to Aside. Aside headless is also allowed when intervention/visual verification is unnecessary and Lightpanda is unavailable, disconnected or unsupported.
-- If unavailable, use an existing approved browser that meets requirements and explain why. BLOCK only work whose required handoff/verification cannot be replaced. Do not automatically install/change browsers, MCP, host/global settings, bypass approval or copy cookies, credentials or private content across tools/providers without authorization.
+- Respect user-selected tools, higher-priority harness instructions and mandatory project browser/DoD. Inspect installed capabilities and actual connections.
+- **Autonomous verification:** Prefer disposable headless Flashwright for web content. Require continuous focus observation and bind native input to the approved background window. Never attach to the active profile, steal focus or retry in the foreground; block if safe verification is unavailable.
+- **Interactive handoff:** Prefer Aside for user intervention, login/MFA and approvals. For non-visual DOM extraction prefer Lightpanda, then supported Aside headless.
+- Do not automatically install/change browsers, MCP or host/global settings, bypass approval or copy private content between tools without authorization.
 - Existing verification reports record tool, version, mode, choice/switch reason, actual results and unverified limits. DOM/text success is not visual/layout verification. See [chal:verify](../skills/verify/SKILL.md).
 
 ## Milestone DoD

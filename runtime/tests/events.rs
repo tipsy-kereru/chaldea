@@ -61,6 +61,143 @@ const START: [&str; 4] = ["--worktree", "repo", "--spec", "tasks.json"];
 const EVENT: [&str; 4] = ["--task-id", "7", "--event-id", "job-42"];
 
 #[test]
+fn session_controls_require_coordinator_and_external_state_while_reads_leave_no_traces(
+) -> Result<()> {
+    let tmp = fixture()?;
+    let root = tmp.path();
+    let repo = root.join("repo");
+    let state = root.join("sessions");
+    let call = |target: &Path, verb: &str| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_chaldea-runtime"));
+        cmd.current_dir(&repo)
+            .env_remove("CHALDEA_MANAGED_TURN")
+            .arg("--state-dir")
+            .arg(target)
+            .args(["session", verb, "--run-id", "interactive", "--json"]);
+        cmd
+    };
+    let args = [
+        "--task-id",
+        "7",
+        "--role",
+        "worker",
+        "--surface",
+        "orca-worker",
+        "--handle",
+        "dispatch-1",
+    ];
+    for verb in ["check", "list"] {
+        assert!(!call(&state, verb).output()?.status.success());
+    }
+    let local = repo.join("private");
+    assert!(!call(&local, "register")
+        .args(args)
+        .output()?
+        .status
+        .success());
+    assert!(!local.exists());
+    assert!(!call(&state, "register")
+        .args(args)
+        .env("CHALDEA_MANAGED_TURN", "1")
+        .output()?
+        .status
+        .success());
+    assert!(!state.exists());
+    assert_eq!(
+        success(call(&state, "register").args(args))?["state"],
+        "open"
+    );
+    let snapshot = || -> Result<_> {
+        let mut files = std::collections::BTreeMap::new();
+        for file in fs::read_dir(&state)? {
+            let path = file?.path();
+            let meta = path.metadata()?;
+            files.insert(
+                path.clone(),
+                (fs::read(path)?, meta.modified()?, meta.permissions()),
+            );
+        }
+        Ok((state.metadata()?.permissions(), files))
+    };
+    let linked = repo.join("untrusted.sqlite");
+    fs::hard_link(state.join(DEFAULT_DB_FILENAME), &linked)?;
+    assert!(!call(&state, "sweep").output()?.status.success());
+    fs::remove_file(linked)?;
+    let before = snapshot()?;
+    for verb in ["reconcile", "sweep"] {
+        let mut cmd = call(&state, verb);
+        if verb == "reconcile" {
+            cmd.args(["--handle", "dispatch-1"]);
+        }
+        let out = cmd
+            .args(["--task-id", "7"])
+            .env("CHALDEA_MANAGED_TURN", "1")
+            .output()?;
+        assert!(String::from_utf8_lossy(&out.stderr).contains("Managed turns cannot"));
+    }
+    assert_eq!(
+        success(call(&state, "list").env("CHALDEA_MANAGED_TURN", "1"))?[0]["state"],
+        "open"
+    );
+    assert_eq!(
+        success(&mut call(&state, "check"))?["open_active_sessions"],
+        1
+    );
+    let blocked = call(&state, "check").arg("--final").output()?;
+    assert_eq!(blocked.status.code(), Some(1));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&blocked.stdout)?["passed"],
+        false
+    );
+    assert_eq!(snapshot()?, before);
+    success(call(&state, "register").args([
+        "--task-id",
+        "7",
+        "--role",
+        "helper",
+        "--surface",
+        "orca-worker",
+        "--handle",
+        "dispatch-2",
+    ]))?;
+    let reconcile = |handle: &[&str]| {
+        call(&state, "reconcile")
+            .args(["--task-id", "7"])
+            .args(handle)
+            .output()
+    };
+    assert_eq!(reconcile(&[])?.status.code(), Some(2));
+    assert!(!reconcile(&["--handle", "missing"])?.status.success());
+    assert!(reconcile(&["--handle", "dispatch-1"])?.status.success());
+    let rows = success(&mut call(&state, "list"))?;
+    let status = |id: &str| {
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["handle"] == id)
+            .unwrap()["state"]
+            .clone()
+    };
+    assert_eq!(status("dispatch-1"), "reconciled");
+    assert_eq!(status("dispatch-2"), "open");
+    let db = rusqlite::Connection::open(state.join(DEFAULT_DB_FILENAME))?;
+    db.execute("DROP TABLE owned_sessions", [])?;
+    drop(db);
+    let legacy = snapshot()?;
+    assert!(!call(&state, "list").output()?.status.success());
+    assert_eq!(snapshot()?, legacy);
+    let out = Command::new(env!("CARGO_BIN_EXE_chaldea-runtime"))
+        .current_dir(&repo)
+        .arg("--state-dir")
+        .arg(&state)
+        .args(["verify", "--worktree", ".", "--run-id", "interactive"])
+        .output()?;
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--dossier"));
+    Ok(())
+}
+
+#[test]
 fn event_gates_survive_cli_restarts_and_signal_under_watch_lock() -> Result<()> {
     let tmp = fixture()?;
     let root = tmp.path();
@@ -120,7 +257,11 @@ fn only_fresh_tasks_in_active_runs_with_deadlines_accept_gates() -> Result<()> {
     success(cli(root, "unbounded", "start").args(START))?;
     rejected("unbounded")?;
     for id in ["scheduled", "cancelled"] {
-        success(cli(root, id, "start").args(START).args(["--deadline", "1h"]))?;
+        success(
+            cli(root, id, "start")
+                .args(START)
+                .args(["--deadline", "1h"]),
+        )?;
     }
     let invalid = cli(root, "scheduled", "wait-for")
         .args(EVENT)

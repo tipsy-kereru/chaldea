@@ -17,7 +17,11 @@ pub const OLD_END: &str = "<!-- caldea-workflow:end -->";
 pub const OWNER: &str = "<!-- chaldea:managed-skill:v1 -->";
 pub const OLD_OWNER: &str = "<!-- caldea-workflow:managed-skill:v1 -->";
 pub const MARKERS: [&str; 4] = [START, END, OLD_START, OLD_END];
-pub const COUNT: usize = 23;
+pub const COUNT: usize = 24;
+pub(crate) static CATALOG: LazyLock<Value> =
+    LazyLock::new(|| serde_json::from_str(include_str!("../../../skills/catalog.json")).unwrap());
+static STABLE_041: LazyLock<Value> =
+    LazyLock::new(|| serde_json::from_str(include_str!("tests/catalog-0.41.0.json")).unwrap());
 
 pub(crate) fn compare_versions(left: &str, right: &str) -> std::cmp::Ordering {
     // Validated decimal components have no leading zeros; no integer overflow limit.
@@ -196,19 +200,19 @@ fn plan_notice(
     Ok(())
 }
 
-pub(crate) fn catalog(package: &Path) -> Result<Value> {
-    let data: Value = serde_json::from_slice(&required(&package.join("skills/catalog.json"))?)?;
+// Only immutable reconstruction and managed selection may use the pre-ratchet
+// inventory. Source publication and direct installation require the current one.
+pub(crate) fn catalog(bytes: &[u8], installed: Option<&str>) -> Result<Value> {
+    let data: Value = serde_json::from_slice(bytes)?;
+    let historical = installed == Some("0.41.0") && data == *STABLE_041;
     ensure!(
-        data.as_object()
-            .is_some_and(|m| m.len() == 2 && m.contains_key("skills") && m.contains_key("legacy")),
-        "Invalid skills/catalog.json shape."
+        historical || data == *CATALOG,
+        "Incomplete or incompatible skills/catalog.json; use the matching verified package"
     );
-    let names = data["skills"]
-        .as_array()
-        .context("Catalog skills must contain 23 unique safe names.")?;
+    let names = data["skills"].as_array().context("Invalid skill list")?;
     let mut unique = HashSet::new();
     ensure!(
-        names.len() == COUNT
+        names.len() == (if historical { 23 } else { COUNT })
             && names.iter().all(|value| value.as_str().is_some_and(|name| {
                 name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
                     && name
@@ -216,11 +220,14 @@ pub(crate) fn catalog(package: &Path) -> Result<Value> {
                         .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
                     && unique.insert(name)
             })),
-        "Catalog skills must contain 23 unique safe names."
+        "Catalog must contain the exact release inventory of unique safe names."
     );
     let mut expected = serde_json::json!({"milestone-loop":"run", "i-have-adhd":"respond"});
     for &name in &unique {
-        if !matches!(name, "discover" | "harness" | "optimize" | "persistent") {
+        if !matches!(
+            name,
+            "discover" | "harness" | "optimize" | "persistent" | "ratchet"
+        ) {
             expected[format!("caldea-{name}")] = Value::from(name);
         }
     }
@@ -235,6 +242,25 @@ pub(crate) fn catalog(package: &Path) -> Result<Value> {
         "Catalog is missing required entry skills."
     );
     Ok(data)
+}
+
+#[test]
+fn only_the_exact_installed_stable_inventory_is_historical() {
+    let bytes = include_bytes!("tests/catalog-0.41.0.json");
+    assert!(catalog(bytes, None).is_err());
+    assert!(catalog(bytes, Some("0.42.0")).is_err());
+    for i in 0..4 {
+        let mut data = STABLE_041.clone();
+        match i {
+            0 => {
+                data["skills"].as_array_mut().unwrap().pop();
+            }
+            1 => data["skills"][4] = Value::from("ratchet"),
+            2 => data["skills"][4] = Value::from("../outside"),
+            _ => data["legacy"]["caldea-ratchet"] = Value::from("ratchet"),
+        }
+        assert!(catalog(&serde_json::to_vec(&data).unwrap(), Some("0.41.0")).is_err());
+    }
 }
 
 pub(crate) fn skill_header(
@@ -549,20 +575,46 @@ pub fn plan_python_cleanup(
 }
 
 pub fn plan_files(options: &Options) -> Result<Vec<Change>> {
+    if options.skills.is_none() {
+        let original = read_file(&options.project.join("AGENTS.md"))?.unwrap_or_default();
+        managed_block(std::str::from_utf8(&original)?, &options.version)?;
+        return Ok(Vec::new());
+    }
+    // Selection::prepare verifies this exact package and launcher on every plan,
+    // including the locked re-plan. Never infer provenance from a file in --from.
+    let installed = options
+        .selection
+        .as_ref()
+        .and_then(|s| s.home.as_ref())
+        .filter(|home| options.package == home.join("packages").join(&options.version))
+        .map(|_| options.version.as_str());
+    let bytes = required(&options.package.join("skills/catalog.json"))?;
+    let inventory = catalog(&bytes, installed)?;
+    if let Some(source) = options
+        .selection
+        .as_ref()
+        .and_then(|s| s.local_source.as_ref())
+    {
+        let supplied = required(&source.join("skills/catalog.json"))?;
+        ensure!(
+            catalog(&supplied, None)? == inventory,
+            "Conflicting skill inventories for {} at {source:?} and {:?}; use a distinct release version",
+            options.version,
+            options.package
+        );
+    }
+    plan_catalog(options, &inventory)
+}
+
+pub(crate) fn plan_catalog(options: &Options, data: &Value) -> Result<Vec<Change>> {
     let Options {
         package,
         version,
         project,
-        skills,
         ..
     } = options;
     let agents = project.join("AGENTS.md");
-    let Some(root) = skills else {
-        let original = read_file(&agents)?.unwrap_or_default();
-        managed_block(std::str::from_utf8(&original)?, version)?;
-        return Ok(Vec::new());
-    };
-    let data = catalog(package)?;
+    let root = options.skills.as_ref().unwrap();
     let names: Vec<_> = data["skills"]
         .as_array()
         .unwrap()
@@ -571,8 +623,14 @@ pub fn plan_files(options: &Options) -> Result<Vec<Change>> {
         .collect();
     let name_set = names.iter().copied().collect();
     let sources = package.join("skills");
-    let mut files = Vec::with_capacity(COUNT);
-    let mut source_paths = Vec::with_capacity(COUNT + 2);
+    if names.len() != COUNT {
+        ensure!(
+            crate::fsops::inspect(&root.join("chal-ratchet/SKILL.md"))?.is_none(),
+            "Mixed inventories: chal-ratchet is not part of the selected stable 0.41.0 release"
+        );
+    }
+    let mut files = Vec::with_capacity(names.len());
+    let mut source_paths = Vec::with_capacity(names.len() + 2);
     source_paths.push(package.join("LICENSE"));
     for &name in &names {
         let path = sources.join(name).join("SKILL.md");

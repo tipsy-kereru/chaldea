@@ -1,7 +1,7 @@
 ---
 name: review-triage
 description: "Preserve finding IDs, discovery revisions, conditions, impact, source, and evidence while deciding fixed, false-positive, intended, or approved deferral; never waive blockers or mandatory DoD through deferral."
-metadata: {"version": "0.41.0"}
+metadata: {"version": "0.42.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -25,7 +25,7 @@ Read [context](../context/SKILL.md), reuse a valid same-task record or establish
 | approved deferral | Actual authorized approver, reason, follow-up item/owner/conditions, and evidence current authority/DoD permits deferral |
 
 4. Thread closure, labels, or agreement alone are not resolution. **Unresolved blockers, unmet mandatory DoD, and missing required security evidence cannot be waived through approved-deferral wording.** Deferral approval grants no new commit/merge/install authority.
-5. Give every blocking finding, and every finding that repeats an earlier ID or condition, a **promotion** record. Pick the first rung that works, in this order: an architecture/API change that makes the mistake impossible; a type; a lint/static check; a test (regression or property); a prose rule; or `none` with a reason. A lint/static check's error message names the root-cause fix, not only the violation. Add the check that stops new occurrences first, then clean up existing occurrences or record what remains. Stay inside approved scope: a check outside it is recorded as `proposed` follow-up, never added silently. Prose is for judgment calls that no mechanical rung can express.
+5. Give every blocking finding, and every finding that repeats an earlier ID or condition, a **promotion** record. Pick the first rung that works, in this order: an architecture/API change that makes the mistake impossible; a type; a lint/static check; a test (regression or property); a prose rule; or `none` with a reason. A lint/static check's error message names the root-cause fix, not only the violation. Add the check that stops new occurrences first, then clean up existing occurrences or record what remains. Stay inside approved scope: a check outside it is recorded as `proposed` follow-up for [ratchet](../ratchet/SKILL.md) (Mode B) with an explicit `WHEN <observable condition>, <check>` target, never added silently. Prose is for judgment calls that no mechanical rung can express.
 6. Focus re-review on fix diff, changed impact, and existing open findings while including callers/contracts. Do not repeat disposed findings without new conditions/impact. Verify/review the changed base/head/dirty identity; PASS from another identity cannot close it.
 
 ## Validating a correction

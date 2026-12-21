@@ -2,11 +2,14 @@
 use crate::store::validate_state_dir;
 use anyhow::{ensure, Context, Result};
 use chaldea_settings::Resolved;
+use serde_json::{json, Value};
 use std::{
     fs::{self, File},
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
+
+pub(crate) mod recovery;
 
 pub(crate) const LEDGER: &str = "runtime-slots-v1";
 
@@ -17,43 +20,140 @@ pub(crate) struct Capacity(String);
 #[derive(Debug, PartialEq)]
 pub(crate) struct Limits {
     root: PathBuf,
+    worktree: PathBuf,
     workers: u64,
     reviewers: u64,
     heavy: u64,
-    memory: u64,
+    floors: Resources<u64>,
+}
+
+#[derive(Debug, Default, PartialEq, serde::Serialize)]
+struct Resources<T> {
+    free_memory_mib: T,
+    free_disk_mib: T,
+    cpu_threads: T,
 }
 
 impl Limits {
-    pub fn take(root: PathBuf, view: &mut Resolved) -> Self {
+    pub fn take(root: PathBuf, view: &mut Resolved, worktree: &Path) -> Self {
         let mut limit = |key, default| {
             view.remove(key)
                 .map_or(default, |v| v.value.as_u64().unwrap())
         };
         Self {
             root: root.join(LEDGER),
+            worktree: worktree.to_owned(),
             workers: limit("max_workers", u64::MAX),
             reviewers: limit("max_reviewers", u64::MAX),
             heavy: limit("max_heavy_jobs", u64::MAX),
-            // A command or agent can both build and measure; never infer a cheaper class from argv.
-            memory: limit("min_free_memory_mib", 0)
-                .max(limit("min_build_memory_mib", 0))
-                .max(limit("min_measurement_memory_mib", 0)),
+            floors: Resources {
+                // A command or agent can both build and measure; never infer a cheaper class from argv.
+                free_memory_mib: limit("min_free_memory_mib", 0)
+                    .max(limit("min_build_memory_mib", 0))
+                    .max(limit("min_measurement_memory_mib", 0)),
+                free_disk_mib: limit("min_free_disk_mib", 0),
+                cpu_threads: limit("min_cpu_threads", 0),
+            },
         }
     }
 
-    fn check_memory(&self) -> Result<()> {
-        if self.memory > 0 {
-            let available = available_mib().context("Cannot measure available physical memory")?;
+    fn check_floors(&self) -> Result<()> {
+        self.floors
+            .check(&self.floors.measure(&self.worktree, false))
+    }
+}
+
+impl Resources<u64> {
+    fn measure(&self, worktree: &Path, preview: bool) -> Resources<Option<u64>> {
+        Resources {
+            free_memory_mib: (preview || self.free_memory_mib > 0)
+                .then(available_mib)
+                .flatten(),
+            free_disk_mib: (preview || self.free_disk_mib > 0)
+                .then(|| disk_mib(worktree))
+                .flatten(),
+            cpu_threads: (preview || self.cpu_threads > 0)
+                .then(|| {
+                    std::thread::available_parallelism()
+                        .ok()
+                        .map(|n| n.get() as u64)
+                })
+                .flatten(),
+        }
+    }
+
+    fn check(&self, observed: &Resources<Option<u64>>) -> Result<()> {
+        for (name, unit, floor, reading) in [
+            (
+                "memory",
+                " MiB",
+                self.free_memory_mib,
+                observed.free_memory_mib,
+            ),
+            (
+                "worktree disk",
+                " MiB",
+                self.free_disk_mib,
+                observed.free_disk_mib,
+            ),
+            ("CPU threads", "", self.cpu_threads, observed.cpu_threads),
+        ] {
+            if floor == 0 {
+                continue;
+            }
+            let available = reading.with_context(|| format!("Cannot measure available {name}"))?;
             ensure!(
-                available >= self.memory,
+                available >= floor,
                 Capacity(format!(
-                    "Available memory {available} MiB below {} MiB requirement",
-                    self.memory
+                    "Available {name} {available}{unit} below {floor}{unit} requirement"
                 ))
             );
         }
         Ok(())
     }
+}
+
+#[cfg(windows)]
+fn disk_mib(worktree: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let mut path: Vec<u16> = worktree.as_os_str().encode_wide().collect();
+    if path.contains(&0) {
+        return None;
+    }
+    path.push(0);
+    let mut available = 0;
+    // SAFETY: path is terminated; only caller-available bytes are requested.
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            path.as_ptr(),
+            &mut available,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    (ok != 0).then_some(available >> 20)
+}
+
+#[cfg(unix)]
+fn disk_mib(worktree: &Path) -> Option<u64> {
+    use std::{ffi::CString, mem::MaybeUninit, os::unix::ffi::OsStrExt};
+    let path = CString::new(worktree.as_os_str().as_bytes()).ok()?;
+    let mut info = MaybeUninit::uninit();
+    // SAFETY: the path stays live and statvfs initializes the output on success.
+    let info = unsafe {
+        if libc::statvfs(path.as_ptr(), info.as_mut_ptr()) != 0 {
+            return None;
+        }
+        info.assume_init()
+    };
+    let blocks = u64::try_from(info.f_bavail).ok()?;
+    Some(blocks.checked_mul(info.f_frsize as u64)? >> 20)
+}
+
+#[cfg(not(any(windows, unix)))]
+fn disk_mib(_: &Path) -> Option<u64> {
+    None
 }
 
 #[cfg(windows)]
@@ -135,9 +235,128 @@ impl Drop for Guard {
     }
 }
 
+fn parse_slot(name: &str) -> Result<(&str, u64, u64, u32, Uuid)> {
+    let mut parts = name.split('.');
+    let mut next = || parts.next().context("Unrecognized host reservation");
+    let role = next()?;
+    ensure!(
+        matches!(role, "worker" | "reviewer" | "dod"),
+        "Unrecognized host reservation"
+    );
+    let role_limit = next()?.parse()?;
+    let heavy_limit = next()?.parse()?;
+    let pid = next()?.parse()?;
+    let nonce = Uuid::parse_str(next()?)?;
+    ensure!(parts.next().is_none(), "Unrecognized host reservation");
+    Ok((role, role_limit, heavy_limit, pid, nonce))
+}
+
+struct Slots<'a> {
+    role: &'a str,
+    requested: u64,
+    role_limit: u64,
+    role_used: u64,
+    heavy_limit: u64,
+    heavy_used: u64,
+}
+
+impl<'a> Slots<'a> {
+    fn new(limits: &Limits, role: &'a str) -> Result<Self> {
+        let requested = match role {
+            "worker" => limits.workers,
+            "reviewer" => limits.reviewers,
+            "dod" => u64::MAX,
+            _ => anyhow::bail!("Unknown resource role"),
+        };
+        Ok(Self {
+            role,
+            requested,
+            role_limit: requested,
+            role_used: 0,
+            heavy_limit: limits.heavy,
+            heavy_used: 0,
+        })
+    }
+
+    fn count(&mut self, root: &Path) -> Result<()> {
+        for item in fs::read_dir(root)? {
+            let entry = item?;
+            let name = entry.file_name();
+            if name == "admission.lock" {
+                ensure!(entry.file_type()?.is_file(), "Invalid host admission lock");
+                continue;
+            }
+            ensure!(entry.file_type()?.is_dir(), "Unrecognized host reservation");
+            let (role, role_limit, heavy_limit, _, _) =
+                parse_slot(name.to_str().context("Unknown host reservation")?)?;
+            self.heavy_limit = self.heavy_limit.min(heavy_limit);
+            if role == self.role {
+                self.role_used += 1;
+                self.role_limit = self.role_limit.min(role_limit);
+            }
+            self.heavy_used += 1;
+        }
+        Ok(())
+    }
+
+    fn check(&self) -> Result<()> {
+        ensure!(
+            self.role_used < self.role_limit,
+            Capacity(format!(
+                "No available {} slot (limit {})",
+                self.role, self.role_limit
+            ))
+        );
+        ensure!(
+            self.heavy_used < self.heavy_limit,
+            Capacity(format!(
+                "No available heavy job slot (limit {})",
+                self.heavy_limit
+            ))
+        );
+        Ok(())
+    }
+}
+
+// Advisory only: don't create a ledger, lock file or reservation.
+pub(crate) fn preview(limits: Option<&Limits>, role: &str, worktree: &Path) -> Result<Value> {
+    let mut slots = None;
+    let mut status = Ok(());
+    let unset = Resources::default();
+    let required = if let Some(limits) = limits {
+        ensure!(worktree == limits.worktree, "Resource worktree mismatch");
+        validate_state_dir(&limits.root, &[])?;
+        let mut counts = Slots::new(limits, role)?;
+        if limits.root.try_exists()? {
+            counts.count(&limits.root)?;
+        }
+        status = counts.check();
+        slots = Some(json!({
+            "role_used": counts.role_used,
+            "role_limit": (counts.role_limit != u64::MAX).then_some(counts.role_limit),
+            "heavy_used": counts.heavy_used,
+            "heavy_limit": (counts.heavy_limit != u64::MAX).then_some(counts.heavy_limit),
+        }));
+        &limits.floors
+    } else {
+        &unset
+    };
+    let observed = required.measure(worktree, true);
+    let reason = status.and_then(|_| required.check(&observed)).err();
+    Ok(json!({
+        "ok": reason.is_none(),
+        "reason": reason.map(|e| e.to_string()),
+        "role": role,
+        "slots": slots,
+        "required": required,
+        "observed": observed,
+    }))
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Permit {
     slot: Option<PathBuf>,
+    owner: Option<PathBuf>,
     verification: Option<PathBuf>,
     running: bool,
 }
@@ -151,50 +370,13 @@ impl Permit {
         validate_state_dir(root, &[])?;
         fs::create_dir_all(root)?;
         let _lock = Guard::lock(root)?;
-        let mut cap = match role {
-            "worker" => limits.workers,
-            "reviewer" => limits.reviewers,
-            "dod" => u64::MAX,
-            _ => anyhow::bail!("Unknown resource role"),
-        };
-        let requested = cap;
-        let mut heavy = limits.heavy;
-        let (mut same, mut total) = (0, 0);
-        for item in fs::read_dir(root)? {
-            let entry = item?;
-            let name = entry.file_name();
-            if name == "admission.lock" {
-                continue;
-            }
-            let name = name.to_str().context("Unknown host reservation")?;
-            let parts: Vec<_> = name.split('.').collect();
-            ensure!(
-                entry.file_type()?.is_dir()
-                    && parts.len() == 5
-                    && matches!(parts[0], "worker" | "reviewer" | "dod"),
-                "Unrecognized host reservation"
-            );
-            parts[3].parse::<u32>()?;
-            Uuid::parse_str(parts[4])?;
-            let role_limit = parts[1].parse::<u64>()?;
-            heavy = heavy.min(parts[2].parse()?);
-            if role == parts[0] {
-                same += 1;
-                cap = cap.min(role_limit);
-            }
-            total += 1;
-        }
-        ensure!(
-            same < cap,
-            Capacity(format!("No available {role} slot (limit {cap})"))
-        );
-        ensure!(
-            total < heavy,
-            Capacity(format!("No available heavy job slot (limit {heavy})"))
-        );
-        limits.check_memory()?;
+        let mut slots = Slots::new(limits, role)?;
+        slots.count(root)?;
+        slots.check()?;
+        limits.check_floors()?;
         let slot = root.join(format!(
-            "{role}.{requested}.{}.{}.{}",
+            "{role}.{}.{}.{}.{}",
+            slots.requested,
             limits.heavy,
             std::process::id(),
             Uuid::new_v4().simple()
@@ -202,20 +384,36 @@ impl Permit {
         fs::create_dir(&slot)?;
         Ok(Self {
             slot: Some(slot),
+            owner: None,
             verification: None,
             running: false,
         })
     }
 
-    pub fn check(&self, limits: Option<&Limits>) -> Result<()> {
+    pub fn check(&self, limits: Option<&Limits>, role: &str) -> Result<()> {
         if let Some(slot) = &self.slot {
             let limits = limits.context("Missing host settings")?;
+            let (held, cap, heavy, _, _) = parse_slot(
+                slot.file_name()
+                    .and_then(|s| s.to_str())
+                    .context("Invalid slot")?,
+            )?;
+            ensure!(
+                held == role && cap == Slots::new(limits, role)?.requested && heavy == limits.heavy,
+                "Host reservation no longer matches role or limits"
+            );
             validate_state_dir(slot, &[])?;
             ensure!(
                 slot.parent() == Some(&limits.root) && slot.is_dir(),
                 "Host reservation lost"
             );
-            limits.check_memory()?;
+            if let Some(owner) = &self.owner {
+                validate_state_dir(owner, &[])?;
+                ensure!(owner.is_dir(), "Host reservation ownership lost");
+            }
+            limits.check_floors()?;
+        } else {
+            ensure!(limits.is_none(), "Missing host reservation");
         }
         Ok(())
     }
@@ -252,7 +450,7 @@ impl Drop for Permit {
             if !self.running {
                 if let Ok(_guard) = Guard::lock(slot.parent().unwrap()) {
                     // Failure leaves a conservative occupied slot, never an extra allowance.
-                    if let Err(err) = fs::remove_dir(slot) {
+                    if let Err(err) = recovery::remove_slot(slot, self.owner.as_deref()) {
                         eprintln!("Host reservation not released: {err}");
                     }
                 } else {
@@ -273,11 +471,120 @@ mod tests {
     fn limits(root: &Path) -> Limits {
         Limits {
             root: root.join("slots"),
+            worktree: root.to_owned(),
             workers: 1,
             reviewers: 1,
             heavy: 2,
-            memory: 0,
+            floors: Resources::default(),
         }
+    }
+
+    #[test]
+    fn preview_is_read_only_and_counts_live_stricter_limits() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let mut l = limits(root);
+        l.heavy = 1;
+        assert_eq!(preview(Some(&l), "worker", root)?["ok"], true);
+        assert!(!l.root.exists());
+        let permit = Permit::reserve(Some(&l), "worker")?;
+        l.workers = 2;
+        l.heavy = 2;
+        let worker = preview(Some(&l), "worker", root)?;
+        assert_eq!(worker["ok"], false);
+        assert_eq!(worker["slots"]["role_used"], 1);
+        assert_eq!(worker["slots"]["role_limit"], 1);
+        let dod = preview(Some(&l), "dod", root)?;
+        assert_eq!(dod["ok"], false);
+        assert_eq!(dod["slots"]["heavy_used"], 1);
+        assert_eq!(dod["slots"]["heavy_limit"], 1);
+        assert!(dod["reason"].as_str().unwrap().contains("heavy job"));
+        drop(permit);
+        assert_eq!(preview(Some(&l), "worker", root)?["ok"], true);
+        fs::write(l.root.join("unknown"), "not a reservation")?;
+        assert!(preview(Some(&l), "worker", root).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn resolved_floors_require_all_three_readings_at_the_stricter_bound() -> Result<()> {
+        use chaldea_settings::{resolve, Document, Scope::*};
+
+        let mut view = resolve(
+            &Document::empty(Global),
+            &Document::parse(
+                Project,
+                br#"{"version":1,"min_build_memory_mib":8,"min_free_disk_mib":16,"min_cpu_threads":2}"#,
+            )?,
+            &Document::empty(Session),
+            &Document::parse(
+                Host,
+                br#"{"version":1,"min_free_memory_mib":2,"min_free_disk_mib":4,"min_cpu_threads":3}"#,
+            )?,
+            true,
+        )?;
+        let limits = Limits::take(PathBuf::from("host"), &mut view, Path::new("checkout"));
+        let mut observed = Resources {
+            free_memory_mib: Some(8),
+            free_disk_mib: Some(16),
+            cpu_threads: Some(3),
+        };
+        limits.floors.check(&observed)?;
+        observed.cpu_threads = None;
+        assert!(limits.floors.check(&observed).is_err());
+        observed.cpu_threads = Some(2);
+        assert!(limits.floors.check(&observed).is_err());
+        observed.cpu_threads = Some(3);
+        observed.free_disk_mib = Some(15);
+        assert!(limits.floors.check(&observed).is_err());
+        observed.free_disk_mib = Some(16);
+        observed.free_memory_mib = Some(7);
+        assert!(limits.floors.check(&observed).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn missing_worktree_reading_blocks_only_a_required_disk_floor() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let worktree = dir.path().join("checkout");
+        fs::create_dir(&worktree)?;
+        let mut l = limits(dir.path());
+        l.worktree = worktree.clone();
+        let permit = Permit::reserve(Some(&l), "worker")?;
+        #[cfg(any(windows, unix))]
+        assert!(disk_mib(&worktree).is_some());
+        fs::remove_dir(&worktree)?;
+        assert_eq!(preview(Some(&l), "reviewer", &worktree)?["ok"], true);
+        l.floors.free_disk_mib = 1;
+        let state = preview(Some(&l), "reviewer", &worktree)?;
+        assert_eq!(state["ok"], false);
+        assert_eq!(state["required"]["free_disk_mib"], 1);
+        assert!(state["observed"]["free_disk_mib"].is_null());
+        assert!(state["reason"].as_str().unwrap().contains("disk"));
+        assert!(permit.check(Some(&l), "worker").is_err());
+        assert!(Permit::reserve(Some(&l), "reviewer").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn disk_and_cpu_shortages_deny_reservation_and_launch() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut l = limits(dir.path());
+        let permit = Permit::reserve(Some(&l), "worker")?;
+        for resource in ["free_disk_mib", "cpu_threads"] {
+            l.floors = Resources::default();
+            if resource == "cpu_threads" {
+                l.floors.cpu_threads = u64::MAX;
+            } else {
+                l.floors.free_disk_mib = u64::MAX;
+            }
+            let state = preview(Some(&l), "dod", dir.path())?;
+            assert_eq!(state["ok"], false);
+            assert_eq!(state["required"][resource], u64::MAX);
+            assert!(permit.check(Some(&l), "worker").is_err());
+            assert!(Permit::reserve(Some(&l), "dod").is_err());
+        }
+        Ok(())
     }
 
     #[test]
@@ -323,18 +630,31 @@ mod tests {
     }
 
     #[test]
+    fn launch_requires_the_reserved_role_and_current_caps() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut limits = limits(dir.path());
+        let permit = Permit::reserve(Some(&limits), "worker")?;
+        permit.check(Some(&limits), "worker")?;
+        assert!(Permit::default().check(Some(&limits), "worker").is_err());
+        assert!(permit.check(Some(&limits), "reviewer").is_err());
+        limits.heavy = 1;
+        assert!(permit.check(Some(&limits), "worker").is_err());
+        Ok(())
+    }
+
+    #[test]
     fn memory_and_ownership_are_checked_again_at_launch() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let mut l = limits(dir.path());
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         assert!(available_mib().is_some());
         let permit = Permit::reserve(Some(&l), "worker")?;
-        l.memory = u64::MAX;
-        assert!(permit.check(Some(&l)).is_err());
+        l.floors.free_memory_mib = u64::MAX;
+        assert!(permit.check(Some(&l), "worker").is_err());
         assert!(Permit::reserve(Some(&l), "reviewer").is_err());
-        l.memory = 0;
+        l.floors.free_memory_mib = 0;
         fs::remove_dir(permit.slot.as_ref().unwrap())?;
-        assert!(permit.check(Some(&l)).is_err());
+        assert!(permit.check(Some(&l), "worker").is_err());
         fs::write(l.root.join("unknown"), "not a reservation")?;
         assert!(Permit::reserve(Some(&l), "worker").is_err());
         Ok(())

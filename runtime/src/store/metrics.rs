@@ -1,4 +1,5 @@
-//! Read-only status metrics. Never forward a report, trace payload or harness transcript.
+//! Read-only metrics. Never forward a report, trace payload or harness transcript.
+mod history;
 use super::{utc_now, StateStore};
 use crate::adapters::Execution;
 use crate::models::{AttemptRecord, OutboxRecord, OutboxStatus, RunRecord, TaskRecord, TaskStatus};
@@ -17,6 +18,8 @@ fn attempt_metrics(
     actions: &[OutboxRecord],
     now: &str,
     usage: &Value,
+    cost_usd: Option<f64>,
+    cost_complete: bool,
 ) -> Value {
     // list_outbox is ordered by action ID, not necessarily by dispatch order.
     let action = actions
@@ -61,7 +64,7 @@ fn attempt_metrics(
         "usage": {
             "input_tokens": usage["input_tokens"].as_u64(),
             "output_tokens": usage["output_tokens"].as_u64(),
-            "cost_usd": usage["cost_usd"].as_f64().filter(|cost| *cost >= 0.0),
+            "cost_usd": cost_usd, "cost_complete": cost_complete,
         },
     })
 }
@@ -176,17 +179,25 @@ impl StateStore {
             .filter(|task| task.status == TaskStatus::Done)
             .count();
         let mut priced = 0;
-        let mut cost = 0.0;
-        for attempt in attempts {
-            if let Some(value) = usage
-                .get(&attempt.action_id)
-                .and_then(|u| u["cost_usd"].as_f64())
-                .filter(|v| *v >= 0.0)
-            {
-                priced += 1;
-                cost += value;
-            }
-        }
+        let mut cost = None;
+        metrics["attempts"] = attempts
+            .iter()
+            .map(|attempt| {
+                let usage = usage.get(&attempt.action_id).unwrap_or(&Value::Null);
+                let usd = usage["cost_usd"].as_f64().filter(|v| *v >= 0.0);
+                // Only terminal snapshots establish full coverage without an attestation.
+                let complete = usd.is_some()
+                    && usage.get("cost_complete").map_or_else(
+                        || matches!(attempt.harness.as_str(), "claude" | "codex" | "agy"),
+                        |flag| flag == true,
+                    );
+                if let Some(value) = usd {
+                    *cost.get_or_insert(0.0) += value;
+                    priced += usize::from(complete);
+                }
+                attempt_metrics(attempt, actions, &now, usage, usd, complete)
+            })
+            .collect();
         // No reference defect set exists in ordinary runs. Findings are not ground truth.
         metrics["quality"] = json!({
             "tasks": tasks.len(), "completed": done,
@@ -195,20 +206,10 @@ impl StateStore {
             "rework_rate": (!submitted.is_empty()).then(|| rework.len() as f64 / submitted.len() as f64),
             "defect_detection_rate": null,
             "attempts": attempts.len(), "priced_attempts": priced,
-            "observed_cost_usd": (priced > 0).then_some(cost),
-            "cost_usd": (priced > 0 && priced == attempts.len()).then_some(cost)
+            "cost_coverage": (!attempts.is_empty()).then(|| priced as f64 / attempts.len() as f64),
+            "observed_cost_usd": cost,
+            "cost_usd": cost.filter(|_| priced == attempts.len())
         });
-        metrics["attempts"] = attempts
-            .iter()
-            .map(|attempt| {
-                attempt_metrics(
-                    attempt,
-                    actions,
-                    &now,
-                    usage.get(&attempt.action_id).unwrap_or(&Value::Null),
-                )
-            })
-            .collect();
         Ok((last, metrics))
     }
 }
@@ -272,7 +273,7 @@ mod tests {
         assert!(current["execution_v1"].is_null());
         assert_eq!(
             current["usage"],
-            json!({"input_tokens":null,"output_tokens":null,"cost_usd":null})
+            json!({"input_tokens":null,"output_tokens":null,"cost_usd":null,"cost_complete":false})
         );
         assert_eq!(active["metrics"]["steps"][1]["task_id"], 1);
         store.settle(
@@ -345,7 +346,7 @@ mod tests {
         assert_eq!(past["failure_category"], "permission_denied");
         assert_eq!(
             past["usage"],
-            json!({"input_tokens":0,"output_tokens":42,"cost_usd":0.125})
+            json!({"input_tokens":0,"output_tokens":42,"cost_usd":0.125,"cost_complete":true})
         );
         assert_eq!(metrics["user_interventions"], 1);
         assert_eq!(metrics["open_decision_count"], 0);

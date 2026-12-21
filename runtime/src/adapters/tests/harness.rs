@@ -16,12 +16,22 @@ fn main() {
         return;
     }
     if args.last().is_some_and(|arg| arg == "--help") && Path::new("help").exists() {
+        if Path::new(".git/late-floor.json").is_file() {
+            if Path::new(".git/probed").exists() {
+                fs::rename(".git/late-floor.json", ".chaldea-settings.json").unwrap();
+            } else {
+                fs::write(".git/probed", "").unwrap();
+            }
+        }
         println!("{}", fs::read_to_string("help").unwrap());
         return;
     }
     if args == ["--help"] {
         println!("--input-format --output-format --mode --model --effort --resume --sandbox --settings --disable-slash-commands --print-timeout");
         return;
+    }
+    if Path::new(".git/probed").exists() {
+        fs::write(".git/spawned", "").unwrap();
     }
     assert_eq!(env::var("CHALDEA_MANAGED_TURN").as_deref(), Ok("1"));
     assert!(!args

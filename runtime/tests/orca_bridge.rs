@@ -121,11 +121,74 @@ fn cli_start_status_cancel_export_and_readonly_no_create() -> Result<()> {
     let probes: Value = serde_json::from_slice(&preflight.stdout)?;
     assert_eq!(probes["preflight"][0]["ok"], false);
     assert_eq!(probes["preflight"][0]["role"], "reviewer");
+    assert_eq!(probes["resources"]["ok"], false);
+    let host = root.join("host");
+    let global = root.join("global");
+    fs::create_dir(&host)?;
+    fs::create_dir(&global)?;
+    fs::write(
+        host.join("host.json"),
+        r#"{"version":1,"min_cpu_threads":65535}"#,
+    )?;
+    let preview = cli(
+        root,
+        &[
+            "preflight",
+            "--worktree",
+            "repo",
+            "--harness",
+            "omp",
+            "--role",
+            "worker",
+            "--settings-global",
+            global.to_str().unwrap(),
+            "--settings-host",
+            host.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(preview.status.code(), Some(1));
+    let preview: Value = serde_json::from_slice(&preview.stdout)?;
+    assert_eq!(preview["resources"]["ok"], false);
+    assert_eq!(preview["harness_skipped"], "resources_blocked");
+    assert_eq!(preview["resources"]["required"]["cpu_threads"], 65535);
+    assert!(preview["resources"]["reason"]
+        .as_str()
+        .unwrap()
+        .to_lowercase()
+        .contains("cpu"));
+    assert!(!host.join("runtime-slots-v1").exists());
     assert!(!root.join("state").exists());
     let status = ["status", "--run-id", "cli-1", "--no-orca-probe", "--json"];
     assert!(!cli(&repo, &status).status.success());
     assert!(!repo.join("state").exists());
     fs::create_dir(repo.join("nested"))?;
+    assert!(git_command()
+        .current_dir(root)
+        .args(["init", "--bare", "bare"])
+        .output()?
+        .status
+        .success());
+    for invalid in ["repo/nested", "repo/.git", "bare"] {
+        let rejected = cli(
+            root,
+            &[
+                "preflight",
+                "--worktree",
+                invalid,
+                "--settings-global",
+                global.to_str().unwrap(),
+                "--settings-host",
+                host.to_str().unwrap(),
+            ],
+        );
+        assert_eq!(rejected.status.code(), Some(1));
+        let rejected: Value = serde_json::from_slice(&rejected.stdout)?;
+        assert_eq!(
+            rejected["resources"]["reason"],
+            "Expected a Git worktree root"
+        );
+        assert_eq!(rejected["harness_skipped"], "resources_blocked");
+    }
     let nested = cli(
         root,
         &["start", "--worktree", "repo/nested", "--spec", "spec.json"],
@@ -149,12 +212,28 @@ fn cli_start_status_cancel_export_and_readonly_no_create() -> Result<()> {
     assert_eq!(snap["status"], "active");
     assert_eq!(snap["base_rev"], started["base_rev"]);
     assert!(snap["orca"].is_null());
+    assert_eq!(snap["recovery"]["route"], "resume_original");
+    let slots = cli_json(root, &["slots", "--run-id", "cli-1"])?;
+    assert_eq!(slots["configured"], false);
+    assert_eq!(slots["slots"], json!([]));
+    let insights = cli_json(root, &["insights", "--run-id", "cli-1"])?;
+    assert_eq!(insights["runs"], 1);
+    assert_eq!(insights["quality"]["completion_rate"], 0.0);
+    assert!(insights["quality"]["cost_per_success_usd"].is_null());
+    assert_eq!(insights["recommendations"][0]["action"], "abstain");
+    assert!(!cli(
+        root,
+        &["slots", "--run-id", "cli-1", "--release", "../state"]
+    )
+    .status
+    .success());
     let text = cli(root, &status[..4]);
     assert!(text.status.success());
     assert_eq!(
         String::from_utf8(text.stdout)?.lines().collect::<Vec<_>>(),
         [
             "Run cli-1: status=active epoch=1 turns=0/6 waiting=ready",
+            "  recovery: resume_original — Recheck the original request, revision and limits; never create a replacement run",
             "  task 1 (Fix a.txt): ready round=0",
         ]
     );
@@ -228,7 +307,9 @@ fn cli_start_status_cancel_export_and_readonly_no_create() -> Result<()> {
     assert!(!root.join("wrong-index").exists());
     let cancelled = cli_json(root, &["cancel", "--run-id", "cli-1"])?;
     assert_eq!(cancelled["status"], "cancelled");
-    assert_eq!(cli_json(root, &status)?["waiting_reason"], "cancelled");
+    let stopped = cli_json(root, &status)?;
+    assert_eq!(stopped["waiting_reason"], "cancelled");
+    assert_eq!(stopped["recovery"]["route"], "stopped");
     let exported = cli_json(
         root,
         &[
@@ -290,6 +371,10 @@ fn orca_probe_and_detach_never_cancels_run() -> Result<()> {
     let unknown = observe()?;
     assert_eq!(unknown["waiting_reason"], "reconciling_unknown_actions:[1]");
     assert_eq!(unknown["active_worker"]["attempt_id"], attempt.attempt_id);
+    assert_eq!(unknown["recovery"]["route"], "reconcile");
+    let lease = store.manager_lock(id)?;
+    assert_eq!(observe()?["recovery"]["route"], "observe");
+    drop(lease);
     store.reconcile_action(id, 1, action.action_id, Some(true), 0.0)?;
     store.receive_delivery_and_schedule(id, 1, 1, 1, DeliveryOutcome::PermissionDenied, DeliveryOptions {
         attempt_id: Some(attempt.attempt_id),
@@ -299,6 +384,7 @@ fn orca_probe_and_detach_never_cancels_run() -> Result<()> {
     let waiting = observe()?;
     assert_eq!(waiting["open_decisions"].as_array().unwrap().len(), 1);
     assert_eq!(waiting["waiting_reason"], "waiting_human_decisions:[1]");
+    assert_eq!(waiting["recovery"]["route"], "resolve_decision");
     assert_eq!(waiting["orca"]["ready"], true);
     assert_eq!(waiting["orca"]["attached"], false);
     let summary = cli_json(root, &["decisions", "--run-id", id, "--json"])?;

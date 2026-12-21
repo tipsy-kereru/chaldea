@@ -117,7 +117,7 @@ fn executable_hash(path: &Path) -> Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
-fn assets(source: &Path, version: &str) -> Result<Files> {
+fn assets(source: &Path, version: &str, installed: bool) -> Result<Files> {
     let mut files = Files::new();
     for name in [
         "VERSION",
@@ -137,8 +137,10 @@ fn assets(source: &Path, version: &str) -> Result<Files> {
         template.contains("Chaldea version: {version}") && template.contains("{skill_root}"),
         "Invalid portable routing template"
     );
-    let catalog = package::catalog(source)?;
-    for name in catalog["skills"].as_array().unwrap() {
+    let catalog = package::catalog(&files["skills/catalog.json"], installed.then_some(version))?;
+    let skills = catalog["skills"].as_array().unwrap();
+    let count = skills.len();
+    for name in skills {
         let path = format!("skills/{}/SKILL.md", name.as_str().unwrap());
         let content = read(&source.join(&path))?;
         files.insert(path, content);
@@ -162,7 +164,7 @@ fn assets(source: &Path, version: &str) -> Result<Files> {
     options.project = project.clone();
     let agents = project.join("AGENTS.md");
     ensure!(options.version == version, "Package VERSION changed");
-    for change in package::plan_files(&options)? {
+    for change in package::plan_catalog(&options, &catalog)? {
         ensure!(change.old.is_none(), "Rendering destination changed");
         if change.path != agents {
             let relative = change.path.strip_prefix(&project)?;
@@ -174,13 +176,13 @@ fn assets(source: &Path, version: &str) -> Result<Files> {
         }
     }
     ensure!(
-        files.len() == 2 * package::COUNT + 7 && inspect(&project)?.is_none(),
+        files.len() == 2 * count + 7 && inspect(&project)?.is_none(),
         "Incomplete portable release"
     );
     Ok(files)
 }
 
-fn engine(source: &Path, installer: &[u8], license: &[u8]) -> Result<Files> {
+fn engine(source: &Path, version: &str, installer: &[u8], license: &[u8]) -> Result<Files> {
     let bin = source.join("bin");
     let launcher = bin.join(format!("chaldea-install{EXE_SUFFIX}"));
     // Cargo output can mix revisions. Only an approved platform package binds
@@ -196,7 +198,7 @@ fn engine(source: &Path, installer: &[u8], license: &[u8]) -> Result<Files> {
         "Use the matching verified installer from the supplied package"
     );
     let binary = read(&bin.join(RUNTIME))?;
-    let receipt = format!("{VERSION} {:x}\n", Sha256::digest(&binary)).into_bytes();
+    let receipt = format!("{version} {:x}\n", Sha256::digest(&binary)).into_bytes();
     ensure!(
         read(&bin.join(RECEIPT))? == receipt,
         "Invalid runtime receipt or package VERSION"
@@ -264,9 +266,16 @@ fn registration_name(name: &str) -> bool {
     NAME.is_match(name)
 }
 
-fn verify_release(home: &Path, version: &str) -> Result<Vec<u8>> {
+struct Verified {
+    proof: Vec<u8>,
+    skills: usize,
+}
+
+fn verify_release(home: &Path, version: &str) -> Result<Verified> {
     let root = home.join("packages").join(version);
-    let mut files = assets(&root, version)?;
+    let mut files = assets(&root, version, true).with_context(|| {
+        format!("Incomplete or incompatible Chaldea package {version} at {root:?}")
+    })?;
     let bin = home.join("engines").join(version);
     let engine = if directory(&bin)? {
         let hash = executable_hash(&bin.join(RUNTIME))?;
@@ -301,14 +310,23 @@ fn verify_release(home: &Path, version: &str) -> Result<Vec<u8>> {
         proof == origin(&files, engine.as_deref(), launcher),
         "Modified immutable Chaldea package {version}"
     );
+    let mut skills = 0;
     for (path, bytes) in &files {
         if path.starts_with("portable/") {
-            ensure!(read(&root.join(path))? == *bytes, "Modified {path}");
+            let actual = read(&root.join(path))
+                .with_context(|| format!("Incomplete Chaldea {version} inventory: {path}"))?;
+            ensure!(actual == *bytes, "Modified {path} in Chaldea {version}");
+            if path.ends_with("/SKILL.md") {
+                skills += 1;
+            }
         }
     }
     files.insert(ORIGIN.into(), proof);
     layout(&root, &files)?;
-    Ok(files.remove(ORIGIN).unwrap())
+    Ok(Verified {
+        proof: files.remove(ORIGIN).unwrap(),
+        skills,
+    })
 }
 
 fn launcher_digest(proof: &[u8]) -> Result<&str> {
@@ -319,21 +337,25 @@ fn launcher_digest(proof: &[u8]) -> Result<&str> {
         .context("Invalid Chaldea origin")
 }
 
-pub(super) fn verify(home: &Path, version: &str) -> Result<()> {
+pub(super) fn verify(home: &Path, version: &str) -> Result<usize> {
     ensure!(handoff::valid_version(version), "Invalid release version");
     let inventory = versions(home)?;
     let latest = inventory.last().context("Missing Chaldea installation")?;
-    if latest != version {
-        verify_release(home, version)?;
-    }
+    let active = verify_release(home, latest)?;
+    let digest = executable_hash(&launcher(home))
+        .with_context(|| format!("Missing or unsafe Chaldea launcher for {latest} at {home:?}"))?;
     ensure!(
-        launcher_digest(&verify_release(home, latest)?)? == executable_hash(&launcher(home))?,
-        "Modified Chaldea launcher"
+        launcher_digest(&active.proof)? == digest,
+        "Modified Chaldea launcher for {latest} at {home:?}"
     );
-    Ok(())
+    if latest == version {
+        Ok(active.skills)
+    } else {
+        Ok(verify_release(home, version)?.skills)
+    }
 }
 
-fn previous(home: &Path, next: &[u8]) -> Result<Option<Vec<u8>>> {
+fn previous(home: &Path, version: &str, next: &[u8]) -> Result<Option<Vec<u8>>> {
     let inventory = versions(home)?;
     let Some(latest) = inventory.last() else {
         ensure!(
@@ -346,15 +368,15 @@ fn previous(home: &Path, next: &[u8]) -> Result<Option<Vec<u8>>> {
         );
         return Ok(None);
     };
-    package::refuse_downgrade(latest, VERSION, home.display())?;
-    let proof = verify_release(home, latest)?;
+    package::refuse_downgrade(latest, version, home.display())?;
+    let proof = verify_release(home, latest)?.proof;
     ensure!(
         launcher_digest(&proof)? == executable_hash(&launcher(home))?,
         "Preserving modified Chaldea launcher"
     );
     ensure!(
-        latest != VERSION || proof == next,
-        "Conflicting immutable Chaldea release {VERSION}"
+        latest != version || proof == next,
+        "Conflicting immutable Chaldea release {version}; use a distinct newer release"
     );
     Ok(Some(proof))
 }
@@ -391,7 +413,7 @@ fn create(path: &Path, bytes: &[u8], executable: bool, parent: &PinnedDir) -> Re
     Ok(())
 }
 
-fn publish_tree(parent: &PinnedDir, files: &Files) -> Result<()> {
+fn publish_tree(parent: &PinnedDir, version: &str, files: &Files) -> Result<()> {
     parent.check()?;
     let temp = tempfile::tempdir_in(&parent.path)?;
     if let Some(private) = mode(true) {
@@ -408,13 +430,13 @@ fn publish_tree(parent: &PinnedDir, files: &Files) -> Result<()> {
         let dir = PinnedDir::pin(path.parent().unwrap())?;
         create(&path, bytes, name == RUNTIME, &dir)?;
     }
-    parent.capture(temp.path(), &parent.path.join(VERSION))?;
+    parent.capture(temp.path(), &parent.path.join(version))?;
     let _ = temp.keep();
     Ok(())
 }
 
-fn rollback_tree(parent: &PinnedDir, files: &Files) -> Result<()> {
-    let root = parent.child(Path::new(VERSION))?;
+fn rollback_tree(parent: &PinnedDir, version: &str, files: &Files) -> Result<()> {
+    let root = parent.child(Path::new(version))?;
     layout(&root.path, files)?;
     for (name, bytes) in files {
         let path = root.path.join(name);
@@ -427,7 +449,7 @@ fn rollback_tree(parent: &PinnedDir, files: &Files) -> Result<()> {
     }
     drop(root);
     for dir in directories(files).into_iter().rev() {
-        let path = parent.path.join(VERSION).join(dir);
+        let path = parent.path.join(version).join(dir);
         inspect(&path)?;
         fs::remove_dir(path)?;
     }
@@ -436,6 +458,7 @@ fn rollback_tree(parent: &PinnedDir, files: &Files) -> Result<()> {
 
 fn apply(
     home: &PinnedDir,
+    version: &str,
     files: &Files,
     engine: &Files,
     installer: &[u8],
@@ -452,7 +475,7 @@ fn apply(
         for (name, tree) in [("engines", engine), ("packages", files)] {
             if !tree.is_empty() {
                 let parent = home.child(Path::new(name))?;
-                publish_tree(&parent, tree)?;
+                publish_tree(&parent, version, tree)?;
                 published.push((parent, tree));
             }
         }
@@ -468,14 +491,14 @@ fn apply(
         create(&path, installer, true, &bin)?;
         installed = true;
         ensure!(
-            verify_release(&home.path, VERSION)? == files[ORIGIN]
+            verify_release(&home.path, version)?.proof == files[ORIGIN]
                 && executable_hash(&path)? == launcher_digest(&files[ORIGIN])?,
             "Published release changed during installation"
         );
         home.check()?;
         writeln!(
             out,
-            "PASS: published Chaldea {VERSION} at {}",
+            "PASS: published Chaldea {version} at {}",
             home.path.display()
         )?;
         Ok(())
@@ -503,7 +526,7 @@ fn apply(
             );
         }
         for (dir, tree) in published.into_iter().rev() {
-            undo(rollback_tree(&dir, tree));
+            undo(rollback_tree(&dir, version, tree));
         }
         ensure!(
             failures.is_empty(),
@@ -587,6 +610,16 @@ pub(super) fn publish_approved(
     out: &mut dyn Write,
     approve: impl FnOnce(&mut dyn Write, &str) -> Result<bool>,
 ) -> Result<u8> {
+    publish_version(home, source, VERSION, out, approve)
+}
+
+fn publish_version(
+    home: &Path,
+    source: &Path,
+    version: &str,
+    out: &mut dyn Write,
+    approve: impl FnOnce(&mut dyn Write, &str) -> Result<bool>,
+) -> Result<u8> {
     check_home(home)?;
     let existing = inspect(home)?.map(|_| PinnedDir::pin(home)).transpose()?;
     unlocked(home)?;
@@ -596,12 +629,12 @@ pub(super) fn publish_approved(
             && !contains_directory(home, source)?,
         "Package source and Chaldea home must be separate absolute directories"
     );
-    let mut files = assets(source, VERSION)?;
+    let mut files = assets(source, version, false)?;
     let installer = package::required(&std::env::current_exe()?)?;
-    let engine = engine(source, &installer, &files["LICENSE"])?;
+    let engine = engine(source, version, &installer, &files["LICENSE"])?;
     let digest = format!("{:x}", Sha256::digest(&installer));
     let proof = origin(&files, engine.get(RECEIPT).map(Vec::as_slice), &digest);
-    let old = previous(home, &proof)?;
+    let old = previous(home, version, &proof)?;
     if let Some(root) = &existing {
         root.check()?;
     } else {
@@ -612,7 +645,7 @@ pub(super) fn publish_approved(
     }
     unlocked(home)?;
     if old.as_ref() == Some(&proof) {
-        writeln!(out, "UNCHANGED: Chaldea {VERSION} at {}", home.display())?;
+        writeln!(out, "UNCHANGED: Chaldea {version} at {}", home.display())?;
         return Ok(0);
     }
     #[cfg(windows)]
@@ -653,7 +686,7 @@ pub(super) fn publish_approved(
             }
             locked(&PinnedDir::pin(&bin)?, || {
                 ensure!(
-                    previous(home, &files[ORIGIN])? == old
+                    previous(home, version, &files[ORIGIN])? == old
                         && !contains_directory(source, home)?
                         && !contains_directory(home, source)?,
                     "Chaldea installation changed before publication"
@@ -665,7 +698,15 @@ pub(super) fn publish_approved(
                         created.push(path);
                     }
                 }
-                apply(&root, &files, &engine, &installer, old.as_deref(), out)
+                apply(
+                    &root,
+                    version,
+                    &files,
+                    &engine,
+                    &installer,
+                    old.as_deref(),
+                    out,
+                )
             })
         })
     })();
@@ -693,7 +734,7 @@ mod tests {
             .unwrap()
             .parent()
             .unwrap();
-        for (name, content) in assets(repo, VERSION)? {
+        for (name, content) in assets(repo, VERSION, false)? {
             if !name.starts_with("portable/") {
                 let path = source.join(name);
                 fs::create_dir_all(path.parent().unwrap())?;
@@ -819,6 +860,217 @@ mod tests {
     }
 
     #[test]
+    fn stable_041_pin_survives_publication_of_the_ratchet_inventory() -> Result<()> {
+        const OLD: &str = "0.41.0";
+        const NEXT: &str = "0.42.0";
+        let (_temp, source, home) = fixture()?;
+        let root = home.join("packages").join(OLD);
+        let bin = home.join("engines").join(OLD);
+        fs::create_dir_all(home.join("bin"))?;
+        fs::create_dir_all(&bin)?;
+        let prior = b"stable 0.41.0 launcher";
+        create(
+            &launcher(&home),
+            prior,
+            true,
+            &PinnedDir::pin(&home.join("bin"))?,
+        )?;
+        let runtime = b"stable 0.41.0 engine";
+        create(&bin.join(RUNTIME), runtime, true, &PinnedDir::pin(&bin)?)?;
+        let receipt = format!("{OLD} {:x}\n", Sha256::digest(runtime));
+        fs::write(bin.join(RECEIPT), &receipt)?;
+        fs::write(bin.join(NOTICE), b"prior notice")?;
+
+        // Build the old v1 layout independently of today's catalog and renderer.
+        let catalog = include_bytes!("tests/catalog-0.41.0.json");
+        let mut files = Files::from([
+            ("VERSION".into(), b"0.41.0\n".to_vec()),
+            ("LICENSE".into(), b"prior notice".to_vec()),
+            ("skills/catalog.json".into(), catalog.to_vec()),
+            ("skills/respond/LICENSE".into(), b"respond notice".to_vec()),
+            ("portable/chal-run/LICENSE".into(), b"prior notice".to_vec()),
+            (
+                "portable/chal-respond/LICENSE".into(),
+                b"respond notice".to_vec(),
+            ),
+            (
+                "templates/portable-block.md".into(),
+                concat!(
+                    "<!-- chaldea:start -->\nChaldea version: {version}\n",
+                    "Actual portable skill root (JSON path): {skill_root}.\n",
+                    "<!-- chaldea:end -->\n"
+                )
+                .as_bytes()
+                .to_vec(),
+            ),
+        ]);
+        let inventory: serde_json::Value = serde_json::from_slice(catalog)?;
+        for name in inventory["skills"].as_array().unwrap() {
+            let name = name.as_str().unwrap();
+            for (dir, prefix) in [("skills", ""), ("portable", "chal-")] {
+                let text = format!(
+                    "---\nname: {prefix}{name}\ndescription: \"Stable\"\nmetadata: {{\"version\": \"{OLD}\"}}\n---\n{}\n[run](../{prefix}run/SKILL.md)\n",
+                    package::OWNER
+                );
+                files.insert(format!("{dir}/{prefix}{name}/SKILL.md"), text.into_bytes());
+            }
+        }
+        let proof = origin(
+            &files,
+            Some(receipt.as_bytes()),
+            &format!("{:x}", Sha256::digest(prior)),
+        );
+        files.insert(ORIGIN.into(), proof);
+        for (name, bytes) in &files {
+            let path = root.join(name);
+            fs::create_dir_all(path.parent().unwrap())?;
+            fs::write(path, bytes)?;
+        }
+        assert_eq!(verify(&home, OLD)?, 23);
+        let project = source.with_file_name("stable project");
+        fs::create_dir(&project)?;
+        let invoke = |project: &Path,
+                      verb: &str,
+                      extra: &[&str],
+                      packaged: Option<&Path>|
+         -> Result<(u8, Vec<u8>)> {
+            let mut args = vec![
+                "--home".into(),
+                home.clone().into_os_string(),
+                "--project".into(),
+                project.as_os_str().to_owned(),
+            ];
+            args.extend(extra.iter().map(std::ffi::OsString::from));
+            let mut output = Vec::new();
+            let code = crate::management::run(
+                verb,
+                args.into_iter(),
+                packaged.map(|p| p.as_os_str().to_owned()),
+                &mut output,
+                &mut io::sink(),
+            )?;
+            Ok((code, output))
+        };
+        let manage = |verb: &str, extra: &[&str]| invoke(&project, verb, extra, None);
+        let inspect_pin = || -> Result<serde_json::Value> {
+            let (code, output) = manage("doctor", &["--json"])?;
+            let report: serde_json::Value = serde_json::from_slice(&output)?;
+            assert_eq!(code, 0, "{report}");
+            assert_eq!(report["compatibility"], "pinned");
+            assert_eq!(report["skill_count"], 23);
+            assert_eq!(report["installed_version"], OLD);
+            Ok(report)
+        };
+        assert_eq!(
+            manage("init", &["--use", "global", "--pin", OLD, "--yes"])?.0,
+            0
+        );
+        assert_eq!(inspect_pin()?["root_version"], OLD);
+        let agents = project.join("AGENTS.md");
+        let before = fs::read(&agents)?;
+        let registry = fs::read(home.join("projects.json"))?;
+
+        let set_version = |version: &str| -> Result<()> {
+            let previous = fs::read_to_string(source.join("VERSION"))?;
+            fs::write(source.join("VERSION"), version)?;
+            for name in package::CATALOG["skills"].as_array().unwrap() {
+                let path = source.join(format!("skills/{}/SKILL.md", name.as_str().unwrap()));
+                let text = fs::read_to_string(&path)?;
+                fs::write(path, text.replace(previous.trim(), version))?;
+            }
+            Ok(())
+        };
+        let publish_as =
+            |version| publish_version(&home, &source, version, &mut io::sink(), |_, _| Ok(true));
+        set_version(OLD)?;
+        let from = source.to_str().unwrap();
+        for flag in ["--check", "--yes"] {
+            let args = ["--use", "local", "--from", from, flag];
+            for conflict in [
+                manage("init", &args),
+                invoke(&project, "init", &["--use", "local", flag], Some(&source)),
+            ] {
+                let error = conflict.unwrap_err().to_string();
+                assert!(error.contains("Conflicting skill inventories"), "{error}");
+            }
+        }
+        assert!(!project.join(".agents").exists());
+        assert_eq!(fs::read(&agents)?, before);
+        assert_eq!(fs::read(home.join("projects.json"))?, registry);
+        assert_eq!(inspect_pin()?["mode"], "global");
+        let conflict = publish_as(OLD).unwrap_err();
+        assert!(conflict.to_string().contains("Conflicting immutable"));
+        assert_eq!(read(&launcher(&home))?, prior);
+        set_version(NEXT)?;
+        let skill = root.join("portable/chal-run/SKILL.md");
+        fs::write(&skill, b"modified")?;
+        assert!(publish_as(NEXT).is_err());
+        assert_eq!(manage("doctor", &["--json"])?.0, 2);
+        assert_eq!(read(&skill)?, b"modified");
+        fs::write(&skill, &files["portable/chal-run/SKILL.md"])?;
+        fs::write(launcher(&home), b"modified launcher")?;
+        assert!(publish_as(NEXT).is_err());
+        fs::write(launcher(&home), prior)?;
+        assert_eq!(publish_as(NEXT)?, 0);
+        assert_eq!(versions(&home)?, [OLD, NEXT]);
+        assert_eq!(verify(&home, NEXT)?, 24);
+        let modified = fs::metadata(launcher(&home))?.modified()?;
+        assert_eq!(publish_as(NEXT)?, 0);
+        assert_eq!(fs::metadata(launcher(&home))?.modified()?, modified);
+        let report = inspect_pin()?;
+        assert_eq!(report["root_version"], NEXT);
+        assert_eq!(report["cli_version"], VERSION);
+        if NEXT != VERSION {
+            assert!(report["root_advice"].is_string());
+        }
+        assert_eq!(manage("update", &["--yes"])?.0, 0);
+        assert!(manage("update", &["--to", NEXT, "--yes"]).is_err());
+        assert_eq!(fs::read(&agents)?, before);
+        assert_eq!(fs::read(home.join("projects.json"))?, registry);
+        for (name, bytes) in &files {
+            assert_eq!(&read(&root.join(name))?, bytes);
+        }
+        assert_eq!(read(&bin.join(RUNTIME))?, runtime);
+        assert_eq!(manage("update", &["--pin", NEXT, "--yes"])?.0, 0);
+        assert!(fs::read_to_string(&agents)?.contains(&format!("Chaldea pin: {NEXT}")));
+        let local = ["--use", "local", "--from", from, "--yes"];
+        assert_eq!(manage("init", &local)?.0, 0);
+        let check = ["--use", "local", "--check"];
+        assert_eq!(invoke(&project, "init", &check, Some(&source))?.0, 0);
+        let ratchet = "chal-ratchet/SKILL.md";
+        let portable = home.join("packages").join(NEXT).join("portable");
+        assert_eq!(
+            read(&project.join(".agents/skills").join(ratchet))?,
+            read(&portable.join(ratchet))?
+        );
+
+        let pinned = source.with_file_name("historical local project");
+        fs::create_dir(&pinned)?;
+        let select = ["--use", "local", "--pin", OLD, "--yes"];
+        assert_eq!(invoke(&pinned, "init", &select, None)?.0, 0);
+        assert!(!pinned.join(".agents/skills").join(ratchet).exists());
+        set_version(OLD)?;
+        let (code, output) = invoke(
+            &pinned,
+            "init",
+            &["--use", "local", "--json"],
+            Some(&source),
+        )?;
+        let conflict: serde_json::Value = serde_json::from_slice(&output)?;
+        assert_eq!(code, 2, "{conflict}");
+        assert_eq!(conflict["compatibility"], "hold");
+        let (code, output) = invoke(&pinned, "doctor", &["--json"], Some(&source))?;
+        let report: serde_json::Value = serde_json::from_slice(&output)?;
+        assert_eq!(code, 0, "{report}");
+        assert_eq!(report["mode"], "local");
+        assert_eq!(report["compatibility"], "pinned");
+        assert_eq!(report["skill_count"], 23);
+        assert_eq!(report["content_verified"], true);
+        assert_eq!(verify(&home, OLD)?, 23);
+        Ok(())
+    }
+
+    #[test]
     fn late_failure_rolls_back_only_the_new_release_and_restores_launcher() -> Result<()> {
         let (_temp, source, home) = fixture()?;
         let old = "0.0.1";
@@ -831,7 +1083,7 @@ mod tests {
             true,
             &PinnedDir::pin(&home.join("bin"))?,
         )?;
-        let mut files = assets(&source, VERSION)?;
+        let mut files = assets(&source, VERSION, false)?;
         for (name, bytes) in &mut files {
             if name == "VERSION" || name.ends_with("/SKILL.md") {
                 *bytes = std::str::from_utf8(bytes)?
@@ -879,6 +1131,7 @@ mod tests {
         assert_eq!(select("update", &["--to", VERSION])?, 0);
         assert_ne!(fs::read(project.join("AGENTS.md"))?, before);
         verify(&home, old)?;
-        verify(&home, VERSION)
+        verify(&home, VERSION)?;
+        Ok(())
     }
 }

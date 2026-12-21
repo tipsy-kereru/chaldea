@@ -390,6 +390,33 @@ theorem no_overbooking (r cap floor free : Nat) :
 example : admit 1 1 2 2 4096 (some 4096) = true := by decide
 example : admit 0 0 2 1 4096 none = false := by decide
 
+-- Zero denotes an unset floor. A required reading must satisfy both layers.
+structure Resource where
+  host : Nat
+  project : Nat
+  available : Option Nat
+
+def meetsFloor (x : Resource) : Bool :=
+  decide (max x.host x.project ≤ x.available.getD 0)
+
+theorem required_reading (x : Resource) (required : 0 < x.host ∨ 0 < x.project)
+    (ok : meetsFloor x = true) :
+    ∃ n, x.available = some n ∧ x.host ≤ n ∧ x.project ≤ n := by
+  cases h : x.available <;> simp [meetsFloor, h] at ok ⊢ <;> omega
+
+-- Slots remain held, but a previous sample cannot satisfy the launch check.
+def floorsReady (memory disk cpu : Resource) : Bool :=
+  meetsFloor memory && meetsFloor disk && meetsFloor cpu
+
+theorem all_floors_required (m d c : Resource) (ok : floorsReady m d c = true) :
+    meetsFloor m = true ∧ meetsFloor d = true ∧ meetsFloor c = true := by
+  simp [floorsReady] at ok
+  exact ⟨ok.1.1, ok.1.2, ok.2⟩
+
+example : floorsReady ⟨2, 0, some 2⟩ ⟨4, 8, some 8⟩ ⟨4, 2, some 4⟩ = true := by decide
+example : floorsReady ⟨0, 0, none⟩ ⟨4, 8, none⟩ ⟨4, 2, some 4⟩ = false := by decide
+example : floorsReady ⟨0, 0, none⟩ ⟨4, 8, some 8⟩ ⟨4, 2, some 3⟩ = false := by decide
+
 -- Resource admission is not permission. Recheck the live lease at each DoD spawn.
 def verifyLaunch (active : Bool) (owner expected reported disk : Nat) : Bool :=
   active && owner == expected && reported == disk
@@ -449,6 +476,40 @@ def reserveTurn (approved : Bool) (turns : Nat) : Stage × Nat :=
 
 theorem denied_keeps_preparation (turns : Nat) :
     reserveTurn false turns = (.prepared, turns) := rfl
+
+-- At the spawn boundary use the live permit and the current settings/sample.
+-- A committed turn is never rolled back to prepared, even on definitive denial.
+def spawnReady (held current : Bool) (memory disk cpu : Resource) : Bool :=
+  held && current && floorsReady memory disk cpu
+
+theorem spawn_requires_live_capacity (h s : Bool) (m d c : Resource)
+    (ok : spawnReady h s m d c = true) :
+    h = true ∧ s = true ∧ meetsFloor m = true ∧ meetsFloor d = true ∧ meetsFloor c = true := by
+  simp [spawnReady] at ok
+  exact ⟨ok.1.1, ok.1.2, all_floors_required m d c ok.2⟩
+
+inductive Launch where
+  | interrupted | started | hold
+  deriving DecidableEq
+
+def spawnTurn (held current : Bool) (m d c : Resource) (receipt : Bool) (turns : Nat) :
+    Launch × Nat :=
+  if spawnReady held current m d c then
+    (if receipt then .started else .hold, turns)
+  else (.interrupted, turns)
+
+theorem committed_denial (h s receipt : Bool) (m d c : Resource) (turns : Nat)
+    (denied : floorsReady m d c = false) :
+    spawnTurn h s m d c receipt turns = (.interrupted, turns) := by
+  simp [spawnTurn, spawnReady, denied]
+
+theorem uncertain_launch_held (h s : Bool) (m d c : Resource) (turns : Nat)
+    (ready : spawnReady h s m d c = true) :
+    spawnTurn h s m d c false turns = (.hold, turns) := by
+  simp [spawnTurn, ready]
+
+example : spawnReady true true ⟨0, 0, none⟩ ⟨2, 3, some 3⟩ ⟨1, 0, some 1⟩ = true := by decide
+example : spawnReady true true ⟨0, 0, none⟩ ⟨2, 3, some 2⟩ ⟨1, 0, some 1⟩ = false := by decide
 
 -- The path check precedes the report receipt; recovery reads this single durable stage.
 def afterReceipt (audited reported : Bool) : Stage :=

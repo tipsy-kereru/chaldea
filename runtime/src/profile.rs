@@ -6,11 +6,14 @@ use crate::{
     adapters::resolve_binary,
     criteria::{Change, Inventory},
     disk_gate::{run_guarded_dod, snapshot_worktree, DodResult},
-    store::{is_link, resolve_git_common_root, validate_state_dir},
+    dossier::{build_dossier, CriteriaGuard, DossierInput},
+    session_ledger::check_sessions,
+    store::{is_link, resolve_git_common_root, validate_state_dir, StateStore},
     verification::{CheckKind, Contract},
 };
 use anyhow::{ensure, Context, Result};
 use chaldea_settings::handoff::{open_regular, read_receipt};
+pub use evidence::EvidenceOutcome;
 use evidence::Run;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -21,6 +24,7 @@ use std::{
     process::Command,
     time::{Duration, SystemTime},
 };
+use EvidenceOutcome::{Blocked, Fail, Pass};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -61,6 +65,21 @@ struct Scenario {
     id: String,
     check: String,
     evidence: Vec<String>,
+    #[serde(default)]
+    persistence: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Requirement<'a> {
+    evidence: &'a [String],
+    kind: Option<Kind>,
+    persistence: bool,
+}
+
+impl Requirement<'_> {
+    fn ui(&self) -> bool {
+        matches!(self.kind, Some(Kind::Web | Kind::Desktop))
+    }
 }
 
 fn label(s: &str) -> bool {
@@ -68,8 +87,8 @@ fn label(s: &str) -> bool {
 }
 
 impl Profile {
-    fn requirements(&self, root: &Path) -> Result<Vec<&[String]>> {
-        let mut artifacts = vec![&[][..]; self.contract.checks.len()];
+    fn requirements(&self, root: &Path) -> Result<Vec<Requirement<'_>>> {
+        let mut artifacts = vec![Requirement::default(); self.contract.checks.len()];
         let mut features = BTreeSet::new();
         let mut sources = BTreeSet::new();
         for feature in &self.features {
@@ -103,10 +122,18 @@ impl Profile {
                     .iter()
                     .position(|c| c.id == s.check)
                     .context("Unknown scenario check")?;
-                let required: &[&str] = match feature.kind {
-                    Kind::Web | Kind::Desktop => &["screenshot", "console", "e2e"],
-                    Kind::Api => &["success", "failure"],
-                    Kind::Concurrency => &["trace"],
+                let allowed_sets: &[&[&str]] = match feature.kind {
+                    Kind::Web => &[
+                        &["screenshot", "console", "e2e"],
+                        &["frames", "focus", "console", "e2e", "visual"],
+                    ],
+                    Kind::Desktop => &[
+                        &["screenshot", "console", "e2e"],
+                        &["frames", "focus", "visual"],
+                        &["frames", "focus", "console", "e2e", "visual"],
+                    ],
+                    Kind::Api => &[&["success", "failure"]],
+                    Kind::Concurrency => &[&["trace"]],
                     Kind::Cli => {
                         ensure!(
                             matches!(
@@ -116,9 +143,9 @@ impl Profile {
                             "Expected executable CLI scenario"
                         );
                         if s.evidence.is_empty() {
-                            &[]
+                            &[&[]]
                         } else {
-                            &["output"]
+                            &[&["output"]]
                         }
                     }
                     Kind::Library => {
@@ -129,22 +156,30 @@ impl Profile {
                             ),
                             "Expected library compatibility check"
                         );
-                        &[]
+                        &[&[]]
                     }
                 };
-                ensure!(
-                    s.evidence.len() == required.len()
-                        && required
+                let matched = allowed_sets.iter().copied().find(|req| {
+                    s.evidence.len() == req.len()
+                        && req
                             .iter()
-                            .all(|key| s.evidence.iter().any(|value| value == key)),
-                    "Invalid scenario evidence"
+                            .all(|key| s.evidence.iter().any(|value| value == key))
+                });
+                let required = matched.context("Invalid scenario evidence")?;
+                ensure!(
+                    !s.persistence || required.contains(&"frames"),
+                    "Persistence requires frame evidence"
                 );
                 if !required.is_empty() {
                     ensure!(
-                        artifacts[index].is_empty(),
+                        artifacts[index].evidence.is_empty(),
                         "Evidence check reused across scenarios"
                     );
-                    artifacts[index] = s.evidence.as_slice();
+                    artifacts[index] = Requirement {
+                        evidence: &s.evidence,
+                        kind: Some(feature.kind),
+                        persistence: s.persistence,
+                    };
                 }
             }
         }
@@ -200,7 +235,7 @@ fn load(path: &Path, root: &Path, common: &Path) -> Result<Profile> {
     let profile: Profile = serde_json::from_slice(&bytes)?;
     ensure!(
         profile.approved
-            && profile.version == 1
+            && matches!(profile.version, 1 | 2)
             && profile.worktree.is_absolute()
             && profile.worktree.canonicalize()? == root,
         "Unapproved profile"
@@ -277,28 +312,55 @@ fn environment(cmd: &mut Command) {
     }
 }
 
-fn outcome(dod: &DodResult) -> (&'static str, &'static str) {
-    match dod.failure_sig.as_deref() {
-        None if dod.passed => ("PASS", "verified"),
-        Some("unknown-exit" | "dod-audit-failed" | "missing-evidence" | "required-skip") => {
-            ("BLOCKED", "missing-evidence")
+impl EvidenceOutcome {
+    pub(crate) fn verdict(self) -> (&'static str, &'static str) {
+        match self {
+            Pass => ("PASS", "verified"),
+            Fail(reason) => ("FAIL", reason),
+            Blocked(reason) => ("BLOCKED", reason),
         }
-        Some("dod-mutated-worktree") => ("FAIL", "worktree-changed"),
-        Some("empty-selection") => ("FAIL", "empty-selection"),
+    }
+}
+
+fn outcome(dod: &DodResult) -> EvidenceOutcome {
+    match dod.failure_sig.as_deref() {
+        None if dod.passed => Pass,
+        Some("unknown-exit" | "dod-audit-failed" | "missing-evidence" | "required-skip") => {
+            Blocked("missing-evidence")
+        }
+        Some("dod-mutated-worktree") => Fail("worktree-changed"),
+        Some("empty-selection") => Fail("empty-selection"),
         _ if dod
             .results
             .last()
             .is_some_and(|r| r.exit_code < 0 || matches!(r.exit_code, 126 | 127)) =>
         {
-            ("BLOCKED", "tool-unavailable")
+            Blocked("tool-unavailable")
         }
-        _ => ("FAIL", "check-failed"),
+        _ => Fail("check-failed"),
     }
 }
 
 /// The caller controls host tools, Git configuration and a private profile
 /// directory (including its inherited ACLs). No installation or discovery writes.
 pub fn verify(root: &Path, profile: Option<&Path>) -> Result<Value> {
+    verify_with_options(root, profile, false, None, None)
+}
+
+/// Extended verification entrypoint supporting Review Dossier output and
+/// optional run-owned session hygiene checks (D042).
+pub fn verify_with_options(
+    root: &Path,
+    profile: Option<&Path>,
+    dossier: bool,
+    run_id: Option<&str>,
+    state_dir: Option<&Path>,
+) -> Result<Value> {
+    ensure!(
+        run_id.is_some() == state_dir.is_some()
+            && run_id.is_none_or(|id| dossier && !id.trim().is_empty()),
+        "Session checks require a dossier, run ID and state directory"
+    );
     let root = root.canonicalize()?;
     let before = snapshot_worktree(&root)?;
     ensure!(before.git_ok, "Git identity unavailable");
@@ -332,20 +394,68 @@ pub fn verify(root: &Path, profile: Option<&Path>) -> Result<Value> {
     let Ok(required) = approved.requirements(&root) else {
         return Ok(blocked("invalid-feature-map"));
     };
-    if !contract.protected_paths.is_empty()
-        || !contract.forbidden_imports.is_empty()
-        || contract.suppression_policy.is_some()
+    let criteria = if contract.protected_paths.is_empty()
+        && contract.forbidden_imports.is_empty()
+        && contract.suppression_policy.is_none()
     {
+        CriteriaGuard::Na
+    } else {
         let inventory = Inventory::collect(&root, contract)?;
-        inventory.require_coverage(contract)?;
-        if contract.suppression_policy.is_some() && inventory.has_unapproved_suppressions() {
-            return Ok(blocked("unapproved-suppression"));
+        // An empty import allowlist detects forbidden imports, not weakened criteria.
+        if !contract.forbidden_imports.is_empty()
+            && Inventory::default().compare(&inventory, contract, revision) == Change::Dependency
+        {
+            CriteriaGuard::Dependency
+        } else if inventory.require_coverage(contract).is_err() {
+            CriteriaGuard::Missing
+        } else if contract.suppression_policy.is_some() && inventory.has_unapproved_suppressions() {
+            CriteriaGuard::Suppression
+        } else {
+            // Standalone profiles pin the candidate, not an original inventory.
+            CriteriaGuard::Unobserved
         }
-        if Inventory::default().compare(&inventory, contract, revision) == Change::Dependency {
+    };
+    let finish = |mechanical: EvidenceOutcome, visual, focus, rows: Vec<Value>| -> Result<Value> {
+        if !dossier {
+            let (verdict, reason) = mechanical.merge(visual).merge(focus).verdict();
             return Ok(
-                json!({"verdict":"FAIL", "revision":revision, "reason":"forbidden-import", "checks":[]}),
+                json!({"verdict":verdict, "revision":revision, "reason":reason, "checks":rows}),
             );
         }
+        let session_check = run_id.zip(state_dir).map(|(id, dir)| {
+            StateStore::open(
+                dir,
+                &[&root, &repo],
+                crate::store::DEFAULT_DB_FILENAME,
+                false,
+            )
+            .and_then(|store| check_sessions(&store, id, false))
+        });
+        let features: Vec<_> = approved
+            .features
+            .iter()
+            .map(|f| (f.id.as_str(), f.source.as_slice()))
+            .collect();
+        let built = build_dossier(&DossierInput {
+            revision,
+            mechanical,
+            visual,
+            focus,
+            changed_paths: &before.changed_paths,
+            feature_sources: &features,
+            criteria,
+            checks: &rows,
+            session_check,
+            has_ui_features: required.iter().any(Requirement::ui),
+        });
+        Ok(json!({
+            "verdict":built["verification"]["verdict"], "revision":revision,
+            "reason":built["verification"]["reason"], "checks":rows, "dossier":built
+        }))
+    };
+    if !matches!(criteria, CriteriaGuard::Na | CriteriaGuard::Unobserved) {
+        let skipped = Blocked("check-not-run");
+        return finish(criteria.outcome(), skipped, skipped, Vec::new());
     }
     let ready = snapshot_worktree(&root)?;
     if !ready.git_ok
@@ -367,40 +477,51 @@ pub fn verify(root: &Path, profile: Option<&Path>) -> Result<Value> {
         |cmd, _| {
             let i = runs.len();
             environment(cmd);
-            runs.push(Run::begin(
+            let mut run = Run::begin(
                 cmd,
                 host,
                 revision,
                 &contract.checks[i].id,
-                !required[i].is_empty(),
-            )?);
+                !required[i].evidence.is_empty(),
+            )?;
+            if required[i].persistence {
+                run.require_reopen();
+            }
+            runs.push(run);
             Ok(cmd.spawn())
         },
     )?;
     let finished = SystemTime::now();
-    let (mut verdict, mut reason) = outcome(&dod);
+    let (mut mechanical, mut visual, mut focus) = (outcome(&dod), Pass, Pass);
     let mut rows = Vec::with_capacity(runs.len());
-    for (i, run) in runs.iter().enumerate() {
+    for (i, req) in required.iter().enumerate() {
         let end = runs.get(i + 1).map_or(finished, |next| next.started);
-        let check = &contract.checks[i];
         let result = dod.results.get(i);
-        let counts = result.and_then(|r| r.counts.as_ref());
+        let run = runs.get(i);
         let mut artifacts = Vec::new();
-        if result.is_some_and(|r| r.exit_code == 0) && !required[i].is_empty() {
-            match run.collect(required[i], end) {
-                Ok((refs, passed)) => {
-                    artifacts = refs;
-                    if !passed {
-                        (verdict, reason) = ("FAIL", "scenario-failed");
-                    }
-                }
-                Err(_) => {
-                    if verdict == "PASS" {
-                        (verdict, reason) = ("BLOCKED", "invalid-artifacts");
-                    }
-                }
+        let mut seen_visual = Blocked("missing-ui-evidence");
+        let mut seen_focus = seen_visual;
+        // The command verdict remains mandatory; a failed driver can still report a defect.
+        if let Some(run) = run.filter(|_| !req.evidence.is_empty()) {
+            let invalid = Blocked("invalid-artifacts");
+            let (refs, state, rendered, observed) = run
+                .collect(req.evidence, end, matches!(req.kind, Some(Kind::Desktop)))
+                .unwrap_or_else(|_| (Vec::new(), invalid, invalid, invalid));
+            artifacts = refs;
+            mechanical = mechanical.merge(state);
+            if !dossier || !req.evidence.iter().any(|key| key == "screenshot") {
+                seen_visual = rendered;
+                seen_focus = observed;
             }
         }
+        // Check every required scenario, including ones skipped after an earlier failure.
+        if req.ui() {
+            visual = visual.merge(seen_visual);
+            focus = focus.merge(seen_focus);
+        }
+        let Some(run) = run else { continue };
+        let check = &contract.checks[i];
+        let counts = result.and_then(|r| r.counts.as_ref());
         rows.push(
             json!({"id":check.id, "kind":check.kind, "invocation":run.invocation,
             "started_at":chrono::DateTime::<chrono::Utc>::from(run.started).to_rfc3339(),
@@ -409,5 +530,5 @@ pub fn verify(root: &Path, profile: Option<&Path>) -> Result<Value> {
             "ignored":counts.map(|c| c.ignored), "artifacts":artifacts}),
         );
     }
-    Ok(json!({"verdict":verdict, "revision":revision, "reason":reason, "checks":rows}))
+    finish(mechanical, visual, focus, rows)
 }

@@ -33,7 +33,7 @@ const PRESENTATION: &[Scope] = &[Global, Project, Session];
 const LIMITS: &[Scope] = &[Project, Host];
 const MAX_ROUNDS: u64 = 3;
 const COUNT: u64 = u16::MAX as u64;
-const MEMORY: u64 = u32::MAX as u64;
+const MAX_MIB: u64 = u32::MAX as u64;
 const MODES: Names = &["off", "manual", "auto", "supervised"];
 const HELPERS: Names = &[
     "ponytail",
@@ -96,9 +96,11 @@ const SCHEMA: &[(&str, &[Scope], Rule)] = &[
     ("max_workers", LIMITS, Ceiling(COUNT)),
     ("max_reviewers", LIMITS, Ceiling(COUNT)),
     ("max_heavy_jobs", LIMITS, Ceiling(COUNT)),
-    ("min_free_memory_mib", LIMITS, Floor(MEMORY)),
-    ("min_build_memory_mib", LIMITS, Floor(MEMORY)),
-    ("min_measurement_memory_mib", LIMITS, Floor(MEMORY)),
+    ("min_free_memory_mib", LIMITS, Floor(MAX_MIB)),
+    ("min_build_memory_mib", LIMITS, Floor(MAX_MIB)),
+    ("min_measurement_memory_mib", LIMITS, Floor(MAX_MIB)),
+    ("min_free_disk_mib", LIMITS, Floor(MAX_MIB)),
+    ("min_cpu_threads", LIMITS, Floor(COUNT)),
 ];
 
 fn validate(scope: Scope, key: &str, value: Option<&Value>) -> Result<()> {
@@ -249,7 +251,11 @@ pub fn resolve(
                 }
                 None if matches!(key, "mode" | "recall" | "memory_sources") => {
                     sources.push(Source::BuiltIn);
-                    json!(if key == "memory_sources" { "ai-memory" } else { "auto" })
+                    json!(if key == "memory_sources" {
+                        "ai-memory"
+                    } else {
+                        "auto"
+                    })
                 }
                 None => continue,
             },
@@ -410,12 +416,14 @@ mod tests {
         let project = doc(
             Project,
             json!({"version":1,"max_workers":8,"max_reviewers":1,"max_heavy_jobs":1,
-                "min_free_memory_mib":8192,"min_build_memory_mib":2048,"max_rounds":2}),
+                "min_free_memory_mib":8192,"min_build_memory_mib":2048,"max_rounds":2,
+                "min_free_disk_mib":16384,"min_cpu_threads":2}),
         );
         let host = doc(
             Host,
             json!({"version":1,"max_workers":2,"max_reviewers":3,"max_heavy_jobs":1,
-                "min_free_memory_mib":4096,"min_build_memory_mib":8192}),
+                "min_free_memory_mib":4096,"min_build_memory_mib":8192,
+                "min_free_disk_mib":8192,"min_cpu_threads":4}),
         );
         let global = Document::empty(Global);
         let session = Document::empty(Session);
@@ -429,9 +437,15 @@ mod tests {
         );
         assert_eq!(view["min_free_memory_mib"].value, 8192);
         assert_eq!(view["min_build_memory_mib"].value, 8192);
+        assert_eq!(view["min_free_disk_mib"].value, 16384);
+        assert_eq!(view["min_free_disk_mib"].sources, [Source::Scope(Project)]);
+        assert_eq!(view["min_cpu_threads"].value, 4);
+        assert_eq!(view["min_cpu_threads"].sources, [Source::Scope(Host)]);
         let safe = resolve(&global, &project, &session, &host, false).unwrap();
         assert_eq!(safe["max_reviewers"].value, 3);
         assert_eq!(safe["min_free_memory_mib"].value, 4096);
+        assert_eq!(safe["min_free_disk_mib"].value, 8192);
+        assert_eq!(safe["min_cpu_threads"].value, 4);
         assert_eq!(safe["max_rounds"].value, 3);
     }
 
@@ -473,6 +487,8 @@ mod tests {
     fn edits_and_resets_enforce_scope_and_never_grant_privileges() {
         for (scope, key) in [
             (Global, "max_workers"),
+            (Global, "min_free_disk_mib"),
+            (Session, "min_cpu_threads"),
             (Project, "model_provider"),
             (Host, "mode"),
             (Host, "memory_sources"),
@@ -507,6 +523,10 @@ mod tests {
             ("max_workers", json!(-1)),
             ("max_workers", json!(65536)),
             ("min_free_memory_mib", json!(4294967296_u64)),
+            ("min_free_disk_mib", json!(4294967296_u64)),
+            ("min_free_disk_mib", json!(0)),
+            ("min_cpu_threads", json!(65536)),
+            ("min_cpu_threads", json!(0)),
             ("test_repetitions", json!(1.5)),
             ("test_repetitions", json!("3")),
             ("required_checks", json!(["unit", "unit"])),

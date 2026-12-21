@@ -82,4 +82,29 @@ theorem exception_is_local {trusted reason : Bool} {approved actual : Site}
 example : exceptionApplies true true ⟨1,2,3,4⟩ ⟨1,2,3,4⟩ = true := by decide
 example : exceptionApplies true true ⟨1,2,3,4⟩ ⟨1,5,3,4⟩ = false := by decide
 
+
+/-- Missing evidence cannot certify a check or erase an independently observed defect. -/
+inductive Receipt where
+  | fail | blocked | pass
+  deriving DecidableEq
+
+def verdict (a b : Receipt) : Receipt :=
+  match a, b with
+  | .fail, _ | _, .fail => .fail
+  | .blocked, _ | _, .blocked => .blocked
+  | _, _ => .pass
+
+theorem evidence_complete (a b : Receipt) :
+    verdict a b = .pass ↔ a = .pass ∧ b = .pass := by
+  cases a <;> cases b <;> decide
+
+theorem failure_preserved (a : Receipt) :
+    verdict a .fail = .fail ∧ verdict .fail a = .fail := by
+  cases a <;> decide
+
+example : verdict .pass .pass = .pass := by decide
+example : verdict .fail .blocked = .fail := by decide
+example : verdict .blocked .pass = .blocked := by decide
+example : verdict .blocked (verdict .blocked .fail) = .fail := by decide
+
 end Chaldea.Runtime.Profile

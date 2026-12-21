@@ -73,14 +73,18 @@ impl Declaration {
 }
 
 // Inspect only known names. Checkout text must not supply a location to read or write.
-fn installed(root: &Path) -> Result<Option<String>> {
-    let catalog: Value = serde_json::from_str(include_str!("../../../../skills/catalog.json"))?;
+fn installed(root: &Path) -> Result<(Option<String>, usize)> {
+    if inspect(root)?.is_none() {
+        return Ok((None, 0));
+    }
+    let catalog = &package::CATALOG;
     let names = catalog["skills"]
         .as_array()
         .unwrap()
         .iter()
         .map(|n| format!("chal-{}", n.as_str().unwrap()));
     let mut version = None;
+    let mut count = 0;
     for name in names.chain(catalog["legacy"].as_object().unwrap().keys().cloned()) {
         let path = root.join(&name).join("SKILL.md");
         if let Some(bytes) = read_file(&path)? {
@@ -90,14 +94,19 @@ fn installed(root: &Path) -> Result<Option<String>> {
                 }
                 continue;
             };
-            ensure!(
-                version.as_ref().is_none_or(|current| current == &v),
-                "Mixed skill versions at {root:?}"
-            );
+            if let Some(current) = &version {
+                ensure!(
+                    current == &v,
+                    "Mixed skill versions at {root:?}: found {v} in {name} alongside {current}; reconcile this root"
+                );
+            }
+            if name.starts_with("chal-") {
+                count += 1;
+            }
             version = Some(v);
         }
     }
-    Ok(version)
+    Ok((version, count))
 }
 
 // Resolve only the approved destination, never the paths of other registrants.
@@ -129,6 +138,7 @@ fn bound(home: &Path, project: &Path) -> Result<Option<PathBuf>> {
 
 pub(crate) struct Selection {
     pub(crate) home: Option<PathBuf>,
+    pub(crate) local_source: Option<PathBuf>,
     record: Record,
     preference_only: bool,
 }
@@ -274,6 +284,34 @@ impl Request<'_> {
         out: &mut dyn Write,
         err: &mut dyn Write,
     ) -> Result<u8> {
+        let root_version = self.versions.last();
+        let doctor = self.command == "doctor";
+        let structured = self.args.get_flag("json");
+        if doctor && !structured {
+            writeln!(
+                out,
+                "CLI {CLI_VERSION}; private root {:?}, newest release {}.",
+                self.root,
+                root_version.map_or("none", String::as_str)
+            )?;
+        }
+        match self.project_plan(project, out, err) {
+            Err(error) if doctor && structured => {
+                writeln!(
+                    out,
+                    "{}",
+                    json!({"project":project,"home":self.root,"mode":null,"installed_version":null,
+                    "cli_version":CLI_VERSION,"root_version":root_version,"global_versions":self.versions,
+                    "compatibility":"hold","content_verified":false,"recommendation":"hold",
+                    "error":format!("{error:#}"),"exit":2})
+                )?;
+                Ok(2)
+            }
+            result => result,
+        }
+    }
+
+    fn project_plan(&self, project: &Path, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8> {
         ensure!(
             inspect(project)?.is_some_and(|m| m.is_dir()),
             "Not a project directory: {project:?}"
@@ -333,11 +371,19 @@ impl Request<'_> {
                 "Never install skills in Git metadata"
             );
         }
-        let local_version = installed(&local)?;
+        let (local_version, local_count) = installed(&local)?;
+        if custom.is_none() && self.value("target").is_none() && declaration.root.is_none() {
+            let alternate = project.join(".claude/skills");
+            ensure!(
+                installed(&alternate)?.0.is_none(),
+                "Ambiguous skill root: found Chaldea at {alternate:?} without a selected root. Confirm --target agents or --target claude"
+            );
+        }
         let current_mode = declaration.mode.or_else(|| {
             (local_version.is_some() || declaration.root.is_some()).then_some(Mode::Local)
         });
         let mut active_version = local_version.as_deref();
+        let mut skill_count = local_count;
         if current_mode == Some(Mode::Global) {
             let version = declaration
                 .version
@@ -352,9 +398,10 @@ impl Request<'_> {
                 "Global root mismatch: check --home and the selected installation"
             );
             active_version = if self.versions.iter().any(|v| v == version) {
-                distribution::verify(&self.root, version)?;
+                skill_count = distribution::verify(&self.root, version)?;
                 Some(version)
             } else {
+                skill_count = 0;
                 None
             };
         }
@@ -435,6 +482,7 @@ impl Request<'_> {
             "project":project, "mode":current_mode, "installed_version":active_version,
             "declared_version":declaration.version,"local_version":local_version,
             "global_versions":self.versions, "latest_available":latest,
+            "cli_version":CLI_VERSION,"root_version":global,"skill_count":skill_count,
             "loaded_version":null, "pinned":declaration.pinned, "deferred":postponed,
             "recommendation":recommended,"reason":reason,"registered_engine":registration,
             "harness":harness,"home":self.root,"local_root":local,
@@ -442,6 +490,23 @@ impl Request<'_> {
             "skip_version":previous.and_then(|r| r.skip_version.as_deref()),
             "until_init":previous.is_some_and(|r| r.until_init)
         });
+        if doctor {
+            report["content_verified"] = json!(false);
+            if let Some(root) = global.filter(|v| *v != CLI_VERSION) {
+                let advice = if compare_versions(root, CLI_VERSION).is_gt() {
+                    "Root newer than CLI; use the verified launcher from this root"
+                } else {
+                    "Root older than CLI; keep verified selections until an approved upgrade"
+                };
+                report["root_advice"] = json!(advice);
+                if !structured {
+                    writeln!(out, "{advice}.")?;
+                }
+            }
+            if !structured && current_mode.is_some() {
+                writeln!(out, "Selected root: {skill_count} canonical skills found.")?;
+            }
+        }
         if !structured {
             let location = match current_mode {
                 Some(Mode::Local) => "local",
@@ -471,6 +536,24 @@ impl Request<'_> {
             {
                 writeln!(out,"Supplied release {source}: update this local project, or publish separately with update --global before switching.")?;
             }
+        }
+        if doctor && current_mode == Some(Mode::Global) && !compatible {
+            return finish(
+                out,
+                structured,
+                report,
+                2,
+                "Incompatible harness for the selected global root. Verify OMP support or preview an explicit local switch",
+            );
+        }
+        if doctor && current.is_some_and(|v| compare_versions(v, CLI_VERSION).is_gt()) {
+            return finish(
+                out,
+                structured,
+                report,
+                2,
+                "Selected release is newer than this CLI. Use its matching verified manager",
+            );
         }
         if blocked {
             return finish(out,structured,report,2,"Registered workflow: preserve the engine, checkpoint and budgets; reconcile before switching");
@@ -622,10 +705,14 @@ impl Request<'_> {
         {
             preference_only = true;
         }
+        let local_source = self
+            .source
+            .as_ref()
+            .filter(|_| mode == Mode::Local && source_version.as_deref() == Some(selected));
         let package = if shared {
             self.root.join("packages").join(selected)
-        } else if mode == Mode::Local && source_version.as_deref() == Some(selected) {
-            self.source.clone().unwrap()
+        } else if let Some(source) = local_source {
+            source.clone()
         } else if preference_only {
             self.root.join("packages").join(global.unwrap())
         } else {
@@ -684,11 +771,32 @@ impl Request<'_> {
                 || self.args.contains_id("home")
                 || !registry.chaldea_projects_v1.is_empty())
             .then(|| self.root.clone()),
+            local_source: local_source
+                .filter(|source| shared && !doctor && !preference_only && *source != &package)
+                .cloned(),
             record,
             preference_only,
         });
         let plan = options.plan()?;
         let pending = !plan.is_empty();
+        if doctor && !preference_only && current_mode == Some(Mode::Local) {
+            let missing: Vec<_> = plan
+                .files
+                .iter()
+                .filter(|c| c.old.is_none() && c.path.starts_with(&skills))
+                .map(|c| &c.path)
+                .collect();
+            if !missing.is_empty() {
+                report["compatibility"] = json!("incomplete");
+                report["missing"] = json!(missing);
+                if !structured {
+                    writeln!(
+                        out,
+                        "Incomplete local inventory; preview repair with update --check."
+                    )?;
+                }
+            }
+        }
         let mut changes: Vec<_> = plan.files.iter().map(|c| &c.path).collect();
         if let Some(m) = &plan.migration {
             changes.push(&m.destination);
@@ -765,6 +873,9 @@ impl Request<'_> {
                     },
                 );
             }
+            if doctor {
+                report["content_verified"] = json!(code == 0);
+            }
             return finish(
                 out,
                 structured,
@@ -801,6 +912,15 @@ fn finish(
         report["status"] = json!(message);
         if code == 2 {
             report["recommendation"] = json!("hold");
+            report["compatibility"] = json!("hold");
+        } else if report["compatibility"].is_null() {
+            report["compatibility"] = json!(if code != 0 {
+                "pending"
+            } else if report["pinned"] == true {
+                "pinned"
+            } else {
+                "compatible"
+            });
         }
         writeln!(out, "{report}")?;
     } else {

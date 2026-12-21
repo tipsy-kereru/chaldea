@@ -96,6 +96,8 @@ fn parse_stream(stdout: &str, expected: &str, interrupted: bool) -> Option<Parse
     }
     let mut turn = ParsedTurn::default();
     turn.session(&header.id);
+    // An interrupted prefix cannot account for the unfinished completion.
+    turn.cost_complete = Some(!interrupted);
     let mut last = Value::Null;
     let mut completions = HashSet::new();
     for event in events {
@@ -207,6 +209,8 @@ fn add_usage(turn: &mut ParsedTurn, usage: &Value) -> Option<()> {
     if let Some(cost) = usage["cost"]["total"].as_f64().filter(|v| *v >= 0.0) {
         turn.cost_usd += cost;
         turn.observed_cost_usd = Some(turn.cost_usd);
+    } else {
+        turn.cost_complete = Some(false);
     }
     turn.cost_usd.is_finite().then_some(())
 }
@@ -239,6 +243,7 @@ mod tests {
             (Some(4), Some(3), Some(0.5))
         );
         assert!(turn.is_error && turn.verdict.is_none() && turn.text.is_empty());
+        assert_eq!(turn.cost_complete, Some(false));
         assert!(interrupted(&partial, "foreign").session_id.is_none());
         assert!(interrupted(&format!("{HEADER}\n{HEADER}"), ID)
             .session_id
@@ -277,6 +282,21 @@ mod tests {
             ]
         );
         assert_eq!(turn.cost_usd, 0.375);
+        assert_eq!(turn.cost_complete, Some(true));
+    }
+
+    #[test]
+    fn partial_prices_keep_observed_spend_regardless_of_completion_order() {
+        let paid = r#"{"type":"message_end","message":{"role":"assistant","stopReason":"toolUse","content":[],"usage":{"cost":{"total":0.25}}}}"#;
+        let invalid = r#"{"type":"message_end","message":{"role":"assistant","stopReason":"toolUse","content":[],"usage":{"cost":{"total":-1}}}}"#;
+        let finish = r#"{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"done"}],"usage":{"cost":{"total":0.25}}}}"#;
+        for body in [format!("{paid}\n{PASS}"), format!("{invalid}\n{finish}")] {
+            let turn = parse(&body);
+            assert!(!turn.is_error);
+            assert_eq!(turn.observed_cost_usd, Some(0.25));
+            assert_eq!(turn.cost_usd, 0.25);
+            assert_eq!(turn.cost_complete, Some(false));
+        }
     }
 
     #[test]
@@ -379,5 +399,6 @@ mod tests {
         );
         assert_eq!((turn.input_tokens, turn.output_tokens), (Some(0), None));
         assert_eq!(turn.observed_cost_usd, Some(0.0));
+        assert_eq!(turn.cost_complete, Some(true));
     }
 }

@@ -245,6 +245,7 @@ fn post_legacy_name_directories_never_migrated() {
         "caldea-harness",
         "caldea-optimize",
         "caldea-persistent",
+        "caldea-ratchet",
     ] {
         write(
             f.skills.join(name).join("SKILL.md"),
@@ -258,6 +259,7 @@ fn post_legacy_name_directories_never_migrated() {
         "caldea-harness",
         "caldea-optimize",
         "caldea-persistent",
+        "caldea-ratchet",
     ] {
         let path = f.skills.join(name).join("SKILL.md");
         assert_eq!(read(&path), legacy(name, "0.4.0", OLD_OWNER));

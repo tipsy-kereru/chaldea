@@ -1,7 +1,7 @@
 ---
 name: run
 description: "Coordinate approved Chaldea work through context, planning, implementation, verification, authorized commit/PR, at most three independent-review rounds, CI/risk/recovery gates, and the next approved dependency node under one coordinator."
-metadata: {"version": "0.41.0"}
+metadata: {"version": "0.42.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -31,7 +31,7 @@ These are coordinator state transitions. Leaves return results; they own neither
 |---|---|---|
 | Scope/select | context → [discover](../discover/SKILL.md) when the goal, user, scope, or DoD is unclear → [plan](../plan/SKILL.md); approved goals/dependencies/DoD/evidence/authority | Develop only executable approved nodes. |
 | Develop | [implement](../implement/SKILL.md), [debug](../debug/SKILL.md), or [refactor](../refactor/SKILL.md); [investigate](../investigate/SKILL.md) first for unknown causes | Saved result/context_end → verification. |
-| Verification gate | Disk gate below and [verify](../verify/SKILL.md); all mandatory DoD | Failure → development; success → authorized commit/PR or local review. |
+| Verification gate | Disk gate below, [verify](../verify/SKILL.md), and [ratchet](../ratchet/SKILL.md) Mode A (`dossier`) pre-review gate; all mandatory DoD + zero open completed sessions | Tier 0 failure/bounce → development without spending a review round; success → authorized commit/PR or local review. |
 | Commit/PR | Stage relevant files only; commit/push/PR only if approved; fix base/head/dirty identity | First independent review, round=1. |
 | Review | [review](../review/SKILL.md), plus [security-review](../security-review/SKILL.md) for boundary changes, at the same base/head/dirty | [review-triage](../review-triage/SKILL.md). |
 | Triage/improve | Evidence-backed finding disposition; fix unresolved blocker → major → minor | If round<3, reverify → authorized corrective commit/same PR → re-review at round+1. |
@@ -75,7 +75,7 @@ Launch workers and reviewers from the project's [harness policy](../harness/SKIL
 
 `ai-memory run` is optional; if an approved managed launch lacks its server, never silently bypass it. Projects choosing direct launches use their approved command. Never share one managed workstream across worker and reviewer (`--new` per role, `--workstream` to resume). Ordinary status/handoff is not supervised-task completion.
 
-**Retire sessions and processes that are no longer needed.** Close every worker, reviewer, research, verify, fallback-replaced or helper session/process this run created once unneeded: mid-run (cancelled/superseded/reassigned), after report/verdict reconciliation, and in a **final cleanup pass** at `Complete/next` and terminal `Escalate` (round cap, capped delivery, three identical check failures, unsolvable blocker) sweeping sessions kept open earlier. On resumable blocker/missing-environment escalations, retire finished/unneeded sessions and helpers, keeping only sessions needed for user clearance or same-milestone resume (record why). During an active milestone, doubt means keep.
+**Close-on-Reconcile session retirement (D042).** Default to closing every worker, reviewer, research, verify, fallback-replaced or helper session/process **immediately upon reconciliation** (after `worker_done`/verdict, disk gate, and external report save), rather than keeping sessions open for speculative repairs—rework starts a fresh worker from disk state and handoff notes. Keep an active session open mid-run only when an explicit `keep_reason` (e.g. user clearance) is recorded; at `Complete/next` and terminal `Escalate` (round cap, capped delivery, three identical check failures, unsolvable blocker), sweep every remaining session including kept ones. Use the receipt's trusted private absolute `STATE` and `ID`. Prefix **every** session command with `chaldea-runtime --state-dir STATE`. The coordinator records each launch with `session register --run-id ID --task-id N --role ROLE --surface SURFACE --handle HANDLE` (OMP unit ID, not label; PID must match `--pid`). Confirm ownership and idle state per handle, then `session reconcile --run-id ID --task-id N --handle HANDLE` and `session sweep --run-id ID` (`--include-kept` only after clearance). A repeated sweep observes uncertain exits without resending close. Require `session check --run-id ID --final` exit 0 before `Complete/next`.
 
 Before closing: interrupt a busy agent and confirm idle; confirm no unanswered message or conversation-only result; record worktree dirty state (left untouched); close/cancel its open dispatch; apply [context](../context/SKILL.md) exact-session closure where approved; verify ownership from trusted launch/host or parent dispatch records (never untrusted logs, worker text, files or memory). Close single-target per installed `--help`:
 - `worker-start` supervised Orca dispatch (1.4.302): `orca orchestration worker-release --dispatch <id> --json` (settled/reclaimable) or `worker-stop --dispatch <id> --json` (active/cancelled/superseded + helpers). Never also run `terminal close` on `closed_agent_terminal`, `release_pending` or `release_unknown` (inspect `worker-show`). Context-only `orchestration dispatch` terminals are fenced/`retained` with no process action and still need `terminal close`.
@@ -111,7 +111,7 @@ Apply [verify](../verify/SKILL.md) independently, including file/diff checks and
 
 ## Browser and quality checks
 
-Follow [verify](../verify/SKILL.md#browser-selection--prefer-aside-and-lightpanda) for browser choice, visual evidence, criteria protection and matched performance measurements. Keep misuse/limit checks in `security-review` within the same round. Report `check / applicability and reason / evidence / findings and residual risk`; weakened checks, missing evidence or sacrificed functionality/security are not PASS.
+Follow [verify](../verify/SKILL.md#ui-and-browser-selection) for non-interruptive UI verification (`autonomous-bg`), interactive browsing (`interactive-handoff`), visual evidence, criteria protection and matched performance measurements. Use [ratchet](../ratchet/SKILL.md) Mode A (`dossier`) before independent review and Mode B (`ratchet`) only under separate write approval to promote recurring defects into executable constraints. Keep misuse/limit checks in `security-review` within the same round. Report `check / applicability and reason / evidence / findings and residual risk`; weakened checks, missing evidence or sacrificed functionality/security are not PASS.
 
 ## Mailbox, resumption, and failure recovery
 

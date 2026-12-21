@@ -375,6 +375,73 @@ theorem capped_delivery_escalates {s : St} (h : s.phase = .delivery) (hr : s.rou
     (step s .coordinator .deliver).phase = .escalation := by
   simp [step, h, hr, maxRounds]
 
+/-! ## D042: managed review and completion
+
+Each authorization samples the owning run's ledger in its own transaction. A prepared
+action, a previous owner's admission and a durable verdict are not session clearance. -/
+namespace SessionGate
+
+inductive State where
+  | openSession | reconciled | closing | unconfirmed | closed
+  deriving DecidableEq
+
+inductive Boundary where
+  | enqueue | dispatch | launch | handoff | completeTask | completeRun
+  deriving DecidableEq
+
+def finalGate : Boundary → Bool
+  | .completeTask | .completeRun => true
+  | _ => false
+
+def allows (b : Boundary) : State → Bool
+  | .closed => true
+  | .openSession => !(finalGate b)
+  | _ => false
+
+def admit (b : Boundary) (ledger : List State) : Bool := ledger.all (allows b)
+
+theorem admission_sound {b : Boundary} {ledger : List State} (h : admit b ledger = true)
+    {q : State} (hq : q ∈ ledger) :
+    q = .closed ∨ (q = .openSession ∧ finalGate b = false) := by
+  have ha := (List.all_eq_true.mp h) q hq
+  cases q <;> simp_all [allows]
+
+theorem completion_requires_closure {b : Boundary} {ledger : List State}
+    (hf : finalGate b = true) (h : admit b ledger = true) :
+    ∀ q ∈ ledger, q = .closed := by
+  intro q hq
+  simpa [hf] using admission_sound h hq
+
+-- A blocked boundary preserves the saved evidence and the current round for recovery.
+def advance (s : St) (ledger : List State) (b : Boundary) : St :=
+  if admit b ledger then
+    match b with
+    | .enqueue => step s .coordinator .deliver
+    | .completeTask => step s .coordinator .confirmComplete
+    | .completeRun => step s .coordinator (.queue false)
+    | _ => s
+  else s
+
+example : admit .enqueue [.openSession, .closed] = true := by decide
+example : admit .dispatch [.reconciled] = false := by decide
+example : admit .launch [.closing] = false := by decide
+example : admit .handoff [.unconfirmed] = false := by decide
+example (s : St) : advance s [.reconciled] .enqueue = s := by rfl
+example (s : St) : advance s [.openSession] .completeTask = s := by rfl
+example (s : St) : advance s [.unconfirmed] .completeRun = s := by rfl
+
+-- A late cleanup hold may outlive the reviewed checkout, even after task completion.
+def resumeFinal (s : St) (ledger : List State) (disk : Rev) : Bool :=
+  admit .completeRun ledger && s.passAt == some disk
+
+theorem recovered_candidate {s : St} {ledger : List State} {disk : Rev}
+    (h : resumeFinal s ledger disk = true) :
+    s.passAt = some disk ∧ ∀ q ∈ ledger, q = .closed := by
+  simp only [resumeFinal, Bool.and_eq_true, beq_iff_eq] at h
+  exact ⟨h.2, completion_requires_closure rfl h.1⟩
+
+end SessionGate
+
 /-! ## Non-vacuity: the safety theorems do not hold merely because nothing can happen -/
 
 def happyPath : List (Role × Ev) :=
@@ -383,6 +450,16 @@ def happyPath : List (Role × Ev) :=
    (.reviewer, .verdict 1 7 .pass), (.worker, .workerDone 7), (.coordinator, .confirmComplete)]
 
 example : (run St.init happyPath).completions = 1 := by decide
+
+-- Cleanup after PASS permits completion without another review.
+example :
+    let passed := run St.init happyPath.dropLast
+    let held := SessionGate.advance passed [.openSession] .completeTask
+    let done := SessionGate.advance held [.closed] .completeTask
+    held.completions = 0 ∧ done.completions = 1 ∧ done.round = 1 ∧
+      SessionGate.resumeFinal done [.closed] 7 = true ∧
+      SessionGate.resumeFinal done [.closed] 8 = false ∧
+      (SessionGate.advance done [.closed] .completeRun).phase = .finished := by decide
 
 /-- Without the worker report the same trace does not complete. -/
 example : (run St.init (happyPath.filter (·.1 ≠ .worker))).completions = 0 := by decide

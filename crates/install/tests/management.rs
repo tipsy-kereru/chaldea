@@ -133,7 +133,7 @@ fn skills(root: &Path) -> Vec<PathBuf> {
             p.is_dir() && name.starts_with("chal-")
         })
         .collect();
-    assert_eq!(dirs.len(), 23);
+    assert_eq!(dirs.len(), 24);
     for name in ["chal-run", "chal-respond"] {
         assert!(root.join(name).join("LICENSE").is_file());
     }
@@ -198,6 +198,27 @@ fn global_install_and_pinned_init_require_approval_and_are_idempotent() {
     assert_eq!(report["mode"], "global");
     assert_eq!(report["installed_version"], version());
     assert_eq!(report["global_versions"], json!([version()]));
+    assert_eq!(report["cli_version"], version());
+    assert_eq!(report["root_version"], version());
+    assert_eq!(report["skill_count"], 24);
+    assert_eq!(report["compatibility"], "pinned");
+    assert_eq!(report["content_verified"], true);
+    for args in [
+        ["--harness", "portable"],
+        ["--use", "local"],
+        ["--to", version()],
+    ] {
+        let output = run(
+            f.cli("doctor")
+                .arg("--project")
+                .arg(&project)
+                .args(args)
+                .arg("--json"),
+            2,
+        );
+        let conflict: Value = serde_json::from_slice(&output).unwrap();
+        assert_eq!(conflict["recommendation"], "hold");
+    }
     run(init().arg("--check"), 0);
     run(init().arg("--yes"), 0);
     assert_eq!(snapshot(&f.root), selected);
@@ -300,7 +321,10 @@ fn batch_update_repairs_only_explicitly_selected_projects() {
         assert_eq!(f.doctor(project, 0)["mode"], "local");
         run(init(project).arg("--check"), 0);
     }
-    let missing = ".agents/skills/chal-run/SKILL.md";
+    let missing = &Path::new(".agents")
+        .join("skills")
+        .join("chal-run")
+        .join("SKILL.md");
     fs::remove_file(first.join(missing)).unwrap();
     fs::remove_file(second.join(missing)).unwrap();
     let batch = || {
@@ -309,7 +333,11 @@ fn batch_update_repairs_only_explicitly_selected_projects() {
         cmd
     };
     let before = snapshot(&f.root);
-    f.doctor(&first, 1);
+    let incomplete = f.doctor(&first, 1);
+    assert_eq!(incomplete["skill_count"], 23);
+    assert_eq!(incomplete["compatibility"], "incomplete");
+    assert_eq!(incomplete["missing"], json!([first.join(missing)]));
+    assert_eq!(incomplete["content_verified"], false);
     run(
         batch()
             .arg("--select")
@@ -674,6 +702,86 @@ fn a_local_root_has_one_owner_and_nested_markers_do_not_hide_workflow_holds() {
         2,
     );
     assert_eq!(snapshot(&parent), before);
+}
+
+#[test]
+fn mixed_metadata_and_ambiguous_portable_roots_require_reconciliation() {
+    let f = Fixture::new();
+    let project = f.project("ambiguous");
+    let agents = project.join(".agents/skills");
+    let claude = project.join(".claude/skills");
+    for root in [&agents, &claude] {
+        run(
+            f.source()
+                .arg("--project")
+                .arg(&project)
+                .arg("--skills-dir")
+                .arg(root),
+            0,
+        );
+    }
+    fs::remove_file(project.join("AGENTS.md")).unwrap();
+    let before = snapshot(&f.root);
+    let report = f.doctor(&project, 2);
+    assert!(report["error"].as_str().unwrap().contains("--target"));
+    run(f.cli("init").arg("--project").arg(&project).arg("--yes"), 2);
+    run(
+        f.cli("doctor")
+            .arg("--project")
+            .arg(&project)
+            .args(["--target", "claude"]),
+        1,
+    );
+    assert_eq!(snapshot(&f.root), before);
+
+    let path = agents.join("chal-ratchet/SKILL.md");
+    let text = fs::read_to_string(&path)
+        .unwrap()
+        .replace(version(), "0.1.0");
+    fs::write(path, text).unwrap();
+    let before = snapshot(&f.root);
+    let report = f.doctor(&project, 2);
+    let error = report["error"].as_str().unwrap();
+    assert!(error.contains("Mixed skill versions") && error.contains("chal-ratchet"));
+    assert_eq!(report["cli_version"], version());
+    assert_eq!(report["content_verified"], false);
+    assert_eq!(snapshot(&f.root), before);
+}
+
+#[test]
+fn doctor_does_not_substitute_another_release_for_an_invalid_global_pin() {
+    let f = Fixture::new();
+    let project = f.project("pinned");
+    run(f.cli("install").args(["--global", "--yes"]), 0);
+    run(
+        f.cli("init").arg("--project").arg(&project).args([
+            "--use",
+            "global",
+            "--pin",
+            version(),
+            "--yes",
+        ]),
+        0,
+    );
+    let catalog = f.portable().parent().unwrap().join("skills/catalog.json");
+    let original = fs::read(&catalog).unwrap();
+    fs::write(&catalog, include_bytes!("../src/tests/catalog-0.41.0.json")).unwrap();
+    let before = snapshot(&f.root);
+    let report = f.doctor(&project, 2);
+    assert_eq!(report["root_version"], version());
+    assert_eq!(report["compatibility"], "hold");
+    run(
+        f.cli("update").arg("--project").arg(&project).arg("--yes"),
+        2,
+    );
+    assert_eq!(snapshot(&f.root), before);
+    fs::write(catalog, original).unwrap();
+    fs::remove_file(f.portable().join("chal-ratchet/SKILL.md")).unwrap();
+    let before = snapshot(&f.root);
+    let report = f.doctor(&project, 2);
+    assert!(report["error"].as_str().unwrap().contains("chal-ratchet"));
+    assert!(report["error"].as_str().unwrap().contains("Incomplete"));
+    assert_eq!(snapshot(&f.root), before);
 }
 
 #[test]

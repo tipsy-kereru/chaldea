@@ -53,6 +53,9 @@ pub struct TurnResult {
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
     pub observed_cost_usd: Option<f64>,
+    /// Delta-based adapters must attest that every completion was priced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_complete: Option<bool>,
     #[serde(default)]
     pub execution: Option<Execution>,
     pub cost_usd: f64,
@@ -77,6 +80,12 @@ pub struct TurnRequest<'a> {
 
 pub type ProcessStarted<'a> = dyn FnMut(u32, Option<&str>, Option<&str>) -> Result<()> + 'a;
 
+#[derive(Clone, Copy)]
+pub struct Supervision<'a> {
+    pub store: &'a crate::store::StateStore,
+    pub(crate) permit: &'a crate::resources::Permit,
+}
+
 pub trait HarnessAdapter {
     fn name(&self) -> &str;
     fn preflight(&self, role: &str, worktree: &Path, allowed_paths: &[String]) -> PreflightResult;
@@ -91,16 +100,19 @@ pub trait HarnessAdapter {
     fn execute_supervised(
         &mut self,
         request: TurnRequest<'_>,
-        store: &crate::store::StateStore,
+        guard: Supervision<'_>,
         started: &mut ProcessStarted<'_>,
     ) -> Result<TurnResult> {
         anyhow::ensure!(
-            request.role != "worker" || store.worker_timing(&request.run.run_id)?.is_none(),
+            request.role != "worker" || guard.store.worker_timing(&request.run.run_id)?.is_none(),
             "Opaque adapter cannot enforce worker time limits"
         );
-        store.launch(request.attempt, request.run.owner_epoch, || {
-            Ok(((), None, None))
-        })?;
+        guard.store.launch(
+            request.attempt,
+            request.run.owner_epoch,
+            guard.permit,
+            || Ok(((), None, None)),
+        )?;
         self.execute_turn(request, Some(started))
     }
 
@@ -294,7 +306,7 @@ macro_rules! adapter {
             fn execute_supervised(
                 &mut self,
                 request: TurnRequest<'_>,
-                store: &crate::store::StateStore,
+                guard: Supervision<'_>,
                 started: &mut ProcessStarted<'_>,
             ) -> Result<TurnResult> {
                 turn::execute(
@@ -305,7 +317,7 @@ macro_rules! adapter {
                     self.timeout_seconds,
                     request,
                     Some(started),
-                    Some(store),
+                    Some(guard),
                 )
             }
         }

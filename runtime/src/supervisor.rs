@@ -1,5 +1,7 @@
 //! Single-host unattended turns, restart reconciliation and independent review.
-use crate::adapters::{HarnessAdapter, RoleBinding, RuntimePolicy, TurnRequest, TurnResult};
+use crate::adapters::{
+    HarnessAdapter, RoleBinding, RuntimePolicy, Supervision, TurnRequest, TurnResult,
+};
 use crate::disk_gate::{
     check_allowed_paths, observe_pair, run_guarded_dod, snapshot_worktree, WorktreeSnapshot,
 };
@@ -7,7 +9,9 @@ use crate::models::*;
 use crate::process_fence::verify_process_exited;
 use crate::resources::{Limits, Permit};
 use crate::scheduler::Scheduler;
-use crate::store::{validate_state_dir, StateStore, MAX_REVIEW_ROUNDS};
+use crate::store::{
+    require_sessions, validate_state_dir, SessionHold, StateStore, MAX_REVIEW_ROUNDS,
+};
 use crate::strategy::TurnPlan;
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -54,7 +58,7 @@ fn preferences(
         ));
     };
     let recall = crate::knowledge::Policy::resolve(&view)?;
-    let limits = Limits::take(host, &mut view);
+    let limits = Limits::take(host, &mut view, Path::new(&run.worktree_path));
     let mut text = String::new();
     for (key, item) in view {
         match key {
@@ -404,6 +408,19 @@ impl<'a> UnattendedSupervisor<'a> {
     }
 
     pub fn step_once(&mut self, run_id: &str, epoch: i64) -> Result<SupervisorTickReport> {
+        match self.tick(run_id, epoch) {
+            Err(e) if e.is::<SessionHold>() => Ok(SupervisorTickReport {
+                run_id: run_id.into(),
+                epoch,
+                run_status: self.store.get_run(run_id)?.status.to_string(),
+                progressed: false,
+                notes: vec![e.to_string()],
+            }),
+            other => other,
+        }
+    }
+
+    fn tick(&mut self, run_id: &str, epoch: i64) -> Result<SupervisorTickReport> {
         validate_run_id(run_id)?;
         let store = self.store;
         let run = store.get_run(run_id)?;
@@ -420,12 +437,9 @@ impl<'a> UnattendedSupervisor<'a> {
         }
         store.heartbeat(run_id, epoch)?;
         // Completing verified work requires no more turns, even at the exact USD cap.
-        if all_done(store, &run)? {
-            report.run_status = store.complete_run(run_id, epoch)?.status.to_string();
+        if finish_pending(store, &run, epoch, &mut report.notes)? {
+            report.run_status = store.get_run(run_id)?.status.to_string();
             report.progressed = true;
-            report
-                .notes
-                .push("All tasks verified and passed; run completed".into());
         } else if run.budget_max_usd > 0.0 && run.cost_usd >= run.budget_max_usd {
             report
                 .notes
@@ -437,12 +451,8 @@ impl<'a> UnattendedSupervisor<'a> {
             }
             report.progressed = self.advance(&run, epoch, &mut report.notes)?;
             if !report.progressed {
-                if all_done(store, &run)? {
-                    store.complete_run(run_id, epoch)?;
+                if finish_pending(store, &run, epoch, &mut report.notes)? {
                     report.progressed = true;
-                    report
-                        .notes
-                        .push("All tasks verified and passed; run completed".into());
                 } else {
                     report.notes.push("No runnable action available (waiting on decisions, holds, writer lock, or budget)".into());
                 }
@@ -468,6 +478,9 @@ impl<'a> UnattendedSupervisor<'a> {
         };
         let tid = task.task_id;
         // Avoid charging a turn for a known conflict; dispatch rechecks under BEGIN IMMEDIATE.
+        if kind == ActionKind::ReviewerTurn {
+            require_sessions(&store.connect()?, run_id, false)?;
+        }
         if store.worktree_busy(run, kind, tid)? {
             return Ok(false);
         }
@@ -502,7 +515,7 @@ impl<'a> UnattendedSupervisor<'a> {
             return Ok(true);
         }
         let (prefs, limits, recall) = preferences(store, run)?;
-        let permit = match Permit::reserve(limits.as_ref(), role) {
+        let permit = match Permit::for_run(limits.as_ref(), role, store, run_id) {
             Err(error) if gate.defer_capacity(&error)? => {
                 notes.push(format!("Task {tid} waiting for host capacity"));
                 return Ok(true);
@@ -560,7 +573,7 @@ impl<'a> UnattendedSupervisor<'a> {
             let (_, fresh, sources) = preferences(store, run)?;
             ensure!(sources == recall, "Recall settings changed before launch");
             ensure!(fresh == limits, "Resource limits changed before launch");
-            permit.check(fresh.as_ref())?;
+            permit.check(fresh.as_ref(), role)?;
             Ok(baseline)
         });
         let ((action, attempt), baseline) = match reservation {
@@ -882,12 +895,42 @@ impl<'a> UnattendedSupervisor<'a> {
     }
 }
 
-fn all_done(store: &StateStore, run: &RunRecord) -> Result<bool> {
+fn finish_pending(
+    store: &StateStore,
+    run: &RunRecord,
+    epoch: i64,
+    notes: &mut Vec<String>,
+) -> Result<bool> {
     if run.active_writer_attempt_id.is_some() {
         return Ok(false);
     }
-    let tasks = store.list_tasks(&run.run_id)?;
-    Ok(!tasks.is_empty() && tasks.iter().all(|t| t.status == TaskStatus::Done))
+    let id = &run.run_id;
+    let tasks = store.list_tasks(id)?;
+    if !tasks.is_empty() && tasks.iter().all(|t| t.status == TaskStatus::Done) {
+        store.complete_run(id, epoch)?;
+        notes.push("All tasks verified and passed; run completed".into());
+        return Ok(true);
+    }
+    // PASS is durable before cleanup. Recover it without buying a second review.
+    if let Some(t) = store.pending_pass(&tasks)? {
+        let rev = t
+            .pass_rev
+            .as_deref()
+            .context("Missing managed PASS revision")?;
+        require_sessions(&store.connect()?, id, true)?;
+        let gate = TaskGate::new(store, epoch, t, "reviewer");
+        let disk = snapshot_worktree(Path::new(&run.worktree_path))?;
+        if !disk.git_ok || disk.rev_id != rev || !store.workflow_baseline_matches(run, Some(rev))? {
+            gate.block("candidate_changed", rev, "Candidate changed after PASS")?;
+            notes.push("Candidate changed during cleanup; revalidation required".into());
+        } else if gate.requirements_met(rev)? {
+            gate.complete_pass(rev, notes)?;
+        } else {
+            notes.push("Settings blocked completion".into());
+        }
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 /// A permission failure before dispatch or after receipt uses attempt zero: it must
@@ -1163,7 +1206,11 @@ impl<'a> TaskGate<'a> {
         };
         // A resume ID is input, not durable evidence of a successfully started session.
         permit.started();
-        let result = adapter.execute_supervised(request, store, &mut |pid, marker, _| {
+        let guard = Supervision {
+            store,
+            permit: &permit,
+        };
+        let result = adapter.execute_supervised(request, guard, &mut |pid, marker, _| {
             store.authorize_prompt(attempt, self.epoch, pid, marker)
         });
         let mut result = match result {
@@ -1618,7 +1665,7 @@ impl<'a> TaskGate<'a> {
             Some(&after.rev_id),
             || {
                 let (_, limits, _) = preferences(self.store, &run)?;
-                Permit::reserve(limits.as_ref(), "dod")
+                Permit::for_run(limits.as_ref(), "dod", self.store, &run.run_id)
             },
             |cmd, permit| {
                 self.store.launch_dod(
@@ -1698,6 +1745,28 @@ impl<'a> TaskGate<'a> {
         ))
     }
 
+    fn complete_pass(&self, rev: &str, notes: &mut Vec<String>) -> Result<()> {
+        let run_id = &self.task.run_id;
+        let tid = self.task.task_id;
+        self.store.complete_task(run_id, self.epoch, tid)?;
+        notes.push(format!(
+            "Independent reviewer PASS at {rev}; task {tid} completed"
+        ));
+        if self
+            .store
+            .list_tasks(run_id)?
+            .iter()
+            .all(|t| t.status == TaskStatus::Done)
+        {
+            let run = self.store.complete_run(run_id, self.epoch)?;
+            notes.push(format!(
+                "Run {run_id} completed (completions={})",
+                run.completions
+            ));
+        }
+        Ok(())
+    }
+
     fn finish_review(
         &self,
         after: &WorktreeSnapshot,
@@ -1735,23 +1804,7 @@ impl<'a> TaskGate<'a> {
                     ..self.receipt()
                 },
             )?;
-            self.store.complete_task(run_id, self.epoch, tid)?;
-            notes.push(format!(
-                "Independent reviewer PASS at {}; task {tid} completed",
-                after.rev_id
-            ));
-            if self
-                .store
-                .list_tasks(run_id)?
-                .iter()
-                .all(|t| t.status == TaskStatus::Done)
-            {
-                let run = self.store.complete_run(run_id, self.epoch)?;
-                notes.push(format!(
-                    "Run {run_id} completed (completions={})",
-                    run.completions
-                ));
-            }
+            self.complete_pass(&after.rev_id, notes)?;
         } else {
             let (round, escalated) = self.store.record_review_changes_requested(
                 run_id,
@@ -1774,6 +1827,10 @@ mod tests {
     use super::*;
     use crate::adapters::{PreflightResult, ProcessStarted};
     use crate::disk_gate::git_command;
+    use crate::session_ledger::{
+        mark_reconciled, register_session, sweep_sessions, DefaultSessionCloser, RegisterSession,
+        SessionRole, SessionSurface,
+    };
     use crate::trace_export::{replay_with_lean_checker, write_runtime_trace};
     use std::cell::Cell;
     use std::path::PathBuf;
@@ -2082,6 +2139,166 @@ mod tests {
             exit_code: Some(1),
             ..Default::default()
         })
+    }
+
+    // Keep the ledger open until an explicit sweep observes this child's exit.
+    fn register_helper(store: &StateStore, id: &str) -> Result<String> {
+        let mut child = git_command()
+            .args(["hash-object", "--stdin"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()?;
+        let registered = register_session(
+            store,
+            RegisterSession {
+                run_id: id.into(),
+                task_id: 1,
+                role: SessionRole::Helper,
+                surface: SessionSurface::Pid,
+                handle: child.id().to_string(),
+                pid: Some(child.id()),
+                pid_start_marker: None,
+                keep_reason: Some("awaiting clearance".into()),
+            },
+        );
+        assert!(child.wait()?.success());
+        Ok(registered?.handle)
+    }
+
+    #[test]
+    fn prepared_review_rechecks_sessions_before_dispatch_and_launch() -> Result<()> {
+        for stage in ["dispatch", "launch", "handoff"] {
+            let f = Fixture::new()?;
+            let store = &f.store;
+            f.start(stage, &[task(1, "calc.rs")], 2, 1.0)?;
+            let mut sup = f.supervisor(policy(), [script("claude", fix), script("codex", pass)]);
+            sup.step_once(stage, 1)?;
+            let prepared = store.list_outbox(stage)?.pop().unwrap();
+            assert_eq!(prepared.kind, ActionKind::ReviewerTurn);
+            let aid = prepared.action_id;
+            if stage == "dispatch" {
+                let handle = register_helper(store, stage)?;
+                assert_eq!(mark_reconciled(store, stage, 1, &handle)?, 1);
+                let epoch = sup.resume_and_reconcile(stage, "next")?.epoch;
+                assert!(!sup.step_once(stage, epoch)?.progressed);
+                assert!(store
+                    .dispatch_action(stage, epoch, aid, "reviewer", "codex", "m", "h", None)
+                    .unwrap_err()
+                    .is::<SessionHold>());
+                assert_eq!(store.list_outbox(stage)?[1], prepared);
+                assert_eq!(store.list_attempts(stage)?.len(), 1);
+                let sweep = sweep_sessions(store, stage, None, true, &DefaultSessionCloser)?;
+                assert_eq!(sweep.closed, 1);
+                sup.step_once(stage, epoch)?;
+                assert_eq!(store.get_run(stage)?.status, RunStatus::Completed);
+                assert_eq!(store.get_run(stage)?.turns_used, 2);
+            } else {
+                let ((_, attempt), ()) = store.reserve_action(
+                    stage,
+                    1,
+                    aid,
+                    "reviewer",
+                    &policy().reviewer,
+                    None,
+                    || Ok(()),
+                )?;
+                let handle = register_helper(store, stage)?;
+                if stage == "launch" {
+                    assert_eq!(mark_reconciled(store, stage, 1, &handle)?, 1);
+                    let err = store
+                        .launch::<()>(&attempt, 1, &Permit::default(), || panic!("launched"))
+                        .unwrap_err();
+                    assert!(err.is::<SessionHold>());
+                    assert_eq!(store.list_attempts(stage)?[1].status, "reserved");
+                } else {
+                    let mut child = store.launch(&attempt, 1, &Permit::default(), || {
+                        let child = git_command()
+                            .args(["hash-object", "--stdin"])
+                            .stdin(Stdio::piped())
+                            .stdout(Stdio::null())
+                            .spawn()?;
+                        let pid = child.id();
+                        Ok((
+                            child,
+                            Some(pid),
+                            crate::process_fence::get_process_start_marker(pid),
+                        ))
+                    })?;
+                    assert_eq!(mark_reconciled(store, stage, 1, &handle)?, 1);
+                    let result = store.handoff(&attempt, 1, child.id(), || panic!("prompt sent"));
+                    assert!(child.wait()?.success());
+                    assert!(result.unwrap_err().is::<SessionHold>());
+                    assert_eq!(store.list_attempts(stage)?[1].status, "starting");
+                }
+                assert_eq!(store.get_task(stage, 1)?.review_round, 0);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cleanup_holds_pass_and_rechecks_candidate_before_completion() -> Result<()> {
+        for id in ["same", "changed", "late", "late-changed"] {
+            let f = Fixture::new()?;
+            let store = &f.store;
+            f.start(id, &[task(1, "calc.rs")], 2, 1.0)?;
+            let handle = register_helper(store, id)?;
+            let mut sup = f.supervisor(policy(), [script("claude", fix), script("codex", pass)]);
+            sup.step_once(id, 1)?;
+            let hold = sup.step_once(id, 1)?;
+            assert!(!hold.progressed && hold.notes.iter().any(|n| n.contains("completion")));
+            let passed = store.get_task(id, 1)?;
+            assert_eq!(passed.status, TaskStatus::Verified);
+            assert!(passed.pass_rev.is_some() && passed.pass_rev == passed.verified_rev);
+            assert_eq!(passed.review_round, 1);
+            assert!(store
+                .complete_task(id, 1, 1)
+                .unwrap_err()
+                .is::<SessionHold>());
+            assert_eq!(store.get_run(id)?.completions, 0);
+            assert_eq!(mark_reconciled(store, id, 1, &handle)?, 1);
+            let sweep = sweep_sessions(store, id, None, true, &DefaultSessionCloser)?;
+            assert_eq!(sweep.closed, 1);
+            let status = crate::orca_bridge::observe_run_snapshot(store, id, false, None)?;
+            assert_eq!(status["recovery"]["route"], "resume_original", "{status}");
+            if id.starts_with("late") {
+                store.complete_task(id, 1, 1)?;
+                let handle = register_helper(store, id)?;
+                assert!(store.complete_run(id, 1).unwrap_err().is::<SessionHold>());
+                assert!(!sup.step_once(id, 1)?.progressed);
+                assert_eq!(store.get_run(id)?.completions, 0);
+                assert_eq!(mark_reconciled(store, id, 1, &handle)?, 1);
+                let sweep = sweep_sessions(store, id, None, true, &DefaultSessionCloser)?;
+                assert_eq!(sweep.closed, 1);
+            }
+            if id.ends_with("changed") {
+                fs::write(f.repo.join("calc.rs"), "changed during cleanup\n")?;
+            }
+            let epoch = sup.resume_and_reconcile(id, "next")?.epoch;
+            let tick = sup.step_once(id, epoch);
+            if id == "late-changed" {
+                assert!(tick
+                    .unwrap_err()
+                    .to_string()
+                    .contains("Final candidate changed"));
+            } else {
+                tick?;
+            }
+            let run = store.get_run(id)?;
+            assert_eq!(run.turns_used, 2);
+            assert_eq!(store.list_attempts(id)?.len(), 2);
+            assert_eq!(store.get_task(id, 1)?.review_round, 1);
+            if id == "late-changed" {
+                assert_eq!(run.completions, 0);
+                assert_ne!(run.status, RunStatus::Completed);
+            } else if id == "changed" {
+                f.decision(id, "candidate_changed")?;
+                assert_eq!(run.completions, 0);
+            } else {
+                assert_eq!((run.status, run.completions), (RunStatus::Completed, 1));
+            }
+        }
+        Ok(())
     }
 
     #[test]
@@ -2673,11 +2890,13 @@ mod tests {
         let both = status()?;
         assert_eq!(both["held_actions"][0]["action_id"], review.action_id);
         assert_eq!(both["verification_hold"], true);
+        assert_eq!(both["recovery"]["route"], "inspect");
         assert!(!sup.step_once(id, 1)?.progressed);
         fs::remove_dir(marker)?;
         let remaining = status()?;
         assert_eq!(remaining["verification_hold"], false);
         assert_eq!(remaining["held_actions"], both["held_actions"]);
+        assert_eq!(remaining["recovery"]["route"], "reconcile");
         assert_eq!(remaining["waiting_reason"], both["waiting_reason"]);
         Ok(())
     }
@@ -2686,7 +2905,21 @@ mod tests {
     fn takeover_after_worker_ack_preserves_the_paid_review_turn() -> Result<()> {
         let f = Fixture::new()?;
         let id = "receipt";
-        f.start(id, &[calc_task()], 2, 2.0)?;
+        f.store.create_limited_run(
+            id,
+            &f.repo,
+            &f.repo,
+            &snapshot_worktree(&f.repo)?.rev_id,
+            &[calc_task()],
+            2,
+            2.0,
+            "sup-1",
+            None,
+            crate::store::RunLimits {
+                deadline_secs: Some(3600),
+                ..Default::default()
+            },
+        )?;
         let attempt = f.interrupted_worker(id, None)?;
         f.store
             .reconcile_action(id, 1, attempt.action_id, Some(true), 0.0)?;
@@ -2728,12 +2961,33 @@ mod tests {
             (run.status, run.turns_used),
             (RunStatus::BudgetExhausted, 2)
         );
+        let observe = || crate::orca_bridge::observe_run_snapshot(&f.store, id, false, None);
+        let lease = f.store.manager_lock(id)?;
         let marker = crate::store::verification_marker(&f.store.state_dir, &run);
         fs::create_dir(&marker)?;
-        let status = crate::orca_bridge::observe_run_snapshot(&f.store, id, false, None)?;
+        drop(lease);
+        let status = observe()?;
         assert_eq!(status["waiting_reason"], "verification_hold");
+        assert_eq!(status["recovery"]["route"], "inspect");
         assert!(!sup.step_once(id, epoch)?.progressed);
         fs::remove_dir(marker)?;
+        f.store.defer_resource(id, epoch, 1)?;
+        let set_wake = |at: &str| {
+            f.store
+                .connect()?
+                .execute(
+                    "UPDATE task_waits SET wake_at=? WHERE run_id=? AND kind='resource'",
+                    (at, id),
+                )
+                .map_err(anyhow::Error::from)
+        };
+        assert_eq!(set_wake("2099-01-01T00:00:00.000000000Z")?, 1);
+        let deferred = observe()?;
+        assert_eq!(deferred["recovery"]["route"], "wait_event");
+        assert_eq!(deferred["waits"][0]["kind"], "resource");
+        assert!(!sup.step_once(id, epoch)?.progressed);
+        assert_eq!(set_wake("2000-01-01T00:00:00.000000000Z")?, 1);
+        assert_eq!(observe()?["recovery"]["route"], "resume_original");
         sup.run_until_idle(id, epoch, 3)?;
         let run = f.store.get_run(id)?;
         assert_eq!((run.status, run.turns_used), (RunStatus::Completed, 2));
@@ -2780,6 +3034,56 @@ mod tests {
         assert_eq!(f.store.get_task(id, 1)?.consecutive_failures, 2);
         assert_eq!(f.store.get_run(id)?.turns_used, 3);
         f.review(id)
+    }
+
+    #[test]
+    fn dod_rechecks_host_floor_after_reservation_without_losing_the_report() -> Result<()> {
+        let f = Fixture::new()?;
+        let host = tempfile::tempdir()?;
+        let global = tempfile::tempdir()?;
+        let id = "late-dod-floor";
+        let mut spec = task(1, "calc.rs");
+        spec.dod_commands = vec![vec!["git".into(), "init".into(), "../unauthorized".into()]];
+        let run = f.store.create_run(
+            id,
+            &f.repo,
+            &f.repo,
+            &snapshot_worktree(&f.repo)?.rev_id,
+            &[spec],
+            2,
+            2.0,
+            "sup",
+            Some((global.path(), host.path())),
+        )?;
+        let rev = crate::store::testing::report(&f.store, id, 1)?;
+        let task = f.store.get_task(id, 1)?;
+        let (_, limits, _) = preferences(&f.store, &run)?;
+        let result = run_guarded_dod(
+            &f.repo,
+            &crate::verification::Contract::legacy(&task.dod_commands),
+            Duration::from_secs(5),
+            Some(&rev),
+            || {
+                let permit = Permit::for_run(limits.as_ref(), "dod", &f.store, id)?;
+                fs::write(
+                    host.path().join("host.json"),
+                    r#"{"version":1,"min_free_disk_mib":4294967295}"#,
+                )?;
+                Ok(permit)
+            },
+            |cmd, permit| f.store.launch_dod(id, 1, 1, &rev, permit, cmd),
+        );
+        let error = result.unwrap_err();
+        assert!(error.is::<crate::resources::Capacity>(), "{error}");
+        assert!(error.to_string().contains("disk"), "{error}");
+        assert!(!f._dir.path().join("unauthorized").exists());
+        assert!(!f.store.worktree_busy(&run, ActionKind::WorkerTurn, 1)?);
+        let current = f.store.get_task(id, 1)?;
+        assert_eq!(current.pre_block_status.as_deref(), Some("verification"));
+        assert_eq!(current.reported_rev, Some(rev));
+        assert_eq!(current.consecutive_failures, 0);
+        assert_eq!(f.store.get_run(id)?.turns_used, 1);
+        Ok(())
     }
 
     #[test]
@@ -2900,7 +3204,7 @@ mod tests {
         let host = dir.path().join("host");
         fs::create_dir(&host)?;
         let mut view = chaldea_settings::Resolved::new();
-        let limits = Limits::take(host, &mut view);
+        let limits = Limits::take(host, &mut view, dir.path());
         let commands = vec![
             vec!["git".into(), "--version".into()],
             vec!["git".into(), "init".into()],
@@ -4622,6 +4926,8 @@ mod tests {
         assert_eq!(f.store.get_task(id, 2)?.status, TaskStatus::Done);
         assert_eq!(f.store.get_run(id)?.turns_used, 2);
         let idle = f.store.waits(id)?;
+        let snapshot = crate::orca_bridge::observe_run_snapshot(&f.store, id, false, None)?;
+        assert_eq!(snapshot["recovery"]["route"], "wait_event");
         assert!(f.store.signal_event(id, 1, "commit-42")?);
         assert!(!f.store.signal_event(id, 1, "commit-42")?);
         // Force the race between idle selection and subscribing. A stale baseline
@@ -5106,7 +5412,7 @@ mod tests {
                         &snapshot_worktree(&f.repo)?.rev_id,
                         &TurnPlan::select(&task, role == "reviewer"),
                     )?;
-                    let mut child = f.store.launch(&attempt, 1, || {
+                    let mut child = f.store.launch(&attempt, 1, &Permit::default(), || {
                         let child = if matches!(
                             stop,
                             "startup-pipe" | "startup-intent" | "startup-receipt"
@@ -5209,7 +5515,7 @@ mod tests {
                     let db = rusqlite::Connection::open(&f.store.db_path)?;
                     db.execute_batch("CREATE TRIGGER crash BEFORE UPDATE OF pid ON attempts BEGIN SELECT RAISE(ABORT,'lost receipt'); END")?;
                     let mut live = None;
-                    let result = f.store.launch(&attempt, 1, || {
+                    let result = f.store.launch(&attempt, 1, &Permit::default(), || {
                         let child = git_command()
                             .args(["hash-object", "--stdin"])
                             .stdin(Stdio::piped())
@@ -5272,7 +5578,9 @@ mod tests {
                 assert_eq!(adapter.calls.get(), 0);
                 assert!(f
                     .store
-                    .launch::<()>(&attempt, 1, || panic!("spawned after stop"))
+                    .launch::<()>(&attempt, 1, &Permit::default(), || panic!(
+                        "spawned after stop"
+                    ))
                     .is_err());
                 f.decision(id, "launch_interrupted")?;
                 assert_eq!(

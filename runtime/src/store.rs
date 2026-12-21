@@ -48,7 +48,7 @@ pub const MAX_CONSECUTIVE_FAILURES: i64 = 3;
 const SCHEMA: &str = include_str!("../chaldea_runtime/schema.sql");
 const SQLITE_SUFFIXES: [&str; 4] = ["", "-wal", "-shm", "-journal"];
 
-fn has_table(conn: &Connection, name: &str) -> Result<bool> {
+pub(crate) fn has_table(conn: &Connection, name: &str) -> Result<bool> {
     Ok(conn
         .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?")?
         .exists([name])?)
@@ -170,8 +170,17 @@ fn reject_link_ancestors(path: &Path) -> Result<()> {
 }
 
 pub fn resolve_git_common_root(worktree: &Path) -> Option<PathBuf> {
-    let mut git = crate::disk_gate::git_command()
-        .args(["rev-parse", "--git-common-dir"])
+    git_common_root(worktree, false)
+}
+
+fn git_common_root(worktree: &Path, require_root: bool) -> Option<PathBuf> {
+    let mut git = crate::disk_gate::git_command();
+    git.arg("rev-parse");
+    if require_root {
+        git.args(["--is-inside-work-tree", "--show-prefix"]);
+    }
+    let mut git = git
+        .arg("--git-common-dir")
         .current_dir(worktree)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -188,7 +197,14 @@ pub fn resolve_git_common_root(worktree: &Path) -> Option<PathBuf> {
         }
     }
     let output = git.wait_with_output().ok()?;
-    let raw = std::str::from_utf8(&output.stdout).ok()?.trim();
+    let raw = std::str::from_utf8(&output.stdout).ok()?;
+    let raw = if require_root {
+        raw.strip_prefix("true\r\n\r\n")
+            .or_else(|| raw.strip_prefix("true\n\n"))?
+    } else {
+        raw
+    }
+    .trim();
     if raw.is_empty() {
         return None;
     }
@@ -198,6 +214,40 @@ pub fn resolve_git_common_root(worktree: &Path) -> Option<PathBuf> {
     } else {
         Some(common)
     }
+}
+
+/// Preview the same host and project floors as turn admission without reserving a slot.
+pub fn resource_preflight(
+    worktree: &Path,
+    role: &str,
+    settings: Option<(&Path, &Path)>,
+) -> Result<Value> {
+    let project = validate_state_dir(worktree, &[])?;
+    ensure!(project.is_dir(), "Missing worktree");
+    let limits = if let Some((global, host)) = settings {
+        let repo = git_common_root(&project, true).context("Expected a Git worktree root")?;
+        let (host, mut view) = effective_settings(global, host, &repo, &project)?;
+        Some(crate::resources::Limits::take(host, &mut view, &project))
+    } else {
+        None
+    };
+    crate::resources::preview(limits.as_ref(), role, &project)
+}
+
+fn effective_settings(
+    global: &Path,
+    host: &Path,
+    repo: &Path,
+    project: &Path,
+) -> Result<(PathBuf, chaldea_settings::Resolved)> {
+    use chaldea_settings::{Document, Roots, Scope, Snapshot};
+    let (global, host) = settings_roots(global, host, repo, project)?;
+    let snapshot = Snapshot::load(Roots {
+        global: &global,
+        host: &host,
+        project: Some(project),
+    })?;
+    Ok((host, snapshot.effective(&Document::empty(Scope::Session))?))
 }
 
 fn settings_roots(
@@ -253,6 +303,27 @@ pub fn validate_state_dir(state_dir: &Path, forbidden_roots: &[&Path]) -> Result
 pub struct StateStore {
     pub state_dir: PathBuf,
     pub db_path: PathBuf,
+}
+
+#[derive(Debug)]
+#[must_use = "hold the lease until the protected operation finishes"]
+pub struct Lease(fs::File);
+
+impl Lease {
+    fn try_shared(file: fs::File) -> Result<Option<Self>> {
+        match file.try_lock_shared() {
+            Ok(()) => Ok(Some(Self(file))),
+            Err(fs::TryLockError::WouldBlock) => Ok(None),
+            Err(fs::TryLockError::Error(e)) => Err(e.into()),
+        }
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        // A concurrent fork can retain the open file description until exec.
+        let _ = self.0.unlock();
+    }
 }
 
 fn json_column<T: DeserializeOwned>(row: &Row<'_>, name: &str) -> rusqlite::Result<T> {
@@ -540,6 +611,9 @@ fn enqueue(
                 return Ok(None);
             }
             if kind == ActionKind::ReviewerTurn {
+                if crate::session_ledger::sessions_block(conn, id, false)? {
+                    return Ok(None);
+                }
                 evidence::require_review(conn, run, tid)?;
             }
             let payload = payload.unwrap_or_else(|| json!({}));
@@ -700,7 +774,7 @@ impl StateStore {
 
     // Even a read-only SQLite open can create or update -shm, while immutable=1
     // ignores committed WAL frames. Let SQLite rebuild its index on a private copy.
-    fn inspect_run(&self, id: &str) -> Result<RunRecord> {
+    pub(crate) fn inspect<T>(&self, read: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         self.check_paths()?;
         #[cfg(unix)]
         let dir = {
@@ -742,7 +816,7 @@ impl StateStore {
             db,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
-        run(&conn, id)
+        read(&conn)
     }
 
     pub fn validate_run_isolation(
@@ -750,7 +824,7 @@ impl StateStore {
         run_id: &str,
         extra_forbidden_roots: &[&Path],
     ) -> Result<RunRecord> {
-        let run = self.inspect_run(run_id)?;
+        let run = self.inspect(|conn| run(conn, run_id))?;
         let mut roots = vec![Path::new(&run.repo_root), Path::new(&run.worktree_path)];
         roots.extend_from_slice(extra_forbidden_roots);
         validate_state_dir(&self.state_dir, &roots)?;
@@ -774,11 +848,14 @@ impl StateStore {
         Ok(conn)
     }
 
-    fn connect(&self) -> Result<Connection> {
+    pub(crate) fn connect(&self) -> Result<Connection> {
         self.connect_with_flags(OpenFlags::empty())
     }
 
-    fn transaction<T>(&self, change: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+    pub(crate) fn transaction<T>(
+        &self,
+        change: impl FnOnce(&Connection) -> Result<T>,
+    ) -> Result<T> {
         let mut conn = self.connect()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let result = change(&tx)?;
@@ -811,7 +888,13 @@ impl StateStore {
         &self,
         run: &RunRecord,
     ) -> Result<Option<(PathBuf, chaldea_settings::Resolved)>> {
-        let conn = self.connect()?;
+        Self::settings_for(&self.connect()?, run)
+    }
+
+    fn settings_for(
+        conn: &Connection,
+        run: &RunRecord,
+    ) -> Result<Option<(PathBuf, chaldea_settings::Resolved)>> {
         // Existing pre-settings stores can be opened without a schema migration.
         if !conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='run_settings')",
@@ -830,23 +913,13 @@ impl StateStore {
         let Some((global, host)) = roots else {
             return Ok(None);
         };
-        let project = Path::new(&run.worktree_path);
-        let (global, host) = settings_roots(
+        effective_settings(
             Path::new(&global),
             Path::new(&host),
             Path::new(&run.repo_root),
-            project,
-        )?;
-        use chaldea_settings::{Document, Roots, Scope, Snapshot};
-        let snapshot = Snapshot::load(Roots {
-            global: &global,
-            host: &host,
-            project: Some(project),
-        })?;
-        Ok(Some((
-            host,
-            snapshot.effective(&Document::empty(Scope::Session))?,
-        )))
+            Path::new(&run.worktree_path),
+        )
+        .map(Some)
     }
 
     fn manager_path(&self, id: &str) -> PathBuf {
@@ -866,18 +939,18 @@ impl StateStore {
     }
 
     /// Serialize short handoffs only. Never wait for a running manager to exit.
-    pub fn entry_lock(&self, id: &str) -> Result<fs::File> {
+    pub fn entry_lock(&self, id: &str) -> Result<Lease> {
         let file = Self::open_lock(self.manager_path(id).with_extension("entry"))?;
         file.lock()?;
-        Ok(file)
+        Ok(Lease(file))
     }
 
     // The OS releases this lock on exit. A clock or a quiet model cannot prove death.
-    pub fn manager_lock(&self, id: &str) -> Result<fs::File> {
+    pub fn manager_lock(&self, id: &str) -> Result<Lease> {
         let file = Self::open_lock(self.manager_path(id))?;
         file.try_lock()
             .context("Cannot claim manager lock; another supervisor may be active")?;
-        Ok(file)
+        Ok(Lease(file))
     }
 
     pub fn manager_present(&self, id: &str) -> Result<bool> {
@@ -888,11 +961,7 @@ impl StateStore {
             Err(err) if err.kind() == ErrorKind::NotFound => return Ok(false),
             Err(err) => return Err(err.into()),
         };
-        match file.try_lock_shared() {
-            Ok(()) => Ok(false),
-            Err(fs::TryLockError::WouldBlock) => Ok(true),
-            Err(fs::TryLockError::Error(e)) => Err(e.into()),
-        }
+        Ok(Lease::try_shared(file)?.is_none())
     }
 
     pub fn create_run(
@@ -1015,11 +1084,39 @@ impl StateStore {
             && decision_controls::checkpoint(&self.connect()?, attempt)?.is_some())
     }
 
+    fn check_launch_limits(
+        conn: &Connection,
+        run: &RunRecord,
+        spawn: Option<(&crate::resources::Permit, &str)>,
+    ) -> Result<()> {
+        // Reload after probes and Git observation. A stdin handoff is not another spawn.
+        let limits = if spawn.is_some() {
+            Self::settings_for(conn, run)?.map(|(host, mut view)| {
+                crate::resources::Limits::take(host, &mut view, Path::new(&run.worktree_path))
+            })
+        } else {
+            None
+        };
+        ensure!(
+            launch_allowed(run) && limits::stop(conn, &run.run_id, None)?.is_none(),
+            "Run stopped before launch"
+        );
+        if let Some((permit, role)) = spawn {
+            permit.check(limits.as_ref(), role)?;
+        }
+        Ok(())
+    }
+
     fn authorize_launch(
         conn: &Connection,
         run: &RunRecord,
         attempt: &AttemptRecord,
+        spawn: Option<&crate::resources::Permit>,
     ) -> Result<Option<i64>> {
+        // Both spawn and the first prompt write are independently authorized.
+        if attempt.role == "reviewer" {
+            require_sessions(conn, &run.run_id, false)?;
+        }
         let checkpoint = decision_controls::checkpoint(conn, attempt)?;
         if Self::workflow_bound(conn, &run.run_id)? || checkpoint.is_some() {
             let act = action(conn, &run.run_id, attempt.action_id)?;
@@ -1032,11 +1129,39 @@ impl StateStore {
             );
             Self::require_candidate(conn, run, rev)?;
         }
-        ensure!(
-            launch_allowed(run) && limits::stop(conn, &run.run_id, None)?.is_none(),
-            "Run stopped before launch"
-        );
+        Self::check_launch_limits(conn, run, spawn.map(|p| (p, attempt.role.as_str())))?;
         Ok(checkpoint.map(|(id, _)| id))
+    }
+
+    // A restored path and reused run ID do not establish ownership of old host slots.
+    pub(crate) fn slot_instance(&self, id: &str, create: bool) -> Result<Option<String>> {
+        let conn = self.connect()?;
+        if has_table(&conn, "slot_instances")? {
+            let key = conn
+                .query_row(
+                    "SELECT nonce FROM slot_instances WHERE run_id=?",
+                    [id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if key.is_some() {
+                return Ok(key);
+            }
+        }
+        if !create {
+            return Ok(None);
+        }
+        self.transaction(|conn| {
+            conn.execute_batch("CREATE TABLE IF NOT EXISTS slot_instances(
+                 run_id TEXT PRIMARY KEY REFERENCES runs(run_id) ON DELETE CASCADE, nonce TEXT NOT NULL)")?;
+            conn.execute("INSERT INTO slot_instances(run_id,nonce) VALUES (?,?)
+                          ON CONFLICT(run_id) DO NOTHING", (id, uuid::Uuid::new_v4().simple().to_string()))?;
+            Ok(Some(conn.query_row("SELECT nonce FROM slot_instances WHERE run_id=?", [id], |r| r.get(0))?))
+        })
+    }
+
+    pub(crate) fn has_open_sessions(&self, id: &str) -> Result<bool> {
+        crate::session_ledger::sessions_block(&self.connect()?, id, true)
     }
 
     pub fn needs_reconciliation(&self, id: &str) -> Result<bool> {
@@ -1302,10 +1427,7 @@ impl StateStore {
             Self::require_candidate(conn, &run, rev).context("Worktree changed before DoD")?;
             // Commit-independent: even a rollback or dead manager cannot free a live child.
             permit.protect_verification(verification_marker(&self.state_dir, &run))?;
-            ensure!(
-                limits::stop(conn, id, None)?.is_none(),
-                "Run limit reached before DoD spawn"
-            );
+            Self::check_launch_limits(conn, &run, Some((permit, "dod")))?;
             let child = cmd.spawn();
             if child.is_ok() {
                 permit.started();
@@ -1419,6 +1541,7 @@ impl StateStore {
                 ActionKind::ReviewerTurn => {
                     let status: TaskStatus = conn.query_row("SELECT status FROM tasks WHERE run_id=? AND task_id=?", (run_id,tid), |r| r.get(0))?;
                     ensure!(status == TaskStatus::Verified, InvariantViolationError(format!("Task {tid} must be verified before reviewer dispatch (got {status})")));
+                    require_sessions(conn, run_id, false)?;
                     evidence::require_review(conn, &run, tid)?;
                 }
                 ActionKind::CoordinatorTurn => {}
@@ -1468,6 +1591,7 @@ impl StateStore {
         &self,
         attempt: &AttemptRecord,
         epoch: i64,
+        permit: &crate::resources::Permit,
         spawn: impl FnOnce() -> Result<(T, Option<u32>, Option<String>)>,
     ) -> Result<T> {
         self.mutate(&attempt.run_id, Some(epoch), |conn, run| {
@@ -1486,7 +1610,8 @@ impl StateStore {
             Ok(())
         })?;
         self.mutate(&attempt.run_id, Some(epoch), |conn, run| {
-            let result = Self::authorize_launch(conn, &run, attempt).and_then(|_| spawn());
+            let result =
+                Self::authorize_launch(conn, &run, attempt, Some(permit)).and_then(|_| spawn());
             let (child, pid, marker) = match result {
                 Ok(value) => value,
                 Err(err) => {
@@ -1555,7 +1680,7 @@ impl StateStore {
                 "Stale stdin intent"
             );
             let mut checkpoint = None;
-            let written = Self::authorize_launch(conn, &run, attempt).and_then(|id| {
+            let written = Self::authorize_launch(conn, &run, attempt, None).and_then(|id| {
                 checkpoint = id;
                 let n = first_write()?;
                 ensure!(n > 0, "No prompt bytes written");
@@ -1851,6 +1976,9 @@ impl StateStore {
                     PRIMARY KEY(run_id,action_id), FOREIGN KEY(run_id,action_id) REFERENCES outbox_actions(run_id,action_id))")?;
                 let mut usage = json!({"input_tokens":result.input_tokens,
                     "output_tokens":result.output_tokens, "cost_usd":result.observed_cost_usd});
+                if let Some(complete) = result.cost_complete {
+                    usage["cost_complete"] = json!(complete);
+                }
                 if pending == Some("rate_limit") {
                     usage["rate_reset_at"] = json!(result.rate_limit_reset);
                 }
@@ -2284,6 +2412,7 @@ impl StateStore {
                 InvariantViolationError(format!("Task {task_id} lacks matching three-party evidence (reported={}, verified={}, pass={})",
                     t.reported_rev.as_deref().unwrap_or("None"), t.verified_rev.as_deref().unwrap_or("None"), t.pass_rev.as_deref().unwrap_or("None"))));
             ensure!(t.status == TaskStatus::Verified, "Task not verified");
+            require_sessions(conn, run_id, true)?;
             evidence::require_review(conn, &run, task_id)?;
             conn.execute("UPDATE tasks SET status='done' WHERE run_id=? AND task_id=?", (run_id,task_id))?;
             t.status = TaskStatus::Done;
@@ -2299,6 +2428,11 @@ impl StateStore {
             ensure!(run.active_writer_attempt_id.is_none(), InvariantViolationError("Cannot complete run while a writer is active".into()));
             ensure!(!conn.prepare("SELECT 1 FROM tasks WHERE run_id=? AND status!='done'")?.exists([run_id])?,
                 InvariantViolationError("Cannot complete run while tasks remain unfinished or rejected".into()));
+            require_sessions(conn, run_id, true)?;
+            if let Some(rev) = evidence::managed_revision(conn, run_id, None)? {
+                Self::require_candidate(conn, &run, &rev)
+                    .context("Final candidate changed after PASS; revalidation required")?;
+            }
             let updated = conn.query_row("UPDATE runs SET status='completed',completions=completions+1,updated_at=? WHERE run_id=? RETURNING *",
                 (utc_now(),run_id),run_row)?;
             trace(conn, &updated, "manager", "completeRun", json!({"epoch":epoch}))?;
@@ -2484,6 +2618,18 @@ fn apply_rate(
             (activate, id, tid),
         )?;
     }
+    Ok(())
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("Run-owned sessions block {0}; confirm their exits and resume the same run")]
+pub(crate) struct SessionHold(&'static str);
+
+pub(crate) fn require_sessions(conn: &Connection, id: &str, final_gate: bool) -> Result<()> {
+    ensure!(
+        !crate::session_ledger::sessions_block(conn, id, final_gate)?,
+        SessionHold(if final_gate { "completion" } else { "review" })
+    );
     Ok(())
 }
 
@@ -3013,6 +3159,64 @@ mod tests {
             );
             assert!(stdout.contains("\"firstDivergence\":null"), "{stdout}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn slot_removal_excludes_workflow_handoff_and_session_writes() -> Result<()> {
+        let tmp = tempdir()?;
+        let store = StateStore::new(&tmp.path().join("state"), &[])?;
+        let contender = StateStore::open_lock(store.manager_path(ID).with_extension("entry"))?;
+        let conn = store.connect()?;
+        conn.busy_timeout(Duration::ZERO)?;
+        store.with_slot_release(ID, tmp.path(), || {
+            assert!(matches!(
+                contender.try_lock(),
+                Err(fs::TryLockError::WouldBlock)
+            ));
+            assert!(store.manager_present(ID)?);
+            let err = conn.execute_batch("BEGIN IMMEDIATE").unwrap_err();
+            assert_eq!(
+                err.sqlite_error_code(),
+                Some(rusqlite::ErrorCode::DatabaseBusy)
+            );
+            Ok(())
+        })?;
+        assert!(!store.manager_present(ID)?);
+        contender.try_lock()?;
+        conn.execute_batch("BEGIN IMMEDIATE; ROLLBACK")?;
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inherited_descriptors_do_not_extend_handoff_manager_or_probe_leases() -> Result<()> {
+        let tmp = tempdir()?;
+        let store = StateStore::new(&tmp.path().join("state"), &[])?;
+        let entry = store.entry_lock(ID)?;
+        let inherited_entry = entry.0.try_clone()?;
+        let contender = StateStore::open_lock(store.manager_path(ID).with_extension("entry"))?;
+        assert!(matches!(
+            contender.try_lock(),
+            Err(fs::TryLockError::WouldBlock)
+        ));
+        drop(entry);
+        contender.try_lock()?;
+        contender.unlock()?;
+
+        let manager = store.manager_lock(ID)?;
+        let inherited_manager = manager.0.try_clone()?;
+        assert!(store.manager_present(ID)?);
+        assert!(store.manager_lock(ID).is_err());
+        drop(manager);
+        assert!(!store.manager_present(ID)?);
+
+        let probe = Lease::try_shared(fs::File::open(store.manager_path(ID))?)?.unwrap();
+        let inherited_probe = probe.0.try_clone()?;
+        assert!(store.manager_lock(ID).is_err());
+        drop(probe);
+        let _next = store.manager_lock(ID)?;
+        drop((inherited_entry, inherited_manager, inherited_probe));
         Ok(())
     }
 

@@ -99,6 +99,50 @@ theorem package_immutable (pk : Nat → File) (p : Selection) (v h n x : Nat) (a
     (used : pk n = some x) : (publish pk p v h a).1 n = some x := by
   simp [publish, used]
 
+-- Exact catalog identities (including legacy mappings), not skill counts.
+-- The historical shape is only for a verified installed release, never a source.
+inductive Catalog where
+  | current | stable041 | other
+  deriving DecidableEq
+
+def readable (catalog : Catalog) (v041 installed origin launcher : Bool) : Bool :=
+  origin && launcher && (decide (catalog = .current) ||
+    (v041 && installed && decide (catalog = .stable041)))
+
+theorem historical_requires_evidence (c : Catalog) (v i o l : Bool)
+    (old : c ≠ .current) (ok : readable c v i o l = true) :
+    c = .stable041 ∧ v = true ∧ i = true ∧ o = true ∧ l = true := by
+  simp [readable, old] at ok
+  grind
+
+-- When a local request also supplies a source at the selected version,
+-- a verified shared package can stand in only for that exact inventory.
+def localMatch (shared : Catalog) (source : Option Catalog) : Bool :=
+  match source with
+  | none => true
+  | some c => decide (c = .current ∧ shared = c)
+
+theorem local_source_not_substituted (shared source : Catalog)
+    (ok : localMatch shared (some source) = true) :
+    source = .current ∧ shared = source := by
+  simpa [localMatch] using ok
+
+example : localMatch .stable041 (some .current) = false := by decide
+example : localMatch .stable041 none = true := by decide
+example : localMatch .current (some .current) = true := by decide
+
+-- Explicit re-pinning is independent of publishing the new launcher.
+def pinnedTarget (old next : Nat) (repin verified : Bool) : Nat :=
+  if repin && verified && decide (old ≤ next) then next else old
+
+theorem pin_preserved (old next : Nat) (verified : Bool) :
+    pinnedTarget old next false verified = old := by simp [pinnedTarget]
+
+example : readable .stable041 true true true true = true := by decide
+example : readable .stable041 true false true true = false := by decide
+example : readable .other true true true true = false := by decide
+example : pinnedTarget 41 42 true (readable .current false true true true) = 42 := by decide
+
 def select (p : Selection) (r : Request) : Selection :=
   if !r.check && r.approved && r.locked && r.owned && r.unchanged && !r.registered &&
      r.verified && decide (p.version ≤ r.target.version) then r.target else p

@@ -489,7 +489,9 @@ mod tests {
             store.reserve_action(id, 1, action.action_id, "worker", &binding, None, || Ok(()))?;
         store.record_launch_baseline(&attempt, 1, FIRST, &plan)?;
         assert!(history(&store, &run)?["top_causes"][0]["applied_retry_rule"].is_null());
-        store.launch(&attempt, 1, || Ok(((), None, None)))?;
+        store.launch(&attempt, 1, &crate::resources::Permit::default(), || {
+            Ok(((), None, None))
+        })?;
         store.reconcile_action(id, 1, action.action_id, Some(true), 0.0)?;
         store.receive_worker_exit(
             id,
