@@ -1203,9 +1203,25 @@ fn complete_offline(adaptive: bool) -> Result<()> {
         ]);
     let start = success(&mut workflow)?;
     let id = start["run_id"].as_str().unwrap();
-    let snapshot = f.until(id, |store| {
+    let settled = |store: &StateStore| -> Result<bool> {
         Ok(!store.manager_present(id)? || !store.list_decisions(id, true)?.is_empty())
-    })?;
+    };
+    // Bound each expected worker exit and final settlement separately; heartbeats never extend a wait.
+    let workers = if adaptive { 2usize } else { 1 };
+    for index in 0..workers {
+        let checkpoint = f.until(id, |store| {
+            Ok(store
+                .list_attempts(id)?
+                .get(index)
+                .is_some_and(|a| a.status == "exited")
+                || settled(store)?)
+        })?;
+        let worker = &checkpoint["metrics"]["attempts"][index];
+        assert_eq!(worker["role"], "worker", "{checkpoint}");
+        assert_eq!(worker["status"], "exited", "{checkpoint}");
+        assert_eq!(worker["outcome"], "succeeded", "{checkpoint}");
+    }
+    let snapshot = f.until(id, settled)?;
     assert_eq!(snapshot["status"], "completed", "{snapshot}");
     assert_eq!(snapshot["manager_present"], false, "{snapshot}");
     let report: Value = serde_json::from_slice(&fs::read(start["report"].as_str().unwrap())?)?;

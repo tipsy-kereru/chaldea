@@ -708,7 +708,9 @@ mod tests {
 
     fn setup_ui_run(host: &Path) -> Run<'static> {
         let mut cmd = Command::new("echo");
-        let run = Run::begin(&mut cmd, host, "abc:1234", "ui-save", true).unwrap();
+        // macOS temporary paths can start with /var, a symlink rejected by open_regular.
+        let host = host.canonicalize().unwrap();
+        let run = Run::begin(&mut cmd, &host, "abc:1234", "ui-save", true).unwrap();
         let before = sample_png(b"before-frame");
         let after = sample_png(b"after-frame");
         let reopen = sample_png(b"reopen-frame");
