@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.43.0 - 2026-12-21
+
+- Exercise Save and Reopen across two disposable Windows browser windows with local visual checks and continuous focus observation.
+- Compare reviews with and without a verification brief on matched cases. Score detection, report corrections, completion and observed cost offline.
+
 ## 0.42.0 - 2026-12-21
 
 - Use `chal:ratchet` to assemble review evidence and turn recurring defects into executable checks. UI verification can check focus continuity and visual results without taking over the active window.

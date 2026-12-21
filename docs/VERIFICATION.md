@@ -1,5 +1,24 @@
 # Chaldea verification history
 
+## 2026-12-21 — Windows UI and review evidence pilots
+
+Source experiments on `2d53092` plus the pilot changes. Neither experiment installs a project default or changes approval authority.
+
+- **Windows web pilot:** The [ten cases](ui-verification.md#reproducing-the-windows-web-pilot-source-only) produced one pass, three detected failures and six evidence blocks through the standalone runtime dossier. Flashwright `1.64.1-flashwright.16` controlled two disposable Chrome `159.0.8154.108` headless windows; PowerShell 7 observed Windows events. Loopback Ollama `0.40.25` with cloud disabled and Qwen3-VL 2B read `ORANGE` in the retained draft despite failed persistence and `OR` in the clipped image despite correct persistence. The activation/restore replay stopped before Save. This measures synthetic typing and replay, not an actual takeover of a user's window.
+- **Review evidence pilot:** [Frozen cases](../runtime/experiments/review/cases.json) and [separate labels](../runtime/experiments/review/labels.json), three repetitions, randomized by ascending SHA-256 of `m16-v1` plus compact JSON `{id,repeat,arm}`. OMP `19.8.6`, `openai-codex/gpt-6.3-astra`, low reasoning, fresh tool-free requests, 36 reviews and 36 separately blinded same-model judgments. No timeout, missing result or budget overrun. The coordinator curated labels from published regressions; the grader saw the scoped reference rule but not the arm, later fix or case identity.
+
+| [Metric](workflow.md#review-evidence-pilot) | A: source | B: source + static evidence |
+| --- | ---: | ---: |
+| Supported detections | 9/9 | 9/9 |
+| False alarms | 3/9 | 1/9 |
+| Reviews requiring correction | 3/18 | 1/18 |
+| Correct completions | 15/18 | 17/18 |
+| Review tokens, input + output | 10,866 | 11,857 |
+| Grading tokens, input + output | 12,936 | 12,818 |
+| Observed billing | unavailable | unavailable |
+
+All differences in completion came from **R6**. Four reports mistook `abc:1234` for a path component. The excerpt omitted `Run::begin`'s signature: it is the revision argument, and the directory uses a fresh UUID (`runtime/src/profile/evidence.rs` at `2d53092`). The judge endorsed three of those four alarms; the frozen clean label rejected all four. The other five cases tied. The grader flagged one unnecessary fix and no harmful fixes, so its fix classifications should not be treated as exhaustive. No ranking or production effect follows from this small, context-sensitive result. Rework measures report correction, not subsequent code edits.
+
 The entries below are translated historical records, not new executions. Original command/output literals, paths, namespaces and identifiers are retained where they establish provenance; they must not be interpreted as current installation instructions. Current guidance is in the [installation guide](install.md).
 
 Judgment: **PASS — M1 package DoD**, 2026-09-26 (Pacific/Auckland, NZST +1200).

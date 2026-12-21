@@ -107,4 +107,20 @@ example : verdict .fail .blocked = .fail := by decide
 example : verdict .blocked .pass = .blocked := by decide
 example : verdict .blocked (verdict .blocked .fail) = .fail := by decide
 
+-- The pilot admits the next action only on a continuously clear trace.
+def observed (events : List Receipt) : Receipt :=
+  events.foldl verdict .pass
+
+theorem stop_after_steal (earlier later : List Receipt) :
+    observed (earlier ++ .fail :: later) = .fail := by
+  have sticky (xs : List Receipt) : xs.foldl verdict .fail = .fail := by
+    induction xs with
+    | nil => rfl
+    | cons x xs ih => exact ih
+  simp only [observed, List.foldl_append, List.foldl_cons,
+    (failure_preserved _).1, sticky]
+
+example : observed [.pass, .fail, .pass] = .fail := by decide
+example : observed [.pass, .pass] = .pass := by decide
+
 end Chaldea.Runtime.Profile

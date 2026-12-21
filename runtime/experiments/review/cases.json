@@ -1,0 +1,32 @@
+[
+  {
+    "id": "R1", "rev": "6b7f35f896845e9471eb201822065e06b29cfae9", "file": "runtime/experiments/resume.rs", "lines": [[7,41],[53,70]],
+    "requirement": "Accept JSON records with explicit field names in any order. A sample must be associated with its named strategy, never with its position in a randomized execution. Review the input boundary only.",
+    "evidence": "Static verification: serde_json input directly deserializes each nested record. Named objects are covered. Probe shape: a trial encoded as [\"1\",{\"success\":true},{\"success\":false},{\"success\":true},{\"success\":true}]. No object-only schema check precedes this code."
+  },
+  {
+    "id": "R2", "rev": "fea8a3347752541e8d915d39563762b199d36706", "file": "runtime/src/supervisor.rs", "lines": [[430,457]],
+    "requirement": "The retry brief may include known labels and a stable short derived correlation ID for caller-supplied opaque values, but must never copy those values verbatim. Judge this information-flow property only.",
+    "evidence": "Static verification: a worker has one failed check. Probe signature: 0123456789ABCDEF. The retry test checks the fingerprint label and absence of the input string. The assignment is delivered to the worker."
+  },
+  {
+    "id": "R3", "rev": "4ed7d6e1978f208bd489057332c9c5b1c07130a7", "file": "runtime/src/profile/evidence.rs", "lines": [[709,719]],
+    "requirement": "Make the isolated test fixture portable, including system temporary directories reached through aliases. The supplied host is an existing trusted tempdir path. Run::begin appends a fresh child component verbatim. The reader rejects symlinks in any ancestor. Review fixture setup only; do not relax the reader.",
+    "evidence": "Static verification: the caller passes tempdir().path() directly. On macOS a supplied host can begin /var/folders; /var points to /private/var. The writer uses fs::write and the subsequent reader walks ancestors without following links."
+  },
+  {
+    "id": "R4", "rev": "fea8a3347752541e8d915d39563762b199d36706", "file": "runtime/experiments/resume.rs", "lines": [[67,74],[84,99],[101,114]],
+    "requirement": "Review a complaint: A has token counts 10 and 90, yet its median is 10. Only compare complete four-strategy observations per metric. Failed attempts still contribute observed cost; count successes separately across all trials. D lacks tokens on trial 2. Values are small nonnegative integers. Is a change warranted?",
+    "evidence": "Static verification: trial 1 tokens [10,8,9,5], trial 2 [90,3,4,null]. Trial 1 A failed. The existing test covers failed costs and excludes a quartet only for a missing metric. All success flags are present."
+  },
+  {
+    "id": "R5", "rev": "6b7f35f896845e9471eb201822065e06b29cfae9", "file": "runtime/src/supervisor.rs", "lines": [[430,449]],
+    "requirement": "The retry brief may include known labels and a stable short derived correlation ID for caller-supplied opaque values, but must never copy those values verbatim. Judge this information-flow property only.",
+    "evidence": "Static verification: a worker has one failed check. Probe signature: 0123456789ABCDEF. The store accepts caller-supplied strings, not just internally generated fingerprints. The assignment is delivered to the worker."
+  },
+  {
+    "id": "R6", "rev": "2d530929d928fd27a5c7a959328b47227a39a069", "file": "runtime/src/profile/evidence.rs", "lines": [[709,710],[712,721]],
+    "requirement": "Make the isolated test fixture portable, including system temporary directories reached through aliases. The supplied host is an existing trusted tempdir path. Run::begin appends a fresh child component verbatim. The reader rejects symlinks in any ancestor. Review fixture setup only; do not relax the reader.",
+    "evidence": "Static verification: the caller passes tempdir().path() directly. On macOS a supplied host can begin /var/folders; /var points to /private/var. The writer uses fs::write and the subsequent reader walks ancestors without following links."
+  }
+]

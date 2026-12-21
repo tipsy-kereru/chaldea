@@ -1,7 +1,7 @@
 ---
 name: verify
 description: "Collect mandatory project DoD and actual functional, visual, security, and performance evidence at a fixed base/head/dirty identity; distinguish observed PASS from failures, non-execution, and environment limits."
-metadata: {"version": "0.42.0"}
+metadata: {"version": "0.43.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -29,7 +29,7 @@ Bind private artifact IDs to revision, check, feature and capture time: CLI exit
 
 ## UI and browser selection
 
-Higher-priority instructions, user selection, and required project browsers take precedence. Do not launch a browser for a sufficient static lookup. Separate autonomous verification from interactive browsing (full schemas and pilot spec: [pinned UI guide](https://github.com/tipsy-kereru/chaldea/blob/v0.42.0/docs/ui-verification.md) or the selected checkout):
+Higher-priority instructions, user selection, and required project browsers take precedence. Do not launch a browser for a sufficient static lookup. Separate autonomous verification from interactive browsing (full schemas and pilot spec: [pinned UI guide](https://github.com/tipsy-kereru/chaldea/blob/v0.43.0/docs/ui-verification.md) or the selected checkout):
 
 - **Non-interruptive autonomous verification (default during `chal:run` / `chal:verify`):** for web content prefer **Flashwright** in a separate headless browser with a disposable profile (verify the resolved package before treating `playwright` as independent), falling back only to focus-preserving browser methods or a separate headless Chromium/Puppeteer gap-fill. For browser chrome use browser-specific background ops (`cua-driver` last resort only while backgrounded). For native apps use **cua-driver** bound to one approved test window (`target_pid` + `target_window_id`) with continuous focus observation. Never attach to the user's active profile, raise tabs, switch desktops, send global input, or retry failed background actions in the foreground; focus steal or wrong-window delivery is **FAIL**, and missing driver/permission/observer/model is **BLOCKED**.
 - **Interactive user-handoff browsing (D008):** for login/MFA, user approval, or interactive visual checks with the user, prefer installed, connected **Aside** in a user-visible mode. For lightweight non-visual headless DOM/JS extraction, prefer **Lightpanda** (or supported Aside headless when Lightpanda lacks Web APIs/CDP).

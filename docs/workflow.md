@@ -6,7 +6,7 @@ Chaldea means **Continuous Hands-off Agentic Loop for Development, Evaluation & 
 
 ## Project selection and updates
 
-[`chal:init`](../skills/init/SKILL.md) compares the managed `Chaldea version: X.Y.Z` (missing means unversioned legacy), discovered metadata, verified packages and any project pin. [`chal:update`](../skills/update/SKILL.md) handles an approved change in the same task. Source 0.42.0 proves neither tag `v0.42.0` publication nor installation authority.
+[`chal:init`](../skills/init/SKILL.md) compares the managed `Chaldea version: X.Y.Z` (missing means unversioned legacy), discovered metadata, verified packages and any project pin. [`chal:update`](../skills/update/SKILL.md) handles an approved change in the same task. Source 0.43.0 proves neither tag `v0.43.0` publication nor installation authority.
 
 - **Inspect:** `chal:doctor` routes to the [read-only local CLI](install.md#private-global-installation-and-project-selection), not a new skill or slash command. A supporting host can check local state on first entry. For `chal:status` use the trusted settings control below; distinguish configured selection from loaded paths. No per-turn polling or background remote checks.
 - **Decide:** Ask in the user's language only when a decision is needed, never on lookup. First choose where skills come from, then the version. Prefer verified global reuse for new projects with reliable discovery; keep existing local, custom or native installations by default. Respect pin, skip once, skip a release or revisit at next init. Explain the impact before each change.
@@ -378,6 +378,14 @@ Apply [`security-review`](../skills/security-review/SKILL.md) conditionally to t
 [`review-eval`](../skills/review-eval/SKILL.md) separates verified missed-defect, false-positive and intended/valid-change cases into ground truth and execution inputs. Only an approved evaluation compares detection/harmful-repair rates before/after prompt/model changes. Its opt-in [blind ablation](../skills/review-eval/SKILL.md#blind-ablation-and-prose-pruning) prunes instruction text under a pre-registered rule while protecting safety invariants. Adoption alone or another team's results are not measured Chaldea improvement.
 
 Optional [review criteria](../templates/REVIEW.md) and [PR evidence](../templates/PULL_REQUEST.md) templates are provided. Explicitly require the actual criteria in reviewer briefs; do not assume all harnesses auto-load REVIEW.md. Never automatically overwrite existing target files.
+
+### Review evidence pilot
+
+The source-only [case bank](../runtime/experiments/review/cases.json) freezes anonymous Rust excerpts by revision and inclusive line ranges. Compare requirement + excerpt (A) with the same input plus the short static verification note (B), not with a later fix or an expected verdict. Strip case identifiers, paths and history from participant prompts. Use three randomized pairs per case, fresh tool-free calls, the same model and budget (120 seconds and 2,048 output tokens per call). No automatic provider calls or approvals. This measures the effect of a static evidence brief, not live CI or an entire PR review.
+
+Keep [labels](../runtime/experiments/review/labels.json) apart. Independently grade the report against the requirement, source and matching rule without the arm, order or participant context. Require condition, impact and source for both findings and clean decisions. Flag unjustified and harmful repairs separately. Run `node --test runtime/experiments/review/score.test.mjs` for controls, then call `score(labels, trials)` in [score.mjs](../runtime/experiments/review/score.mjs) with the records shown in the tests. Preserve missing attempts as null responses with null unobserved measurements.
+
+Detection counts supported, in-budget hits over all defective attempts. Rework counts incorrect, unsupported or bad-fix reports over submitted, judged reports; it does not measure later implementation churn. Completion counts supported, correct, in-budget reviews without bad fixes over all planned attempts. Compare costs only on matched pairs per metric, with grading separate; unpriced calls are not free. Report false alarms, false cleans, coverage and failures. Withhold rankings on missing controls, incomplete comparisons or safety regressions. No result changes approval policy.
 
 ### Resume benchmark
 

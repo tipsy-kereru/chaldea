@@ -74,6 +74,17 @@ Use two isolated synthetic windows: a foreground observer receiving known synthe
 | Missing driver/permission, unreliable focus observer, unknown `frame_refs`, or model timeout | **BLOCKED** with exact reason |
 | Existing web journey runs in Flashwright | Keep Flashwright; confirm user's browser remains untouched |
 
+### Reproducing the Windows web pilot (source only)
+
+Use only an approved, private host directory outside the checkout. Inspect and copy `runtime/experiments/ui/{pilot.mjs,observe.ps1}` there. Resolve Node 24, PowerShell 7, an existing Chrome executable, and `flashwright@1.64.1-flashwright.16` in that directory. Start an isolated loopback Ollama with `OLLAMA_NO_CLOUD=1` and the pinned local `qwen3-vl:2b` digest in the driver. Obtain separate approval for downloads, OS observation and execution. The driver does not install anything.
+
+Use one approved `verify --dossier --json` profile per case, pinned to the current worktree revision. Use a `command` check with argv `[node, pilot.mjs, chrome, pwsh, port]` (absolute paths, local port as a string), a `web` feature at `https://synthetic.invalid/` with the two source paths, and one persistence scenario requiring the full web set above. The check ID selects the fixture:
+
+- `clean` must pass with 12 observer characters. `lost` must fail persistence even with a visible draft; `clip` must fail visually despite correct storage. `steal` replays activation and restoration after the fourth character, partway through a typing sequence. Require `observerCharacters: 4` in the diagnostic, no further input and no Save.
+- `other-build`, `other-window`, `unknown-ref`, `unreliable` and `timeout` must block. For `no-driver`, supply a nonexistent Chrome path and require a block. Keep the invocation's separate `<invocation>.json` diagnostic alongside the dossier, not inside its receipt directory.
+
+The two Chrome windows are disposable headless targets in distinct contexts, not a user's foreground application. The observer combines synthetic field checks with Windows foreground/focus events filtered to the browser PID, desktop-switch events and periodic OS samples. It retains counts, not user text, window identities or coordinates. It does not certify native dialogs, child-process windows, Task View desktops or arbitrary real-user workloads. Stop the dedicated service and remove the temporary tools after preserving the approved evidence.
+
 ## References
 
 - Lauren Tan, *All Code Is Slop (Except Mine)*, AI Engineer Code 2026 (`https://ai.engineer/code/2026/talks/lauren-tan`)

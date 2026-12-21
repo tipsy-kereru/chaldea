@@ -1,0 +1,8 @@
+[
+  {"id":"R1","defect":true,"validator":"fea8a33 requires_named_trials_arms_and_metrics","rule":"Serde derived structs admit positional sequences. A positional trial can misattribute samples to strategies without named fields."},
+  {"id":"R2","defect":false,"validator":"fea8a33 worker_history_labels_empty_commands_and_redacts_opaque_signatures","rule":"The displayed bytes derive from SHA-256 of the signature, not a copy. A short correlation ID is allowed."},
+  {"id":"R3","defect":true,"validator":"2d53092 setup_ui_run","rule":"Forwarding the aliased temporary path unchanged permits writes, but the strict reader rejects an ancestor. Affected platforms lose fixture evidence."},
+  {"id":"R4","defect":false,"validator":"fea8a33 keeps_failed_costs_and_excludes_only_unpaired_measurements; E05","rule":"Trial 2 is excluded for tokens across all four arms; the failed first A still counts for cost. Median 10 is intentional, not a regression."},
+  {"id":"R5","defect":true,"validator":"fea8a33 worker_history_labels_empty_commands_and_redacts_opaque_signatures","rule":"A supplied 16-hex signature passes the match guard and is copied verbatim to a worker prompt. Character validation does not establish provenance."},
+  {"id":"R6","defect":false,"validator":"2d53092 setup_ui_run","rule":"Canonicalizing the trusted host before Run::begin removes the alias for both writes and reads. No production trust restriction is weakened."}
+]
