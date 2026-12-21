@@ -617,7 +617,8 @@ fn unregistered_workflow_accepts_a_unix_checkout_named_aux() -> Result<()> {
 #[test]
 fn separate_direct_engine_ignores_unrelated_sibling_names() -> Result<()> {
     let f = Fixture::new(POLICY)?;
-    let root = f.root.path();
+    // Pin the real temp root so macOS's /var alias is not the link under test.
+    let root = f.root.path().canonicalize()?;
     fs::create_dir(root.join("bin"))?;
     let engines = root.join("engines");
     fs::create_dir(&engines)?;
@@ -628,9 +629,10 @@ fn separate_direct_engine_ignores_unrelated_sibling_names() -> Result<()> {
     {
         let link = engines.join("2.3.4");
         std::os::unix::fs::symlink(&file, &link)?;
-        assert!(registered_engine(root, &root.join("repo")).is_err());
+        assert!(registered_engine(&root, &root.join("repo")).is_err());
         fs::remove_file(link)?;
     }
+    assert_eq!(registered_engine(&root, &root.join("repo"))?, None);
     let exe = root
         .join("bin")
         .join(format!("chaldea-runtime{}", env::consts::EXE_SUFFIX));

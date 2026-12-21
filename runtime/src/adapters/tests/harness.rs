@@ -104,8 +104,10 @@ fn main() {
                     thread::sleep(Duration::from_millis(100));
                 }
             } else if input.contains("timer-hard") {
+                // A hard stop during the next write must not truncate prior progress.
+                let mut progress = fs::File::create("calc.rs").unwrap();
                 for i in 0..40 {
-                    fs::write("calc.rs", format!("step {i}\n")).unwrap();
+                    writeln!(progress, "step {i}").unwrap();
                     thread::sleep(Duration::from_millis(100));
                 }
             } else if !input.contains("timer-accounted") {
