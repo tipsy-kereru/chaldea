@@ -1,8 +1,8 @@
 [package]
 name = "chaldea-install"
-version = "0.40.0"
+version = "0.41.0"
 edition = "2021"
-license-file.workspace = true
+license.workspace = true
 
 [dependencies]
 anyhow = "1"
@@ -11,6 +11,7 @@ chrono = { version = "0.4", default-features = false, features = ["std"] }
 clap = { version = "4", features = ["string"] }
 getrandom = { version = "0.4", features = ["std"] }
 regex = "1"
+serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
 tempfile = "3"

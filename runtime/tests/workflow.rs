@@ -7,7 +7,9 @@ use chaldea_runtime::{
     process_fence::get_process_start_marker,
     store::{StateStore, DEFAULT_DB_FILENAME},
 };
-use chaldea_settings::handoff::{binding_path, encode, prepare, Binding};
+use chaldea_settings::handoff::{
+    binding_path, encode, ensure_engine_scope, prepare, registered_engine, Binding,
+};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -170,8 +172,15 @@ impl Fixture {
     }
 
     fn workflow(&self) -> Command {
-        let mut cmd = self.cli("workflow");
+        self.workflow_at(Path::new(env!("CARGO_BIN_EXE_chaldea-runtime")))
+    }
+
+    fn workflow_at(&self, exe: &Path) -> Command {
+        let mut cmd = self.runtime(exe);
         cmd.args([
+            "--state-dir",
+            self.state,
+            "workflow",
             "--worktree",
             "repo",
             "--agents-md",
@@ -366,6 +375,132 @@ fn direct_workflow_cannot_replace_a_registration_or_adopt_its_run() -> Result<()
 }
 
 #[test]
+fn side_by_side_engines_cannot_bypass_or_replace_the_registered_manager() -> Result<()> {
+    let mut f = Fixture::new(POLICY)?;
+    let (exe, binding) = f.install_handoff()?;
+    let tree = &binding.config.worktree;
+    let bin = exe.parent().unwrap();
+    let home = bin.parent().unwrap();
+    let versioned = home.join("engines").join(&binding.version);
+    let other = versioned.join(exe.file_name().unwrap());
+    fs::create_dir_all(&versioned)?;
+    fs::write(home.join("engines/1.2.3"), b"unrelated")?;
+    fs::copy(&exe, &other)?;
+    fs::copy(
+        bin.join("chaldea-runtime.sha256"),
+        versioned.join("chaldea-runtime.sha256"),
+    )?;
+    let original = binding_path(bin, tree)?;
+    let duplicate = binding_path(&versioned, tree)?;
+    assert_eq!(registered_engine(home, tree)?.as_deref(), Some(bin));
+    assert!(ensure_engine_scope(&versioned, tree).is_err());
+    refused(&mut f.workflow_at(&other))?;
+    refused(&mut f.handoff(&other, tree))?;
+    refused(f.handoff(&other, tree).args(["--key", "issue-42"]))?;
+
+    // The legacy bin must also honor a sole versioned registration.
+    fs::rename(&original, &duplicate)?;
+    assert_eq!(registered_engine(home, tree)?.as_ref(), Some(&versioned));
+    assert_eq!(
+        success(&mut f.handoff(&other, tree))?,
+        serde_json::to_value(&binding)?
+    );
+    assert!(ensure_engine_scope(bin, tree).is_err());
+    refused(&mut f.workflow_at(&exe))?;
+    let saved = home.join("saved-receipt");
+    fs::rename(&duplicate, &saved)?;
+    // An empty registration set is not direct-launch or recovery authority.
+    for engine in [&exe, &other] {
+        refused(&mut f.workflow_at(engine))?;
+        refused(f.workflow_at(engine).arg("--resume-only"))?;
+    }
+
+    // A matching receipt from an older release holds the worktree without
+    // requiring that release's executable to be readable by this one.
+    let mut previous = binding.clone();
+    previous.version = "0.1.0".into();
+    let older = home.join("engines").join(&previous.version);
+    fs::create_dir(&older)?;
+    let old_path = binding_path(&older, tree)?;
+    fs::write(&old_path, encode(&previous)?)?;
+    assert_eq!(registered_engine(home, tree)?, Some(older));
+    refused(&mut f.workflow_at(&other))?;
+    fs::remove_file(old_path)?;
+    fs::rename(saved, &original)?;
+    assert!(fs::read_dir(binding.host.join("state"))?.next().is_none());
+
+    let started = success(f.handoff(&exe, tree).args(["--key", "issue-42"]))?;
+    let id = started["run_id"].as_str().context("Missing run ID")?;
+    let store = f.store()?;
+    let before = store.get_run(id)?;
+    let limits = store.limit_status(id)?;
+    fs::copy(&original, &duplicate)?;
+    assert!(registered_engine(home, tree).is_err());
+    for engine in [&exe, &other] {
+        refused(&mut f.handoff(engine, tree))?;
+        refused(f.handoff(engine, tree).args(["--key", "issue-42"]))?;
+    }
+    fs::remove_file(duplicate)?;
+    let attached = success(
+        f.handoff(&exe, tree)
+            .args(["--key", "issue-42", "--resume-only"]),
+    )?;
+    assert_eq!(attached["action"], "attached");
+    assert_eq!(attached["owner_id"], started["owner_id"]);
+    let after = store.get_run(id)?;
+    assert_eq!(after.owner_epoch, before.owner_epoch);
+    assert_eq!(after.budget_max_turns, before.budget_max_turns);
+    assert_eq!(after.budget_max_usd, before.budget_max_usd);
+    assert_eq!(
+        store.limit_status(id)?["deadline_at"],
+        limits["deadline_at"]
+    );
+    success(f.cli("cancel").args(["--run-id", id]))?;
+    f.until(id, |s| s["manager_present"] == false)?;
+    Ok(())
+}
+
+#[test]
+fn engine_discovery_fails_closed_on_damaged_registrations_and_install_locks() -> Result<()> {
+    let mut f = Fixture::new(POLICY)?;
+    let (exe, binding) = f.install_handoff()?;
+    let tree = &binding.config.worktree;
+    let bin = exe.parent().unwrap();
+    let home = bin.parent().unwrap();
+    let engines = home.join("engines");
+    let old = engines.join("0.1.0");
+    fs::create_dir_all(&old)?;
+    let lock = home.join(".chaldea-install.lock");
+    fs::create_dir(&lock)?;
+    refused(&mut f.handoff(&exe, tree))?;
+    refused(f.handoff(&exe, tree).args(["--key", "issue-42"]))?;
+    fs::remove_dir(lock)?;
+    let broken = binding_path(&old, tree)?;
+    fs::write(&broken, b"damaged")?;
+    assert!(registered_engine(home, tree).is_err());
+    refused(&mut f.handoff(&exe, tree))?;
+    fs::remove_file(binding_path(bin, tree)?)?;
+    refused(&mut f.workflow_at(&exe))?;
+    fs::rename(&old, engines.join("custom"))?;
+    assert!(registered_engine(home, tree)?.is_none());
+    for name in [".caldea-install.lock", ".chaldea-install.lock"] {
+        let lock = home.join(name);
+        fs::create_dir(&lock)?;
+        refused(&mut f.workflow_at(&exe))?;
+        fs::remove_dir(lock)?;
+    }
+    #[cfg(unix)]
+    {
+        fs::remove_file(binding_path(&engines.join("custom"), tree)?)?;
+        std::os::unix::fs::symlink(engines.join("custom"), &old)?;
+        assert!(registered_engine(home, tree).is_err());
+        refused(&mut f.workflow_at(&exe))?;
+    }
+    assert!(fs::read_dir(binding.host.join("state"))?.next().is_none());
+    Ok(())
+}
+
+#[test]
 fn handoff_admits_only_the_bound_plan_and_rejoins_one_offline_manager() -> Result<()> {
     // A checkout policy cannot substitute for the private approval.
     let mut f = Fixture::new(&POLICY.replace("approval: auto", "approval: ask"))?;
@@ -476,6 +611,39 @@ fn unregistered_workflow_accepts_a_unix_checkout_named_aux() -> Result<()> {
     let stopped = success(direct().arg("--resume-only"))?;
     assert_eq!(stopped["action"], "stopped");
     assert_eq!(stopped["run_id"], id);
+    Ok(())
+}
+
+#[test]
+fn separate_direct_engine_ignores_unrelated_sibling_names() -> Result<()> {
+    let f = Fixture::new(POLICY)?;
+    let root = f.root.path();
+    fs::create_dir(root.join("bin"))?;
+    let engines = root.join("engines");
+    fs::create_dir(&engines)?;
+    let file = engines.join("1.2.3");
+    fs::write(&file, b"unrelated")?;
+    fs::write(root.join("packages"), b"unrelated")?;
+    #[cfg(unix)]
+    {
+        let link = engines.join("2.3.4");
+        std::os::unix::fs::symlink(&file, &link)?;
+        assert!(registered_engine(root, &root.join("repo")).is_err());
+        fs::remove_file(link)?;
+    }
+    let exe = root
+        .join("bin")
+        .join(format!("chaldea-runtime{}", env::consts::EXE_SUFFIX));
+    fs::copy(env!("CARGO_BIN_EXE_chaldea-runtime"), &exe)?;
+    let run = success(&mut f.workflow_at(&exe))?;
+    let id = run["run_id"].as_str().context("Missing run ID")?;
+    assert_eq!(
+        success(f.workflow_at(&exe).arg("--resume-only"))?["run_id"],
+        id
+    );
+    success(f.cli("cancel").args(["--run-id", id]))?;
+    f.until(id, |s| s["manager_present"] == false)?;
+    assert_eq!(fs::read(file)?, b"unrelated");
     Ok(())
 }
 

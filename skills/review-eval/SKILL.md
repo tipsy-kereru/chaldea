@@ -1,7 +1,7 @@
 ---
 name: review-eval
 description: "Evaluate reviews, instruction ablations and handoff quality or resume cost on matched cases. Separate labels from blinded inputs and run only within approved budgets."
-metadata: {"version": "0.40.0"}
+metadata: {"version": "0.41.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 

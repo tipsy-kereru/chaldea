@@ -4,7 +4,13 @@
 
 Chaldea means **Continuous Hands-off Agentic Loop for Development, Evaluation & Assurance**. The workflow delegates authorized execution to the Rust supervisor. Package files, actual native registration/loading, external integrations and remotely enforced CI are separate claims. No hooks, MCP servers, services, providers or merge authority are automatically added.
 
-For setup, version comparison and required upgrades, [`chal:init`](../skills/init/SKILL.md) runs the [`chal:update`](../skills/update/SKILL.md) procedure within the same task. A missing `Chaldea version: X.Y.Z` declaration means an unversioned old installation. Compare selected source VERSION and actual discovered metadata before install/upgrade, equality checks or downgrade refusal. Follow [installation](install.md) for portable before/after checks or native identity/registration/invocation/routing, plus actual discovery/version of every skill. Queries are read-only; source development does not authorize home or other-project upgrades. Current source 0.40.0 does not establish publication of tag `v0.40.0`.
+## Project selection and updates
+
+[`chal:init`](../skills/init/SKILL.md) compares the managed `Chaldea version: X.Y.Z` (missing means unversioned legacy), discovered metadata, verified packages and any project pin. [`chal:update`](../skills/update/SKILL.md) handles an approved change in the same task. Source 0.41.0 proves neither tag `v0.41.0` publication nor installation authority.
+
+- **Inspect:** `chal:doctor` routes to the [read-only local CLI](install.md#private-global-installation-and-project-selection), not a new skill or slash command. A supporting host can check local state on first entry. For `chal:status` use the trusted settings control below; distinguish configured selection from loaded paths. No per-turn polling or background remote checks.
+- **Decide:** Ask in the user's language only when a decision is needed, never on lookup. First choose where skills come from, then the version. Prefer verified global reuse for new projects with reliable discovery; keep existing local, custom or native installations by default. Respect pin, skip once, skip a release or revisit at next init. Explain the impact before each change.
+- **Apply:** Adding a global version and switching each selected project need separate approvals. Check before and after, then verify all 23 skills in a fresh session. Never change versions during a workflow. Before dispatch match the selected version, loaded skills, runtime and any host receipt. Keep pending work on its original engine and budget; reconcile registration separately.
 
 ## Skill invocation and task handoff
 

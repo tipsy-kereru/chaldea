@@ -1,21 +1,21 @@
 # Installation instructions for the harness
 
-Use [`chal:init`](../skills/init/SKILL.md) for project setup, version comparison and any needed upgrade in the same task. [`chal:update`](../skills/update/SKILL.md) performs the upgrade step or a standalone version lookup. **Current source version is 0.40.0; this does not establish that remote tag `v0.40.0` is published or that a target installation has been loaded.** Preserve project authority, DoD, user files and external integrations. Chaldea expands to **Continuous Hands-off Agentic Loop for Development, Evaluation & Assurance**.
+Use [`chal:init`](../skills/init/SKILL.md) for project setup, version comparison and any needed upgrade in the same task. [`chal:update`](../skills/update/SKILL.md) performs the upgrade step or a standalone version lookup. **Current source version is 0.41.0; this does not establish that remote tag `v0.41.0` is published or that a target installation has been loaded.** Preserve project authority, DoD, user files and external integrations. Chaldea expands to **Continuous Hands-off Agentic Loop for Development, Evaluation & Assurance**.
 
 ## 0. Version-pinned installation and upgrades
 
 [VERSION](../VERSION) is canonical. The release-tag convention is `v<VERSION>`; read [CHANGELOG](../CHANGELOG.md) too. Compare installer output, all skill metadata, plugin metadata and target AGENTS declaration. Instructions in the selected checkout take precedence. Never substitute `main` for a stable release.
 
-The version-pinned repository documentation address is `https://github.com/tipsy-kereru/chaldea/blob/v0.40.0/docs/install.md`. It identifies the intended source version, **not a claim that the tag is already available**. Confirm publication before selecting a remote tag; use an explicitly approved local checkout for unpublished source.
+The version-pinned repository documentation address is `https://github.com/tipsy-kereru/chaldea/blob/v0.41.0/docs/install.md`. It identifies the intended source version, **not a claim that the tag is already available**. Confirm publication before selecting a remote tag; use an explicitly approved local checkout for unpublished source.
 
-Inside the **Chaldea-managed block** of AGENTS, put exactly one standalone `Chaldea version: X.Y.Z` line. This source declares `Chaldea version: 0.40.0`; future installs use the selected source's actual VERSION. The delimiters are `<!-- chaldea:start -->` and `<!-- chaldea:end -->`. Old `caldea-workflow` delimiters/ownership and `Caldea 버전:`, `패키지 버전:` or `패키지 소스 버전:` declarations are migration inputs only. Do not interpret unrelated application versions or numbers in URLs/examples as package versions. A missing declaration means **old installation, version unrecorded**; malformed markers and invalid/duplicate declarations are conflicts, not ordinary absence.
+Inside the **Chaldea-managed block** of AGENTS, put exactly one standalone `Chaldea version: X.Y.Z` line. This source declares `Chaldea version: 0.41.0`; future installs use the selected source's actual VERSION. The delimiters are `<!-- chaldea:start -->` and `<!-- chaldea:end -->`. Old `caldea-workflow` delimiters/ownership and `Caldea 버전:`, `패키지 버전:` or `패키지 소스 버전:` declarations are migration inputs only. Do not interpret unrelated application versions or numbers in URLs/examples as package versions. A missing declaration means **old installation, version unrecorded**; malformed markers and invalid/duplicate declarations are conflicts, not ordinary absence.
 
-`chal:init` prefers an explicit tag or approved local source. Otherwise it chooses a remote stable tag by numeric SemVer and fixes the target VERSION. If upgrade is needed, execute the update procedure in the same task rather than asking the user to invoke it again.
+`chal:init` respects pins and compares verified local choices first. Use the explicit tag or approved source; for latest stable, follow the approved remote procedure below. Without remote evidence report latest **unknown**. Perform approved updates in the same task, without requiring a second invocation.
 
 | AGENTS declaration versus target VERSION | Action |
 |---|---|
 | Missing | Treat as unversioned old installation; inspect actual state before needed install/upgrade |
-| Older | Upgrade in the same project/harness/actual skill root |
+| Older | Respect pins and skips. Recommend the same location; confirm any change of scope or versioned root |
 | Equal | Check the selected installation mode; skip identical reinstallation and repair only approved marker/drift differences |
 | Newer | Block automatic downgrade; inspect actual installation and the reason for target selection |
 
@@ -24,7 +24,7 @@ Missing declaration alone never authorizes overwriting newer actual metadata. **
 ### New installation or explicitly requested package upgrade
 
 1. Establish the actual project, harness, skill root, existing custom `--skills-dir` and shared-home impact. Version/status lookups are read-only. Source development/release work is not permission to upgrade target or home installs.
-2. Use the exact requested tag. Otherwise query `git ls-remote --tags --refs` on the approved remote, select only stable `vMAJOR.MINOR.PATCH` tags and compare their three integers. Do not guess latest from prereleases, dates, lexical order or installed metadata.
+2. For a remote release use the exact requested tag. Otherwise, with network approval, query `git ls-remote --tags --refs` on the approved remote, select only stable `vMAJOR.MINOR.PATCH` tags and compare their three integers. Do not guess latest from prereleases, dates, lexical order or installed metadata.
 3. Clone the selected tag into an unused path; do not overwrite a modified checkout. Use existing SSH or approved authenticated HTTPS, without reading keys/tokens. If a private repository's web reader fails, read its authenticated checkout. Do not bypass host-key/auth checks or change repository visibility.
 4. Check the new checkout's VERSION, selected-tag commit, HEAD, this document and CHANGELOG before writes. **Portable only:** require installer version output and identical-argument checks before/after. **Native-only:** follow [init's native procedure](../skills/init/SKILL.md), confirm pinned plugin identity, approved registration, native AGENTS routing and actual discovery/invocation; do not run the portable installer. Neither mode permits automatic downgrade or destructive recovery.
 
@@ -35,7 +35,58 @@ For this Rust-based source, prepare the executable **before** invoking the insta
 
 For [automatic workflow handoff](unattended.md#automatic-workflow-handoff), keep the approved platform directory outside worker-writable roots. Use its absolute `bin/chaldea-runtime` path (`.exe` on Windows) in the trusted host, or build `cargo build --release --locked -p chaldea-runtime --bin chaldea-runtime` and use the matching trusted executable. Check `--version` against the loaded skill version. The installer neither copies the engine to the skills root nor edits PATH or startup settings. An existing runtime-only distribution remains usable at its matching version.
 
-The following commands are **portable installation/upgrade only**. Native-only must not create a second portable installation or portable marker:
+### Private global installation and project selection
+
+**First use.** Start in the verified, extracted platform package. For a local build, use the [archive procedure](#installing-the-runtime-with-portable-skills). `HOME` below means the private Chaldea root, **not** your login directory. Use `%LOCALAPPDATA%\Chaldea` on Windows or `$HOME/.local/share/chaldea` on macOS/Linux by default, or pass the same `--home ABS` throughout. Keep it outside checkouts and worker control. Replace the example paths with approved absolute paths.
+
+```bash
+root=/private/chaldea
+bash install.sh install --global --home "$root" --check
+# Only after reviewing the preview and approving this root and package:
+bash install.sh install --global --home "$root" --yes
+bash install.sh install --global --home "$root" --check
+```
+
+`--check` and `doctor` are read-only: **0** match, **1** missing or drift, **2** invalid input or conflict. Inspect a 1 before deciding; stop on 2. For each managed change preview with `--check`, apply with `--yes` only after approval, then repeat the identical check. Never pass both. No automatic fetch, PATH edit, harness launch or workflow start.
+
+- `HOME/bin/chaldea` (`.exe` on Windows) is the private management CLI. `chaldea` below means this trusted absolute path, not a PATH lookup.
+- `HOME/packages/X.Y.Z/portable` holds 23 `chal-<name>` skills alongside the package's canonical sources; `HOME/engines/X.Y.Z` holds its matching engine. Keep old releases intact. Same version with different bytes is not an upgrade.
+- `HOME/projects.json` is an inventory of known project paths, **not authority** to open, rewrite or run a project. Do not search the disk for others. Keep it private. A local selection records its path when a global release exists or `--home` is explicit. With no selection, `--projects` reads inventory only; pass `--select PATH --check` to inspect actual files.
+- An unpackaged source tree publishes skills and CLI only, never a loose runtime from a build directory. To include an engine, start with the verified platform archive; a later same-version publication cannot add or replace it. Managed engines require registered `handoff` even for recovery. Keep standalone direct workflows in a separate installation and state directory. Never convert a live standalone home into a shared one.
+
+**Choose a project.** Use `chaldea doctor [--project PATH] [--json]` and `chaldea init [--project PATH] [--use local|global] [--pin X.Y.Z]`. For an old installation without these commands, use the new trusted CLI, not the project's copy. Compare the declaration, loaded paths, `installed_version`, `mode`, `global_versions` and `recommendation` against the intended harness and pending work. A recommendation is not consent or discovery evidence.
+
+```bash
+cli="$root/bin/chaldea"
+"$cli" doctor --home "$root" --project /work/new --json
+args=(init --home "$root" --project /work/new --harness omp --use global)
+"$cli" "${args[@]}" --check
+# Only after separate approval for /work/new:
+"$cli" "${args[@]}" --yes
+"$cli" "${args[@]}" --check
+```
+
+Choose `--harness omp|portable|native` to match the actual environment. OMP is the agents default, not proof of support. For a new project prefer global reuse when the exact versioned root can be selected. Where supported, launch OMP from the project with `omp --no-skills --skill /private/chaldea/packages/X.Y.Z/portable`, substituting the checked version. **This disables other discovered skills**; confirm the tradeoff before use. If that is unacceptable or versioned roots are unsupported, recommend `--use local` (agents default: `<project>/.agents/skills`). If precedence is unclear, diagnose it before switching. Preserve [native-only](#invocation-and-plugin-loading) installs; never layer portable skills over a plugin.
+
+When a local copy and a user-wide skill of the same name are both discovered, do not assume local precedence. `doctor --json` gives `omp_args` for either location. Inspect the entire selected directory before using it; OMP can load other skills there too. If the root or loading order is untrusted, hold the switch.
+
+**Older project.** Suppose `/work/app` uses local 0.38.0 and a verified 0.41.0 is available. Ask only about unresolved choices in the user's language: “Keep the local copy and update just this project to 0.41.0 (recommended), use the shared 0.41.0 package, or stay on 0.38.0?” Show changed paths, compatibility, shared impact, restart and recovery before approval. A version lookup asks nothing. Keep custom `--skills-dir` installs on the [direct procedure](#direct-portable-installation) unless separately migrated.
+
+| Decision | Action |
+|---|---|
+| Keep location and upgrade | Preview `chaldea update --project /work/app --to 0.41.0 --check`. `--to X.Y.Z` names an explicit upgrade, not a standing pin. |
+| Change location | Preview `init --use global` or `init --use local` for that project. Check the exact target version separately. Never remove a shadowing copy without authority. |
+| Stay put | Skip once without writing, or approve a persistent `--pin X.Y.Z`, `--skip-version X.Y.Z` for one release, or `--until-init` to defer until next explicit init. Honor prior choices; never infer a saved preference from silence. |
+
+**Add a version, then choose projects.** Run `bash install.sh update --global --check` from the newly approved matching package, retaining `--home` if set. An installed CLI can use `chaldea update --global --from ABS --check` with a matching extracted package; if versions differ use the new package's installer. Apply and recheck as above. This changes no project selection. Local CLI operations do not determine the latest remote release.
+
+- For one approved project use `chaldea update --project PATH [--to X.Y.Z]`. For inventory review use `chaldea update --projects --check`. Select only approved paths, e.g. `chaldea update --projects --select /work/app --select /work/lib --check`. Start with none selected. Review backups, apply and verify each independently. Never expand scope after a conflict.
+- Keep running, pending or uncertain work on its original engine, skills, checkpoints and remaining budget. Do not switch a registered worktree without [separate host reconciliation](#registering-a-workflow-host). Never bypass a receipt with another engine, move state into a new run or delete an in-use release.
+- After a change check the selected root, AGENTS, engine identity and [actual loading in a new session](#harness-recognition-and-completion-evidence). If checks fail, stop dependent launches. Preserve old versions and backups, identify the affected transaction and reconcile any concurrent edits. Restore only approved matching files, registration and consistent state; never force a downgrade. Recheck before resuming.
+
+### Direct portable installation
+
+For skills-only setup or a legacy `--skills-dir` use the original installer form below. Unlike management commands, **omitting `--check` applies changes**. Native-only must not create a second portable installation or portable marker:
 
 ```bash
 # Replace selected-tag and unused-checkout with observed, selected values.
@@ -95,6 +146,8 @@ bash install.sh "${args[@]}" --check
 "$bin/chaldea-runtime" handoff --worktree /work/example
 ```
 
+The `bin` example above is standalone. In a managed home use the exact `HOME/engines/X.Y.Z` instead and the project's selected skill root with the matching extracted package. Keep an existing standalone runtime separate: if it occupies `HOME/bin`, choose a different private `--home` for global installation. A managed registration cannot be replaced in place; reconcile old work and its receipt separately first.
+
 A pending check exits 1; a current installation exits 0. Resolve conflicts before applying. The installer records a worktree-specific receipt beside the engine, not inside shared skills. Inspection checks the runtime, host configuration and policy without opening a run database or launching providers. A digest detects drift, not malicious replacement of a trusted directory. Recheck each registration when upgrading a shared engine; a changed policy, limits or engine requires explicit reconciliation and a matching receipt. Preserve installer backups and the private state and plan bytes until recovery is verified.
 
 Restart the harness and confirm the selected skills and versions. In a normal OMP session, request the **Chaldea workflow** for an approved change. See [automatic workflow handoff](unattended.md#automatic-workflow-handoff) for launch and recovery. An older custom launcher that pins an executable or policy must be requalified separately. Preserve any additional authentication or environment restrictions; never run two managers for the same task.
@@ -142,7 +195,7 @@ Managed legacy portable mappings are `milestone-loop` → `run`, `i-have-adhd` �
 
 Serialize changes using **both** `.chaldea-install.lock` and the legacy interoperability input `.caldea-install.lock` at the project and actual shared skill root. Re-read the installation snapshot while holding locks. Another project's concurrent install into the same root must conflict. On failure, rollback preserves/reports concurrently changed or unsafe files while continuing restoration of other files. Report the original failure and each restoration failure; inspect actual execution state before approved stale-lock handling. Restore only the affected installation from its backups; do not perform unapproved destructive downgrade or erase user state.
 
-Apart from explicitly copying the bundled manager, the installer never installs tools, fetches remotes, registers MCP/hooks/plugins/Orca, or changes REVIEW, CI, CODEOWNERS or branch protection. `init` is an agent procedure that may install required tools only within separately approved scope; it is not equivalent to those installer features.
+The installer handles Chaldea assets only. It never fetches remotes, registers MCP/hooks/plugins/Orca, or changes REVIEW, CI, CODEOWNERS or branch protection. The `chal:init` skill, unlike `chaldea init`, also prepares required tools within authorized scope.
 
 ### Ponytail companion check
 
@@ -182,7 +235,8 @@ Optional and used only by [`chal:plan`](../skills/plan/SKILL.md#optional-deft-sk
 
 | Mode | Files and invocation |
 |---|---|
-| Portable | `--target agents` defaults to `~/.agents/skills/`; `--target claude` to `~/.claude/skills/`. Explicit `--skills-dir` wins. Discover 23 `chal-*` skills; AGENTS routes logical `chal:run` requests to the actual file |
+| Managed portable | Select the [project-local or exact versioned global root](#private-global-installation-and-project-selection). Confirm AGENTS and actual discovery agree on the 23 `chal-*` skills. |
+| Direct portable | `--target agents` defaults to `~/.agents/skills/`; `--target claude` to `~/.claude/skills/`. Explicit `--skills-dir` wins. These shared defaults do not isolate versions. |
 | Claude Code plugin | Manifest `.claude-plugin/plugin.json` has plugin name `chal`, product Chaldea. Canonical `skills/run/SKILL.md` provides `/chal:run`; others use `/chal:<name>` |
 | Cursor plugin | `.cursor-plugin/plugin.json` exposes the same canonical `skills/` sources. Verify the installed CLI/UI's local-plugin loading, command and mode support |
 
@@ -224,7 +278,7 @@ chal:route Prepare this project for first use of Chaldea.
 chal:init 버전 비교만 해줘. 설치·갱신·AGENTS 수정은 하지 마.
 ```
 
-`init` first reads project rules, actual harness and DoD; compares AGENTS declaration (missing means unversioned old installation), discovered metadata and selected source VERSION; then decides initialization/upgrade within the same task. Do not pin future targets permanently to 0.40.0 or automatically downgrade newer installations. Distinguish missing declaration from actual file age/drift in the report.
+`init` first reads project rules, actual harness and DoD; compares AGENTS declaration (missing means unversioned old installation), discovered metadata and selected source VERSION; then decides initialization/upgrade within the same task. Do not pin future targets permanently to 0.41.0 or automatically downgrade newer installations. Distinguish missing declaration from actual file age/drift in the report.
 
 1. **Observe environment and memory readiness:** OS, package manager, Bash 3.2+ and the matching installer binary (Rust/Cargo for source builds), relevant Git and harness executable/version/features. Always inspect ai-memory as the default task/session memory; its absence does not block unrelated work. Always inspect elan and Lean, the default formal tool ([6. Lean toolchain](#6-lean-toolchain)). Mnemosyne is optional for deliberate graph work, not a coding prerequisite. Inspect Orca/browser only when required.
 2. **Fix approved installation scope:** Reuse configuration; install only missing required tools using official instructions and a reviewed fixed version for the platform; elan and Lean instead follow the latest release under [6. Lean toolchain](#6-lean-toolchain). Do not ask for observable facts. Batch real authority/cost decisions such as user/system paths, new MCP/hooks, provider transmission, accounts or global settings. Silence is not consent.

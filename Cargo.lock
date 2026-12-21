@@ -121,7 +121,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "chaldea-install"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "anyhow",
  "chaldea-settings",
@@ -131,6 +131,7 @@ dependencies = [
  "libc",
  "percent-encoding",
  "regex",
+ "serde",
  "serde_json",
  "sha2",
  "tempfile",
@@ -140,7 +141,7 @@ dependencies = [
 
 [[package]]
 name = "chaldea-runtime"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "anyhow",
  "chaldea-settings",
@@ -162,7 +163,7 @@ dependencies = [
 
 [[package]]
 name = "chaldea-settings"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -176,7 +177,7 @@ dependencies = [
 
 [[package]]
 name = "chaldea-verify"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "percent-encoding",
  "regex",

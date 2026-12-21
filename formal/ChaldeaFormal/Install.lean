@@ -72,4 +72,81 @@ theorem changed_root_refused (p l c d f t : Nat) (h : p ≠ c) :
 
 example : authorizedMove 1 1 1 2 2 2 = true := by decide
 
+-- Versions are ranks in the numeric release order. Publishing a package never
+-- rewrites the selected version, even for a project using global storage.
+structure Selection where
+  version : Nat
+  global : Bool
+  deriving DecidableEq
+
+structure Request where
+  target : Selection
+  check : Bool
+  approved : Bool
+  locked : Bool
+  owned : Bool
+  unchanged : Bool
+  registered : Bool
+  verified : Bool
+
+def publish (packages : Nat → File) (p : Selection) (v hash : Nat) (apply : Bool) :=
+  (fun n => if apply && n == v && packages n == none then some hash else packages n, p)
+
+theorem publish_preserves_project (pk : Nat → File) (p : Selection) (v h : Nat) (a : Bool) :
+    (publish pk p v h a).2 = p := rfl
+
+theorem package_immutable (pk : Nat → File) (p : Selection) (v h n x : Nat) (a : Bool)
+    (used : pk n = some x) : (publish pk p v h a).1 n = some x := by
+  simp [publish, used]
+
+def select (p : Selection) (r : Request) : Selection :=
+  if !r.check && r.approved && r.locked && r.owned && r.unchanged && !r.registered &&
+     r.verified && decide (p.version ≤ r.target.version) then r.target else p
+
+theorem change_requires_authority (p : Selection) (r : Request) (h : select p r ≠ p) :
+    r.check = false ∧ r.approved = true ∧ r.locked = true ∧ r.owned = true ∧
+    r.unchanged = true ∧ r.registered = false ∧ r.verified = true ∧
+    p.version ≤ (select p r).version := by
+  unfold select at *
+  split <;> simp_all <;> grind
+
+-- A failed transaction restores the original selection only while the
+-- destination is still the value this transaction wrote.
+def rollbackSelection (original written current : Selection) : Selection :=
+  if current = written then original else current
+
+theorem restore_failed (p : Selection) (r : Request) :
+    rollbackSelection p (select p r) (select p r) = p := by simp [rollbackSelection]
+
+theorem keep_concurrent_selection (p w c : Selection) (h : c ≠ w) :
+    rollbackSelection p w c = c := by simp [rollbackSelection, h]
+
+-- Even a direct workflow cannot bypass a different engine's registration.
+def eligibleEngine (registered : Option Nat) (engine : Nat) (bound : Bool) : Bool :=
+  match registered with
+  | some v => bound && engine == v
+  | none => !bound
+
+theorem registered_requires_match (v e : Nat) (b : Bool)
+    (ok : eligibleEngine (some v) e b = true) : b = true ∧ e = v := by
+  simpa [eligibleEngine] using ok
+
+example : select ⟨1, false⟩ ⟨⟨2, true⟩, false, true, true, true, true, false, true⟩ =
+    ⟨2, true⟩ := by decide
+example : eligibleEngine (some 2) 2 true = true := by decide
+example : eligibleEngine (some 2) 3 false = false := by decide
+
+-- A private multi-version installation admits only registered handoffs.
+-- Unregistered direct workflows stay in a separate, standalone namespace.
+def admitEngine (managed : Bool) (registered : Option Nat) (engine : Nat) (bound : Bool) : Bool :=
+  (!managed || bound) && eligibleEngine registered engine bound
+
+theorem managed_requires_registration (r : Option Nat) (e : Nat) (b : Bool)
+    (ok : admitEngine true r e b = true) : b = true ∧ r = some e := by
+  cases r <;> simp [admitEngine, eligibleEngine] at * <;> grind
+
+example : admitEngine true (some 2) 2 true = true := by decide
+example : admitEngine true none 2 false = false := by decide
+example : admitEngine false none 2 false = true := by decide
+
 end Chaldea.Install

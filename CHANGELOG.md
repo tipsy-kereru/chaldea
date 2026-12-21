@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.41.0 - 2026-12-21
+
+- License original Chaldea work under the standard MIT License. Third-party terms remain unchanged.
+- Install verified versions side by side. Use `chaldea doctor` to inspect a project, choose local or global skills with `chaldea init`, and pin or defer upgrades. Global updates leave project selections unchanged.
+- Standalone workflows can start and resume beside unrelated files such as `engines/1.2.3`. Invalid registrations and redirects still block launch.
+
 ## 0.40.0 - 2026-12-21
 
 - Set a fixed worker timeout or extend a progressing worker up to a hard cap. Resume preserved work only with explicit approval on the same revision and remaining budget.

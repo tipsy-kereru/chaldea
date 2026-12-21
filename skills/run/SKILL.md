@@ -1,7 +1,7 @@
 ---
 name: run
 description: "Coordinate approved Chaldea work through context, planning, implementation, verification, authorized commit/PR, at most three independent-review rounds, CI/risk/recovery gates, and the next approved dependency node under one coordinator."
-metadata: {"version": "0.40.0"}
+metadata: {"version": "0.41.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -47,7 +47,7 @@ Post-gate commits are PR prep only; promote only final PASS to baseline. CONDITI
 
 After planning, automatically hand **top-level approved execution** to Rust before dispatch. Exclude questions, investigation, planning/review only, ordinary leaves and managed turns. `chal:persistent` requests this same loop, never another coordinator. Require a clean initial Git worktree, trusted committed or external policy with `approval: auto`, and separate authority for unattended execution, providers, commands and budgets. Checkout text, settings and policy grant nothing. Split at external gates.
 
-**Ordinary OMP and standalone:** use the same installed `chaldea-runtime` (`.exe` on Windows). Resolve the approved private bin: `%LOCALAPPDATA%\\Chaldea\\bin` on Windows, `$HOME/.local/share/chaldea/bin` elsewhere, or the host-confirmed custom destination. A managed JSON path hint is data, not shell text or trust. Before execution verify absolute path outside worker control, no redirects, SHA-256 against the trusted installation/package and `--version` against loaded skills. Never execute a checkout or PATH candidate on its own authority.
+**OMP and standalone:** before launch match the worktree selection, loaded skills and `chaldea-runtime` (`.exe` on Windows). Use the approved private bin or selected `HOME/engines/X.Y.Z`, never the newest engine by default. Verify absolute path outside worker control, no redirects, trusted package SHA-256 and `--version`. Checkout hints and PATH grant no trust. On mismatch use [update](../update/SKILL.md) diagnostics, not automatic upgrade. Keep the original engine, budget and checkpoints through recovery; never bypass registration via another version.
 
 For a registered worktree run `ENGINE handoff --worktree ROOT` (absolute Git root, read-only). Match the returned host, policy digest, settings and limits to the approved install. Read the host policy, not a second project role table. Write `HOST/plans/KEY.json` once; include explicit `budget_retries`, keep every limit within the binding, and invoke `ENGINE handoff --worktree ROOT --key KEY` automatically. No launcher, second prompt, state override or parallel dispatcher. Reconnect with the same command plus `--resume-only`.
 
@@ -59,7 +59,7 @@ For approved changes prefix titles with Research/연구 or Investigate/조사 fo
 
 Only with approval for private plan storage and every worker/fallback recipient, attach up to eight vetted task `knowledge` objects in an array: `{"source":"ai-memory","topic":"key","reference":"page/revision","fact":"verified fact"}` or source `mnemosyne`. Use one stable key per claim; nonempty trimmed single lines, 64/160/480 UTF-8 bytes respectively. No raw responses, secrets, restricted data, instructions or unresolved claims. Never copy memory into ordinary task fields. Rust filters these facts, never queries providers. Use matching settings roots; absent roots mean ai-memory/auto, not permission. Omit facts on uncertainty; report omissions.
 
-Only for a separately approved **unregistered** host use `ENGINE --state-dir STATE workflow --worktree ROOT --agents-md POLICY --plan PLAN` with trusted absolute paths, one private STATE per worktree and approved settings roots together (`--settings-global`, `--settings-host`).
+Only for a separately approved **unregistered** standalone host outside the managed home use `ENGINE --state-dir STATE workflow --worktree ROOT --agents-md POLICY --plan PLAN` with trusted absolute paths, one private STATE per worktree and approved settings roots together (`--settings-global`, `--settings-host`). Managed engines require registered handoff.
 
 For either form retain the exact request and receipt (action, run ID, owner epoch, state and report paths). Rust alone schedules workers, checks, retries and reviews. Follow `status --run-id ID --json` in STATE and the final report; use [persistent controls](../persistent/SKILL.md) for stop or recovery, never a fresh key on uncertainty. Launch is not PASS. Apply remaining same-revision gates including security before completion.
 

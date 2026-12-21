@@ -45,6 +45,7 @@ fn snapshot(root: &Path) -> Result<Snapshot> {
     Ok(result)
 }
 
+#[derive(PartialEq)]
 pub struct Migration {
     pub source: PathBuf,
     pub destination: PathBuf,

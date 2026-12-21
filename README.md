@@ -6,7 +6,7 @@ Chaldea is a workflow skill package for coding agents. It connects an approved g
 
 The goal is fewer repeated instructions such as “continue,” not fewer quality checks. **Hands-off means working autonomously within an agreed scope:** the agent proceeds through ready work, while new permissions, unresolved risks, and decisions outside that scope remain explicit gates.
 
-**Source package: 0.40.0.** [VERSION](VERSION) is authoritative. Confirm the remote tag before installing and the loaded version after restarting your harness. See the [changelog](CHANGELOG.md) and [installation guide](docs/install.md#0-version-pinned-installation-and-upgrades).
+**Source package: 0.41.0.** [VERSION](VERSION) is authoritative. Confirm the remote tag before installing and the loaded version after restarting your harness. See the [changelog](CHANGELOG.md) and [installation guide](docs/install.md#0-version-pinned-installation-and-upgrades).
 
 **Upgrading from Python?** The installer, package verifier and optional unattended runner now use Rust. The portable skills keep their names. Use `bash install.sh` from the new package; for unattended runs, [stop the old supervisor and back up its SQLite database](docs/unattended.md#cli-quick-reference) before switching to `chaldea-runtime`.
 
@@ -127,9 +127,11 @@ A local-only task can finish without creating a commit or PR when the project pe
 
 ## Installation
 
-Portable installation requires **Bash 3.2+, the matching `chaldea-install` executable, and an existing target project**. Use the [platform archive or build from source](docs/install.md#new-installation-or-explicitly-requested-package-upgrade). Neither Rust nor Python is required on a host using a prebuilt archive. Git and remote access are needed for pinned checkouts and authorized repository operations. Native plugin requirements depend on the selected harness.
+**Install once, choose per project.** From a [verified platform archive](docs/install.md#new-installation-or-explicitly-requested-package-upgrade), preview `bash install.sh install --global --check`. If the proposed private root is approved, replace `--check` with `--yes`, then repeat the check. This adds a package and engine, not a project, PATH entry or running service. Use `--home ABS` throughout for a custom root. No Rust or Python needed with a prebuilt package.
 
-For a published release, resolve a stable remote tag and read that checkout's instructions before installing. The following commands demonstrate an **explicitly approved portable installation from the current local source**, not publication or native activation:
+Use the private `bin/chaldea` (`.exe` on Windows) to run `chaldea doctor --project PATH` and preview `chaldea init --project PATH --check`. Prefer a verified global version for a new project only if the harness can select it. Keep existing local installations local unless you choose otherwise. [First use and older projects](docs/install.md#private-global-installation-and-project-selection) covers selection, version pins and independent updates. Native plugins stay separate.
+
+**Direct portable install.** For an existing `--skills-dir` or a skills-only installation, keep the original project and root. Use Bash 3.2+ and the matching installer. For a published release, verify the stable tag and read that checkout's instructions first. This example uses approved local source:
 
 ```bash
 # Source checkout only, before using the read-only installer:
@@ -140,7 +142,7 @@ bash install.sh --project /absolute/project --target agents --skills-dir /absolu
 bash install.sh --project /absolute/project --target agents --skills-dir /absolute/approved/skills --check
 ```
 
-The default portable root is `~/.agents/skills/`; `--target claude` selects `~/.claude/skills/`. An explicit `--skills-dir` takes precedence. Installation manages the twenty-three `chal-<name>/SKILL.md` files, `chal-run/LICENSE` (Chaldea), `chal-respond/LICENSE` (upstream MIT), and the project's managed Chaldea routing block. It preserves rules outside that block and does not configure MCP servers, lifecycle hooks, global plugins, branch protection, or automatic merging.
+For this direct installer, `--skills-dir` overrides `~/.agents/skills/` or, with `--target claude`, `~/.claude/skills/`. These shared directories are not versioned global packages. Installation manages the twenty-three `chal-<name>/SKILL.md` files, `chal-run/LICENSE` (Chaldea), `chal-respond/LICENSE` (upstream MIT), and the project's managed routing block. It preserves other rules and does not configure MCP, hooks, global plugins, branch protection or automatic merging.
 
 To install or upgrade the Rust engine in the same transaction, use the verified platform package and add `--runtime-dir /absolute/trusted/bin` to both checks and the install. See [runtime installation](docs/install.md#installing-the-runtime-with-portable-skills). This never starts the manager.
 
@@ -165,13 +167,13 @@ The v0.12.0 installer did not put Python scripts in the portable skill root. A n
 `chal:init` compares the selected source VERSION with both the managed project declaration and actual installed metadata. Successful setup records one line:
 
 ```text
-Chaldea version: 0.40.0
+Chaldea version: 0.41.0
 ```
 
 | Existing declaration | Init behavior |
 |---|---|
 | Missing | Treat as unversioned legacy; inspect actual installation before choosing necessary setup or upgrade. |
-| Lower than the selected version | Upgrade within the same approved project, harness, installation mode, and skill root. |
+| Lower than the selected version | Respect pins and skips. Preview an upgrade in the same approved project, harness and mode. A global update alone never changes project selections. |
 | Equal | Check consistency; avoid unnecessary writes and repair only applicable drift. |
 | Higher | Do not automatically downgrade the declaration or newer installed metadata. |
 
@@ -230,8 +232,6 @@ Authored documentation is English, with English and Korean usage supported by th
 
 ## License
 
-Original Chaldea work is available under [MIT + NO CLAUDE (MITNC-1.0)](LICENSE), a source-available license, not OSI open source. It permits commercial use subject to the notice and exclusion terms in Sections 1–2.
-
-**Can I use Chaldea with Claude Code?** Yes, as an independent user working for your own non-Anthropic purposes (§2(c)). This does not grant Anthropic rights to retain, train on, evaluate on, or otherwise use Chaldea. Check your service's data settings separately.
+Original Chaldea work is licensed under the [MIT License](LICENSE).
 
 Third-party material, including the source references and the response skill's [upstream MIT notice](skills/respond/LICENSE), retains its own terms.

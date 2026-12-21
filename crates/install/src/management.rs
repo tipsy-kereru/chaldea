@@ -1,0 +1,417 @@
+//! Interactive choices are made here, never by the transaction or an installer check.
+mod project;
+
+use crate::fsops::{absolute, inspect, read_file, same_path};
+use crate::{distribution, package, Change, Options, LOCKS};
+use anyhow::{bail, ensure, Context, Result};
+use chaldea_settings::handoff;
+use clap::{builder::OsStringValueParser, Arg, ArgAction, ArgMatches, Command};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::ffi::OsString;
+use std::io::{self, IsTerminal, Write};
+use std::path::{Path, PathBuf};
+
+pub(super) use project::{annotate, Selection};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Mode {
+    Global,
+    Local,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    project: PathBuf,
+    version: String,
+    mode: Mode,
+    root: PathBuf,
+    pinned: bool,
+    skip_version: Option<String>,
+    until_init: bool,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Registry {
+    chaldea_projects_v1: Vec<Record>,
+}
+
+impl Registry {
+    fn read(root: &Path) -> Result<(Self, Option<Vec<u8>>)> {
+        let path = root.join("projects.json");
+        if let Some(info) = inspect(&path)? {
+            ensure!(info.len() <= 1024 * 1024, "Oversized project registry");
+        }
+        let bytes = read_file(&path)?;
+        let registry: Self = match bytes.as_deref() {
+            Some(data) => {
+                serde_json::from_slice(data).context("Invalid Chaldea project registry")?
+            }
+            None => Self::default(),
+        };
+        for (i, entry) in registry.chaldea_projects_v1.iter().enumerate() {
+            ensure!(
+                entry.project.is_absolute()
+                    && entry.root.is_absolute()
+                    && absolute(&entry.project)? == entry.project
+                    && absolute(&entry.root)? == entry.root
+                    && handoff::valid_version(&entry.version)
+                    && entry
+                        .skip_version
+                        .as_deref()
+                        .is_none_or(handoff::valid_version)
+                    && !registry.chaldea_projects_v1[..i]
+                        .iter()
+                        .any(|p| same_path(&p.project, &entry.project)),
+                "Invalid or duplicate project registration"
+            );
+        }
+        Ok((registry, bytes))
+    }
+
+    fn find(&self, path: &Path) -> Option<&Record> {
+        self.chaldea_projects_v1
+            .iter()
+            .find(|r| same_path(&r.project, path))
+    }
+}
+
+fn path_arg(name: &'static str) -> Arg {
+    Arg::new(name)
+        .long(name)
+        .value_parser(OsStringValueParser::new())
+        .value_name("PATH")
+}
+
+fn flag(name: &'static str) -> Arg {
+    Arg::new(name).long(name).action(ArgAction::SetTrue)
+}
+
+fn cli(name: &str) -> Command {
+    Command::new(format!("chaldea {name}"))
+        .about(match name {
+            "install" => "Publish a verified package to a private per-user installation",
+            "update" => "Update one scope; a global update never changes a project",
+            "doctor" => "Inspect local installation, selection and drift without any writes",
+            _ => "Choose a local or shared installation for one project",
+        })
+        .no_binary_name(true)
+        .arg(path_arg("home").help("Trusted private Chaldea root outside the checkout"))
+        .arg(path_arg("from").help("Approved extracted package or built source (no download)"))
+        .arg(flag("global").conflicts_with_all(["project","projects","use","pin","to","skills-dir","target","harness","skip-version","until-init"]))
+        .arg(path_arg("project").num_args(0..=1).default_missing_value(".").conflicts_with("projects"))
+        .arg(flag("projects").conflicts_with_all(["skills-dir","use","target","harness","pin","skip-version","until-init"]))
+        .arg(path_arg("select").requires("projects").action(ArgAction::Append).help("Registered project to update (repeat; no selection means preview only)"))
+        .arg(path_arg("skills-dir").help("Existing custom portable root or explicitly selected local destination"))
+        .arg(Arg::new("target").long("target").value_parser(["agents","claude"]))
+        .arg(Arg::new("harness").long("harness").value_parser(["omp","portable","native"]).help("OMP supports explicit external skill loading; native installations stay separate"))
+        .arg(Arg::new("use").long("use").value_parser(["local","global"]))
+        .arg(Arg::new("to").long("to").value_name("VERSION").help("Explicitly select this installed or supplied release"))
+        .arg(Arg::new("pin").long("pin").value_name("VERSION").conflicts_with("to").help("Keep the selected version across ordinary upgrades"))
+        .arg(Arg::new("skip-version").long("skip-version").value_name("VERSION").conflicts_with_all(["until-init","pin","to","use"]))
+        .arg(flag("until-init").conflicts_with_all(["pin","to","use"]).help("Defer upgrade suggestions until next init"))
+        .arg(flag("yes").conflicts_with_all(["check","json"]).help("Approve the named scope noninteractively"))
+        .arg(flag("check").help("Preview only; 0 matches, 1 pending, 2 conflict"))
+        .arg(flag("json").help("Read-only structured preview"))
+}
+
+fn argument_path(p: &OsString, name: &str) -> Result<PathBuf> {
+    ensure!(!p.is_empty(), "Empty --{name}");
+    let raw = Path::new(p);
+    ensure!(
+        !matches!(name, "home" | "from") || raw.is_absolute(),
+        "Expected absolute --{name}"
+    );
+    ensure!(
+        !raw.components()
+            .any(|c| c == std::path::Component::ParentDir),
+        "Use --{name} without '..'"
+    );
+    absolute(raw)
+}
+
+fn path(args: &ArgMatches, name: &str) -> Result<Option<PathBuf>> {
+    args.get_one::<OsString>(name)
+        .map(|p| argument_path(p, name))
+        .transpose()
+}
+
+fn private_root(args: &ArgMatches) -> Result<PathBuf> {
+    if let Some(dir) = path(args, "home")? {
+        return Ok(dir);
+    }
+    let exe = std::env::current_exe()?;
+    if exe.file_stem().is_some_and(|n| n == "chaldea") {
+        if let Some(bin) = exe.parent().filter(|p| p.ends_with("bin")) {
+            let home = bin.parent().context("Invalid Chaldea bin directory")?;
+            #[cfg(windows)]
+            if let Some(drive) = home
+                .to_str()
+                .and_then(|s| s.strip_prefix(r"\\?\"))
+                .filter(|s| Path::new(s).is_absolute())
+            {
+                return absolute(Path::new(drive));
+            }
+            return absolute(home);
+        }
+    }
+    #[cfg(windows)]
+    let dir =
+        PathBuf::from(std::env::var_os("LOCALAPPDATA").context("Specify --home")?).join("Chaldea");
+    #[cfg(not(windows))]
+    let dir = crate::fsops::home()?.join(".local/share/chaldea");
+    ensure!(dir.is_absolute(), "Invalid Chaldea root; specify --home");
+    absolute(&dir)
+}
+
+fn source_root(args: &ArgMatches) -> Result<Option<PathBuf>> {
+    if let Some(root) = path(args, "from")? {
+        return Ok(Some(root));
+    }
+    // The installed launcher must not adopt a caller's checkout or package environment.
+    if std::env::current_exe()?
+        .file_stem()
+        .is_some_and(|s| s == "chaldea-install")
+    {
+        if let Some(root) = std::env::var_os("CHALDEA_PACKAGE_ROOT") {
+            ensure!(
+                Path::new(&root).is_absolute(),
+                "Expected an absolute package root"
+            );
+            return Ok(Some(absolute(Path::new(&root))?));
+        }
+    }
+    Ok(None)
+}
+
+fn ask(out: &mut dyn Write, message: &str) -> Result<String> {
+    write!(out, "{message} ")?;
+    out.flush()?;
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer)?;
+    Ok(answer.trim().to_ascii_lowercase())
+}
+
+struct Request<'a> {
+    command: &'a str,
+    args: ArgMatches,
+    root: PathBuf,
+    source: Option<PathBuf>,
+    versions: Vec<String>,
+    interactive: bool,
+}
+
+impl Request<'_> {
+    fn value(&self, key: &str) -> Option<&str> {
+        self.args.get_one::<String>(key).map(String::as_str)
+    }
+
+    fn confirm(&self, out: &mut dyn Write) -> Result<bool> {
+        Ok(self.args.get_flag("yes")
+            || (self.interactive
+                && matches!(
+                    ask(out, "Apply exactly this change? [y/N]")?.as_str(),
+                    "y" | "yes"
+                )))
+    }
+
+    fn global(&self, out: &mut dyn Write) -> Result<u8> {
+        let source = self.source.as_deref().context(
+            "Supply --from with the verified package or use its install.sh; no automatic downloads",
+        )?;
+        if self.args.get_flag("json") {
+            let mut preview = Vec::new();
+            let status = distribution::publish(&self.root, source, true, &mut preview)?;
+            writeln!(
+                out,
+                "{}",
+                json!({"home":self.root,"package":source,"version":env!("CARGO_PKG_VERSION"),"changes":String::from_utf8(preview)?,"exit":status})
+            )?;
+            return Ok(status);
+        }
+        writeln!(
+            out,
+            "Global package {} from {:?} → {:?}. No project will be changed.",
+            env!("CARGO_PKG_VERSION"),
+            source,
+            self.root
+        )?;
+        let status = distribution::publish_approved(&self.root, source, out, |out, contents| {
+            writeln!(
+                out,
+                "MISSING: {contents}; publish this release and its management CLI."
+            )?;
+            self.confirm(out)
+        })?;
+        if status == 0 {
+            writeln!(
+                out,
+                "Review registered projects with update --projects --check. None selected."
+            )?;
+        }
+        Ok(status)
+    }
+
+    fn batch(&self, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8> {
+        let (registry, _) = Registry::read(&self.root)?;
+        let mut projects = Vec::new();
+        if let Some(selected) = self.args.get_many::<OsString>("select") {
+            for item in selected {
+                let project = argument_path(item, "select")?;
+                ensure!(
+                    registry.find(&project).is_some(),
+                    "Unregistered selection: {project:?}"
+                );
+                ensure!(
+                    !projects.iter().any(|p: &PathBuf| same_path(p, &project)),
+                    "Duplicate project selection"
+                );
+                projects.push(project);
+            }
+        }
+        if projects.is_empty() {
+            // Registration is not authority to open a worktree, even for a preview.
+            if self.args.get_flag("json") {
+                writeln!(
+                    out,
+                    "{}",
+                    json!({"inventory_only":true,"projects":registry.chaldea_projects_v1,
+                    "global_versions":self.versions,"exit":0})
+                )?;
+            } else {
+                writeln!(
+                    out,
+                    "Inventory only; files not checked. Shared releases: {:?}",
+                    self.versions
+                )?;
+                for item in registry.chaldea_projects_v1 {
+                    writeln!(
+                        out,
+                        "{:?}: {:?} {} (pin={}, skip={:?}, defer={})",
+                        item.project,
+                        item.mode,
+                        item.version,
+                        item.pinned,
+                        item.skip_version,
+                        item.until_init
+                    )?;
+                }
+                writeln!(
+                    out,
+                    "Repeat --select PATH for each approved project to check or update."
+                )?;
+            }
+            return Ok(0);
+        }
+        let mut status = 0;
+        let mut results = Vec::new();
+        for project in projects {
+            let mut log = Vec::new();
+            let sink: &mut dyn Write = if self.args.get_flag("json") {
+                &mut log
+            } else {
+                &mut *out
+            };
+            let code = match self.project(&project, sink, err) {
+                Ok(code) => {
+                    if self.args.get_flag("json") {
+                        results.push(serde_json::from_slice::<Value>(&log)?);
+                    }
+                    code
+                }
+                Err(e) => {
+                    if self.args.get_flag("json") {
+                        results.push(json!({"project":project,"recommendation":"hold","error":format!("{e:#}"),"exit":2}));
+                    } else {
+                        writeln!(err, "BLOCKED {project:?}: {e:#}")?;
+                    }
+                    2
+                }
+            };
+            status = status.max(code);
+        }
+        if self.args.get_flag("json") {
+            writeln!(out, "{}", json!({"projects":results,"exit":status}))?;
+        }
+        Ok(status)
+    }
+}
+
+pub(super) fn run(
+    command: &str,
+    args: impl Iterator<Item = OsString>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<u8> {
+    let args = cli(command).try_get_matches_from(args)?;
+    let structured = args.get_flag("json");
+    let result = (|| {
+        let global = args.get_flag("global");
+        let batch = args.get_flag("projects");
+        ensure!(
+            !global || matches!(command, "install" | "update"),
+            "Use install or update for --global"
+        );
+        ensure!(
+            command != "install" || global,
+            "Use install --global or init --project PATH"
+        );
+        ensure!(
+            !batch || matches!(command, "update" | "doctor"),
+            "Use update or doctor for --projects"
+        );
+        ensure!(
+            command != "doctor" || !args.get_flag("yes"),
+            "doctor is read-only"
+        );
+        for key in ["to", "pin", "skip-version"] {
+            if let Some(v) = args.get_one::<String>(key) {
+                ensure!(handoff::valid_version(v), "Invalid --{key}; expected X.Y.Z");
+            }
+        }
+        let root = private_root(&args)?;
+        let source = source_root(&args)?;
+        let interactive = !structured
+            && !args.get_flag("check")
+            && !args.get_flag("yes")
+            && command != "doctor"
+            && io::stdin().is_terminal();
+        let mut req = Request {
+            command,
+            args,
+            root,
+            source,
+            versions: Vec::new(),
+            interactive,
+        };
+        if global {
+            return req.global(out);
+        }
+        req.versions = distribution::versions(&req.root)?;
+        for lock in LOCKS {
+            ensure!(
+                inspect(&req.root.join(lock))?.is_none(),
+                "Global installation is locked"
+            );
+        }
+        if batch {
+            return req.batch(out, err);
+        }
+        let project = path(&req.args, "project")?.unwrap_or(std::env::current_dir()?);
+        req.project(&project, out, err)
+    })();
+    match result {
+        Err(e) if structured => {
+            writeln!(
+                out,
+                "{}",
+                json!({"mode":null,"installed_version":null,"global_versions":[],"recommendation":"hold","error":format!("{e:#}"),"exit":2})
+            )?;
+            Ok(2)
+        }
+        other => other,
+    }
+}

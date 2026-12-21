@@ -1,7 +1,7 @@
 use crate::fsops::{read_file, same_path};
 use crate::{Change, Options};
 use anyhow::{bail, ensure, Context, Result};
-use chaldea_settings::handoff;
+use chaldea_settings::handoff::{self, valid_version};
 use regex::{Captures, Regex};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -19,38 +19,26 @@ pub const OLD_OWNER: &str = "<!-- caldea-workflow:managed-skill:v1 -->";
 pub const MARKERS: [&str; 4] = [START, END, OLD_START, OLD_END];
 pub const COUNT: usize = 23;
 
-pub fn valid_version(version: &str) -> bool {
-    let mut parts = version.split('.');
-    (0..3).all(|_| {
-        parts.next().is_some_and(|s| {
-            !s.is_empty()
-                && (s == "0" || !s.starts_with('0'))
-                && s.bytes().all(|b| b.is_ascii_digit())
-        })
-    }) && parts.next().is_none()
-}
-
-fn refuse_downgrade(
-    installed: &str,
-    version: &str,
-    location: impl std::fmt::Display,
-) -> Result<()> {
+pub(crate) fn compare_versions(left: &str, right: &str) -> std::cmp::Ordering {
     // Validated decimal components have no leading zeros; no integer overflow limit.
     fn key(s: &str) -> (usize, &str) {
         (s.len(), s)
     }
-    if installed
-        .split('.')
-        .map(key)
-        .cmp(version.split('.').map(key))
-        .is_gt()
-    {
+    left.split('.').map(key).cmp(right.split('.').map(key))
+}
+
+pub(crate) fn refuse_downgrade(
+    installed: &str,
+    version: &str,
+    location: impl std::fmt::Display,
+) -> Result<()> {
+    if compare_versions(installed, version).is_gt() {
         bail!("Refusing automatic downgrade from {installed} to {version}: {location}");
     }
     Ok(())
 }
 
-fn managed_block(text: &str, version: &str) -> Result<Option<Range<usize>>> {
+pub(crate) fn declaration(text: &str) -> Result<Option<(Range<usize>, Option<&str>)>> {
     let (first, last) = match MARKERS.map(|marker| text.matches(marker).count()) {
         [0, 0, 0, 0] => return Ok(None),
         [1, 1, 0, 0] => (START, END),
@@ -111,10 +99,17 @@ fn managed_block(text: &str, version: &str) -> Result<Option<Range<usize>>> {
             declared = Some(value);
         }
     }
+    Ok(Some((start..after.unwrap(), declared)))
+}
+
+fn managed_block(text: &str, version: &str) -> Result<Option<Range<usize>>> {
+    let Some((range, declared)) = declaration(text)? else {
+        return Ok(None);
+    };
     if let Some(installed) = declared {
         refuse_downgrade(installed, version, "AGENTS.md managed block")?;
     }
-    Ok(Some(start..after.unwrap()))
+    Ok(Some(range))
 }
 
 fn merge_agents(text: &str, version: &str, expected: &str) -> Result<Vec<u8>> {
@@ -134,33 +129,74 @@ fn merge_agents(text: &str, version: &str, expected: &str) -> Result<Vec<u8>> {
     }
 }
 
-fn required(path: &Path) -> Result<Vec<u8>> {
+#[test]
+fn version_order_matches_decimal_triples_without_a_machine_word_limit() {
+    let values = [0u128, 1, 9, 10, 99, 100, u128::MAX];
+    let mut versions = Vec::new();
+    for x in values {
+        for y in values {
+            for z in values {
+                versions.push((x, y, z));
+            }
+        }
+    }
+    for &a in &versions {
+        let left = format!("{}.{}.{}", a.0, a.1, a.2);
+        for &b in &versions {
+            let right = format!("{}.{}.{}", b.0, b.1, b.2);
+            assert_eq!(compare_versions(&left, &right), a.cmp(&b));
+        }
+    }
+    assert!(compare_versions(
+        &format!("0.0.{}0", u128::MAX),
+        &format!("0.0.{}", u128::MAX)
+    )
+    .is_gt());
+}
+
+pub(crate) fn required(path: &Path) -> Result<Vec<u8>> {
     read_file(path)?
         .filter(|bytes| !bytes.iter().all(u8::is_ascii_whitespace))
         .with_context(|| format!("Missing or empty required package file: {}", path.display()))
 }
 
-fn plan_notice(package: &Path, path: PathBuf, files: &mut Vec<Change>) -> Result<()> {
+fn plan_notice(
+    package: &Path,
+    path: PathBuf,
+    files: &mut Vec<Change>,
+    owned: impl FnOnce() -> Result<bool>,
+) -> Result<()> {
     let notice = required(&package.join("LICENSE"))?;
-    if let Some(old) = read_file(&path)? {
+    let old = read_file(&path)?;
+    if let Some(bytes) = &old {
+        if bytes == &notice {
+            return Ok(());
+        }
+        // Only the original 0.40.0 notice (LF or CRLF) may migrate to MIT.
         ensure!(
-            old == notice,
+            matches!(
+                format!("{:x}", Sha256::digest(bytes)).as_str(),
+                "2f0c8e5bc64bd990ceab81cc774437baa0e7865cbe1333aa5985e404c83d76cf"
+                    | "09f960c8e8d700a73355b0cd50b5f186b6b2b46dbe42792f476cc894fd2ff51e"
+            ) && std::str::from_utf8(&notice)?
+                .lines()
+                .eq(include_str!("../../../LICENSE").lines())
+                && owned()?,
             "Preserving a conflicting license notice: {}",
             path.display()
         );
-    } else {
-        files.push(Change {
-            path,
-            old: None,
-            new: Some(notice),
-            install_mode: None,
-            retired_parent: None,
-        });
     }
+    files.push(Change {
+        path,
+        old,
+        new: Some(notice),
+        install_mode: None,
+        retired_parent: None,
+    });
     Ok(())
 }
 
-fn catalog(package: &Path) -> Result<Value> {
+pub(crate) fn catalog(package: &Path) -> Result<Value> {
     let data: Value = serde_json::from_slice(&required(&package.join("skills/catalog.json"))?)?;
     ensure!(
         data.as_object()
@@ -201,7 +237,11 @@ fn catalog(package: &Path) -> Result<Value> {
     Ok(data)
 }
 
-fn skill_header(content: &[u8], name: &str, source_version: Option<&str>) -> Option<String> {
+pub(crate) fn skill_header(
+    content: &[u8],
+    name: &str,
+    source_version: Option<&str>,
+) -> Option<String> {
     let text = std::str::from_utf8(content).ok()?;
     let normalized;
     let text = if source_version.is_none() && text.contains("\r\n") {
@@ -347,10 +387,20 @@ pub fn plan_runtime(
         }
     }
 
+    let private = match handoff::versioned_home(root)? {
+        Some(home) => {
+            ensure!(
+                !same_path(root, &home.join("bin")),
+                "Select the versioned engine, not the management CLI directory"
+            );
+            true
+        }
+        _ => false,
+    };
     #[cfg(unix)]
     let (install_mode, mode_drift) = {
         use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::Permissions::from_mode(0o755);
+        let mode = std::fs::Permissions::from_mode(if private { 0o700 } else { 0o755 });
         let drift = crate::fsops::inspect(&path)?
             .is_some_and(|m| m.permissions().mode() & 0o7777 != mode.mode());
         (Some(mode), drift)
@@ -361,7 +411,25 @@ pub fn plan_runtime(
         &options.package,
         root.join("chaldea-runtime.LICENSE"),
         files,
+        || {
+            Ok(old.is_some()
+                && old_receipt
+                    .as_ref()
+                    .is_some_and(|r| r.starts_with(b"0.40.0 ")))
+        },
     )?;
+    if private {
+        ensure!(
+            root.ends_with(options.version.as_str())
+                && !binary_changed
+                && !receipt_changed
+                && !mode_drift
+                && !files
+                    .iter()
+                    .any(|c| c.path == root.join("chaldea-runtime.LICENSE")),
+            "Cannot replace a versioned engine; use the verified matching release"
+        );
+    }
     if binary_changed || mode_drift {
         files.push(Change {
             path,
@@ -382,6 +450,7 @@ pub fn plan_runtime(
     }
     if let Some(approved) = &binding {
         let worktree = &approved.config.worktree;
+        handoff::ensure_engine_scope(root, worktree)?;
         ensure!(
             crate::fsops::contains_directory(worktree, &options.project)?,
             "--project must be inside the approved workflow worktree"
@@ -401,6 +470,12 @@ pub fn plan_runtime(
             refuse_downgrade(&previous.version, &options.version, path.display())?;
         }
         let new = handoff::encode(approved)?;
+        if private {
+            ensure!(
+                old.as_ref().is_none_or(|bytes| bytes == &new),
+                "Preserve the active engine registration until separate host reconciliation"
+            );
+        }
         if old.as_ref() != Some(&new) {
             files.push(Change {
                 path,
@@ -522,6 +597,7 @@ pub fn plan_files(options: &Options) -> Result<Vec<Change>> {
     let mut snippet = template
         .replace("{version}", version)
         .replace("{skill_root}", &serde_json::to_string(root)?);
+    crate::management::annotate(options, original.as_deref(), &mut snippet)?;
     if options.workflow_host.is_some() {
         const HINT: &str = "Workflow engine hint (JSON path):";
         let executable = options.runtime.as_ref().unwrap().path.join(RUNTIME);
@@ -572,7 +648,12 @@ pub fn plan_files(options: &Options) -> Result<Vec<Change>> {
         "A source/AGENTS path cannot be an install destination: {}",
         notice.display()
     );
-    plan_notice(package, notice, &mut drift)?;
+    plan_notice(package, notice, &mut drift, || {
+        Ok(read_file(&root.join("chal-run/SKILL.md"))?
+            .and_then(|bytes| skill_header(&bytes, "chal-run", None))
+            .as_deref()
+            == Some("0.40.0"))
+    })?;
     let mut add = |path, old, new| {
         if old != new {
             drift.push(Change {
@@ -640,6 +721,16 @@ pub fn plan_files(options: &Options) -> Result<Vec<Change>> {
             }
         }
     }
-    add(agents, original, Some(expected));
+    add(agents.clone(), original, Some(expected));
+    if root
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("portable"))
+        && crate::fsops::inspect(&root.parent().unwrap().join(".chaldea-origin"))?.is_some()
+    {
+        ensure!(
+            drift.iter().all(|c| c.path == agents),
+            "Cannot repair a shared release from a project"
+        );
+    }
     Ok(drift)
 }

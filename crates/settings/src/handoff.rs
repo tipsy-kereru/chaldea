@@ -7,6 +7,7 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
+use std::{fs, io};
 
 pub use crate::storage::{open_regular, read as read_receipt};
 
@@ -68,11 +69,164 @@ pub fn disjoint(a: &Path, b: &Path) -> Result<()> {
     Ok(())
 }
 
+fn binding_name(tree: &Path) -> String {
+    let id = Sha256::digest(tree.as_os_str().as_encoded_bytes());
+    format!("chaldea-workflow-{id:x}.json")
+}
+
 pub fn binding_path(bin: &Path, worktree: &Path) -> Result<PathBuf> {
     // Unregistered Unix worktrees need not follow portable settings naming rules.
+    Ok(bin.join(binding_name(&worktree.canonicalize()?)))
+}
+
+pub fn valid_version(version: &str) -> bool {
+    let mut parts = version.split('.');
+    (0..3).all(|_| {
+        parts.next().is_some_and(|s| {
+            !s.is_empty()
+                && (s == "0" || !s.starts_with('0'))
+                && s.bytes().all(|b| b.is_ascii_digit())
+        })
+    }) && parts.next().is_none()
+}
+
+/// Only these layouts share a registration namespace. Never search arbitrary ancestors.
+pub fn managed_home(bin: &Path) -> Option<&Path> {
+    let parent = bin.parent()?;
+    let name = bin.file_name()?;
+    let named = |part: &std::ffi::OsStr, expected: &str| {
+        part == expected
+            || cfg!(any(windows, target_os = "macos")) && part.eq_ignore_ascii_case(expected)
+    };
+    if named(name, "bin") {
+        Some(parent)
+    } else if named(parent.file_name()?, "engines") && valid_version(name.to_str()?) {
+        parent.parent()
+    } else {
+        None
+    }
+}
+
+// A standalone bin may have unrelated siblings named packages or engines.
+// Look for Chaldea evidence, including a surviving receipt after a partial loss.
+pub fn versioned_home(bin: &Path) -> Result<Option<&Path>> {
+    let Some(home) = managed_home(bin) else {
+        return Ok(None);
+    };
+    let present = |path: &Path| match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    };
+    if !bin.file_name().unwrap().eq_ignore_ascii_case("bin")
+        || present(&bin.join(format!("chaldea{}", std::env::consts::EXE_SUFFIX)))?
+    {
+        return Ok(Some(home));
+    }
+    for (folder, marker) in [
+        ("packages", ".chaldea-origin"),
+        ("engines", "chaldea-runtime.sha256"),
+    ] {
+        let root = home.join(folder);
+        if !present(&root)? || fs::symlink_metadata(&root)?.is_file() {
+            continue;
+        }
+        storage::check_directory(&root)?;
+        for entry in fs::read_dir(root)? {
+            let entry = entry?;
+            if entry.file_name().to_str().is_some_and(valid_version) {
+                let path = entry.path();
+                if entry.file_type()?.is_file() {
+                    continue;
+                }
+                storage::check_directory(&path)?;
+                if present(&path.join(marker))? {
+                    return Ok(Some(home));
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
+// A registration holds the worktree even if its engine or host needs repair.
+// Do not execute, hash or require the *current* version of a sibling runtime.
+fn registration(home: &Path, worktree: &Path) -> Result<Option<(PathBuf, Binding)>> {
     let tree = worktree.canonicalize()?;
-    let id = Sha256::digest(tree.as_os_str().as_encoded_bytes());
-    Ok(bin.join(format!("chaldea-workflow-{id:x}.json")))
+    let name = binding_name(&tree);
+    let mut found = None;
+    let mut inspect = |bin: PathBuf, version: Option<&str>| -> Result<()> {
+        let path = bin.join(&name);
+        if let Some(bytes) = storage::read(&path)
+            .with_context(|| format!("Unreadable workflow registration: {}", path.display()))?
+        {
+            let binding = decode(&bytes)
+                .with_context(|| format!("Invalid workflow registration: {}", path.display()))?;
+            ensure!(
+                valid_version(&binding.version)
+                    && version.is_none_or(|v| v == binding.version)
+                    && directory(&binding.config.worktree)? == tree,
+                "Wrong workflow registration: {}",
+                path.display()
+            );
+            ensure!(found.is_none(), "Multiple workflow engine registrations");
+            found = Some((bin, binding));
+        }
+        Ok(())
+    };
+    inspect(home.join("bin"), None)?;
+    let engines = home.join("engines");
+    if fs::symlink_metadata(&engines).is_ok_and(|m| m.is_file()) {
+        return Ok(found);
+    }
+    if let Err(error) = storage::check_directory(&engines) {
+        if error.downcast_ref::<io::Error>().map(io::Error::kind) == Some(io::ErrorKind::NotFound) {
+            return Ok(found);
+        }
+        return Err(error).context("Unsafe workflow engines directory");
+    }
+    for entry in fs::read_dir(engines)? {
+        let entry = entry?;
+        if let Some(version) = entry.file_name().to_str().filter(|v| valid_version(v)) {
+            if entry.file_type()?.is_file() {
+                continue;
+            }
+            inspect(entry.path(), Some(version))?;
+        }
+    }
+    Ok(found)
+}
+
+/// Read-only discovery for selection checks, including older registrations.
+pub fn registered_engine(home: &Path, worktree: &Path) -> Result<Option<PathBuf>> {
+    Ok(registration(home, worktree)?.map(|(bin, _)| bin))
+}
+
+/// Read the receipt without accepting another engine's registration as our own.
+pub fn scoped_binding(bin: &Path, worktree: &Path) -> Result<Option<Binding>> {
+    let Some(home) = managed_home(bin) else {
+        return storage::read(&binding_path(bin, worktree)?)?
+            .as_deref()
+            .map(decode)
+            .transpose();
+    };
+    let Some((owner, binding)) = registration(home, worktree)? else {
+        return Ok(None);
+    };
+    ensure!(
+        owner == bin || directory(&owner)? == directory(bin)?,
+        "Worktree registered with a different workflow engine: {}",
+        owner.display()
+    );
+    Ok(Some(binding))
+}
+
+/// Recheck under the installer's shared home lock before publishing a receipt.
+pub fn ensure_engine_scope(bin: &Path, worktree: &Path) -> Result<()> {
+    if managed_home(bin).is_some() {
+        scoped_binding(bin, worktree)?;
+    }
+    Ok(())
 }
 
 fn digest(bytes: &[u8]) -> String {
@@ -174,7 +328,7 @@ pub fn decode(bytes: &[u8]) -> Result<Binding> {
 
 pub fn load(bin: &Path, worktree: &Path) -> Result<Binding> {
     disjoint(bin, worktree)?;
-    let binding = decode(&required(&binding_path(bin, worktree)?)?)?;
+    let binding = scoped_binding(bin, worktree)?.context("Missing workflow registration")?;
     ensure!(
         directory(&binding.config.worktree)? == directory(worktree)?,
         "Wrong workflow worktree"

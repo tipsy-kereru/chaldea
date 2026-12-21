@@ -71,6 +71,23 @@ fn opt_in_checks_and_installs_the_pair_once_under_both_locks() {
 }
 
 #[test]
+fn standalone_bin_ignores_unrelated_siblings_but_preserves_managed_cli() {
+    let (f, pkg, base) = setup();
+    let dir = base.join("bin");
+    mkdir(&dir);
+    write(base.join("packages"), "not Chaldea");
+    mkdir(&base.join("engines"));
+    let args = ["--runtime-dir", s(&dir)];
+    f.invoke(&pkg, &args, 0, false);
+    f.invoke(&pkg, &["--runtime-dir", s(&dir), "--check"], 0, false);
+    write(
+        dir.join(format!("chaldea{}", std::env::consts::EXE_SUFFIX)),
+        b"management CLI",
+    );
+    f.refused(&pkg, &args);
+}
+
+#[test]
 fn runtime_notice_is_checked_independently_of_a_valid_receipt() {
     let (f, pkg, dir) = setup();
     let args = ["--runtime-dir", s(&dir)];

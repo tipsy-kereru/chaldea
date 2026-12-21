@@ -11,7 +11,8 @@ use chaldea_runtime::{
     store::{resolve_git_common_root, validate_state_dir, StateStore, WorkflowApproval},
 };
 use chaldea_settings::handoff::{
-    approved_policy, binding_path, disjoint, load, open_regular, Binding,
+    approved_policy, binding_path, disjoint, load, managed_home, open_regular, scoped_binding,
+    Binding,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -62,12 +63,59 @@ pub(super) struct Handoff {
 }
 
 enum Source<'a> {
-    Workflow(&'a Options),
+    Workflow {
+        bin: &'a Path,
+        options: &'a Options,
+    },
     Bound {
         bin: &'a Path,
         binding: &'a Binding,
         key: &'a str,
     },
+}
+
+fn absent(path: &Path) -> bool {
+    matches!(fs::symlink_metadata(path), Err(e) if e.kind() == io::ErrorKind::NotFound)
+}
+
+fn check_install_locks(bin: &Path) -> Result<()> {
+    if let Some(home) = managed_home(bin) {
+        for name in [".caldea-install.lock", ".chaldea-install.lock"] {
+            ensure!(
+                absent(&home.join(name)),
+                "Workflow installation locked or unreadable"
+            );
+        }
+    }
+    Ok(())
+}
+
+impl Source<'_> {
+    fn check_registration(&self, tree: &Path) -> Result<()> {
+        let (bin, expected) = match self {
+            Self::Workflow { bin, .. } => (*bin, None),
+            Self::Bound { bin, binding, .. } => (*bin, Some(*binding)),
+        };
+        if managed_home(bin).is_some() {
+            // Direct workflow state is not engine-bound. Only a registered
+            // handoff may admit or resume work in the shared namespace.
+            if expected.is_none() {
+                ensure!(chaldea_settings::handoff::versioned_home(bin)?.is_none(),
+                    "Managed engines require a registered handoff; keep direct workflow on a separate standalone installation");
+            }
+            ensure!(
+                scoped_binding(bin, tree)?.as_ref() == expected,
+                "Workflow registration changed or requires handoff"
+            );
+            check_install_locks(bin)?;
+        } else if expected.is_none() {
+            ensure!(
+                absent(&binding_path(bin, tree)?),
+                "Registered or unreadable workflow binding: use handoff"
+            );
+        }
+        Ok(())
+    }
 }
 
 fn check_common_root(bin: &Path, binding: &Binding, repo: &Path) -> Result<()> {
@@ -95,7 +143,9 @@ pub(super) fn handoff(options: Handoff) -> Result<ExitCode> {
         "Expected the installed runtime"
     );
     let bin = exe.parent().context("Missing runtime directory")?;
+    check_install_locks(bin)?;
     let binding = load(bin, &options.worktree)?;
+    check_install_locks(bin)?;
     let tree = &binding.config.worktree;
     let Some(key) = options.key else {
         // Linked worktrees can share a worker-writable root outside this checkout.
@@ -125,11 +175,15 @@ pub(super) fn handoff(options: Handoff) -> Result<ExitCode> {
 
 pub(super) fn launch(options: Options, state_dir: &Path) -> Result<ExitCode> {
     launch_manager(options.foreground, || {
+        let exe = env::current_exe()?;
         supervise(
             state_dir,
             &options.worktree,
             &options.plan,
-            Source::Workflow(&options),
+            Source::Workflow {
+                bin: exe.parent().context("Missing runtime directory")?,
+                options: &options,
+            },
             options.resume_only,
         )
     })
@@ -234,18 +288,12 @@ fn supervise(
     let tree = validate_state_dir(worktree, &[])?;
     let repo = resolve_git_common_root(&tree).context("Expected a Git worktree")?;
     let file = match &source {
-        Source::Workflow(_) => {
+        Source::Workflow { .. } => {
             ensure!(
                 tree.join(".git").try_exists()?,
                 "Expected a Git worktree root"
             );
-            let exe = env::current_exe()?;
-            let bin = exe.parent().context("Missing runtime directory")?;
-            let receipt = binding_path(bin, &tree)?;
-            ensure!(
-                matches!(fs::symlink_metadata(receipt), Err(e) if e.kind() == io::ErrorKind::NotFound),
-                "Registered or unreadable workflow binding: use handoff"
-            );
+            source.check_registration(&tree)?;
             let path = validate_state_dir(plan_path, &[&tree, &repo])?;
             ensure!(path.is_file(), "Expected a regular coordinator plan");
             fs::File::open(path)?
@@ -272,7 +320,7 @@ fn supervise(
         "Workflow HEAD differs from approved baseline"
     );
     let (policy, settings, check_auth) = match source {
-        Source::Workflow(options) => (
+        Source::Workflow { options, .. } => (
             load_baseline_policy(
                 &options.agents_md,
                 &tree,
@@ -320,6 +368,8 @@ fn supervise(
     let entry = store
         .entry_lock(&id)
         .context("Cannot serialize workflow handoff")?;
+    // The entry lock can block while a different engine is being registered.
+    source.check_registration(&tree)?;
     let (run, created) = store
         .admit_run(
             &id,

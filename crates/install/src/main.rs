@@ -1,4 +1,6 @@
+mod distribution;
 mod fsops;
+mod management;
 mod package;
 mod state;
 #[cfg(test)]
@@ -28,6 +30,7 @@ struct Options {
     legacy_python: Option<fsops::PinnedDir>,
     runtime: Option<fsops::PinnedDir>,
     workflow_host: Option<fsops::PinnedDir>,
+    selection: Option<management::Selection>,
     check: bool,
 }
 
@@ -38,7 +41,7 @@ impl Options {
             read_file(&package.join("VERSION"))?.context("Cannot read package VERSION")?;
         let version = std::str::from_utf8(&version)?.trim().to_owned();
         ensure!(
-            package::valid_version(&version),
+            handoff::valid_version(&version),
             "VERSION must use major.minor.patch format."
         );
         let args = Command::new("Chaldea")
@@ -128,6 +131,7 @@ impl Options {
             legacy_python,
             runtime: trusted_dir("runtime-dir")?,
             workflow_host: trusted_dir("workflow-host")?,
+            selection: None,
             check: args.get_flag("check"),
         })
     }
@@ -145,7 +149,19 @@ impl Options {
 
     fn plan(&self) -> Result<Plan> {
         inspect(&self.package.join("VERSION"))?;
+        if let Some(selection) = self.selection.as_ref().filter(|s| s.preference_only()) {
+            let mut files = Vec::new();
+            selection.prepare(self, &mut files)?;
+            return Ok(Plan {
+                files,
+                migration: None,
+                binding: None,
+            });
+        }
         let mut files = package::plan_files(self)?;
+        if let Some(selection) = &self.selection {
+            selection.prepare(self, &mut files)?;
+        }
         let migration = Migration::plan(&self.project, self.skills.as_deref())?;
         let separate = |root: &Path, other: &Path| -> Result<()> {
             ensure!(
@@ -196,12 +212,23 @@ impl Options {
         })
     }
 
-    fn execute(&self, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8> {
-        let mut plan = self.plan()?;
+    fn execute(&self, preview: Plan, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8> {
         let mut locks = Vec::new();
-        for root in std::iter::once(&self.project)
-            .chain(self.skills.as_ref())
-            .chain(self.pinned_dirs().map(|d| &d.path))
+        let mut shared = self.selection.as_ref().and_then(|s| s.home.as_deref());
+        if self.workflow_host.is_some() {
+            if let Some(root) = handoff::versioned_home(&self.runtime.as_ref().unwrap().path)? {
+                distribution::check_home(root)?;
+                shared = Some(root);
+            }
+        }
+        let read_only_skills = self
+            .selection
+            .as_ref()
+            .is_some_and(|s| s.read_only_skills());
+        for root in std::iter::once(self.project.as_path())
+            .chain(self.skills.as_deref().filter(|_| !read_only_skills))
+            .chain(self.pinned_dirs().map(|d| d.path.as_path()))
+            .chain(shared)
         {
             for name in LOCKS {
                 let lock = root.join(name);
@@ -216,20 +243,26 @@ impl Options {
             }
         }
         if self.check {
-            return plan.check(out, self.skills.is_none());
+            return preview.check(out, self.skills.is_none());
         }
-        let preflight = plan.binding.take();
-        drop(plan);
+        let preflight = preview.binding;
+        let approved = self
+            .selection
+            .as_ref()
+            .map(|_| (preview.files, preview.migration));
         locks.sort();
         let mut created = Vec::new();
         let mut held = Vec::new();
         let result = (|| -> Result<bool> {
-            if let Some(root) = &self.skills {
+            if let Some(home) = shared {
+                distribution::create_home(home, &mut created)?;
+            }
+            if let Some(root) = self.skills.as_ref().filter(|_| !read_only_skills) {
                 let missing: Vec<_> = root.ancestors().take_while(|p| !p.exists()).collect();
                 for dir in missing.into_iter().rev() {
                     inspect(dir)?;
                     match fs::create_dir(dir) {
-                        Ok(()) => created.push(dir),
+                        Ok(()) => created.push(dir.to_owned()),
                         Err(e)
                             if e.kind() == io::ErrorKind::AlreadyExists
                                 && inspect(dir)?.is_some_and(|m| m.is_dir()) => {}
@@ -265,6 +298,16 @@ impl Options {
                 plan.binding == preflight,
                 "Workflow binding changed after preflight"
             );
+            if let Some((files, migration)) = approved {
+                ensure!(
+                    plan.files.len() == files.len()
+                        && plan.files.iter().zip(files).all(|(new, old)| {
+                            new.path == old.path && new.old == old.old && new.new == old.new
+                        })
+                        && plan.migration == migration,
+                    "Installation changed since preview; review the new plan"
+                );
+            }
             self.check_pins()?;
             if plan.is_empty() {
                 plan.check_binding(self)?;
@@ -292,7 +335,7 @@ impl Options {
         }
         for dir in created.into_iter().rev() {
             // Installed content or a concurrent writer may now own the directory.
-            if inspect(dir).is_ok() {
+            if inspect(&dir).is_ok() {
                 let _ = fs::remove_dir(dir);
             }
         }
@@ -304,6 +347,15 @@ impl Options {
         );
         if !changed {
             writeln!(out, "UNCHANGED: installation already matches.")?;
+        } else if let Some(selection) = &self.selection {
+            if selection.preference_only() {
+                writeln!(out, "PASS: preference saved; project files unchanged.")?;
+            } else {
+                writeln!(
+                    out,
+                    "PASS: selection saved. Reload the harness and verify loaded versions."
+                )?;
+            }
         } else if self.skills.is_none() {
             writeln!(
                 out,
@@ -573,8 +625,27 @@ fn run(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<u8> {
+    let mut args = args.into_iter().peekable();
+    if let Some(command @ ("install" | "init" | "update" | "doctor")) =
+        args.peek().and_then(|arg| arg.to_str())
+    {
+        let command = command.to_owned();
+        args.next();
+        return management::run(&command, args, out, err);
+    }
+    if std::env::current_exe()?
+        .file_stem()
+        .is_some_and(|n| n == "chaldea")
+    {
+        match args.next().as_deref().and_then(|s|s.to_str()) {
+            None | Some("-h" | "--help") => writeln!(out,"chaldea install --global | init | update | doctor\nUse COMMAND --help for scope and approval options.")?,
+            Some("--version" | "-V") => writeln!(out,"Chaldea {}",env!("CARGO_PKG_VERSION"))?,
+            _ => bail!("Expected install, init, update or doctor"),
+        }
+        return Ok(0);
+    }
     let options = Options::parse(package, args)?;
-    let code = options.execute(out, err)?;
+    let code = options.execute(options.plan()?, out, err)?;
     if options.skills.is_some() && which::which("elan").is_err() {
         writeln!(out, "NOTICE: Lean toolchain manager elan not found on PATH; agents install it per https://github.com/tipsy-kereru/chaldea/blob/v{}/docs/install.md#6-lean-toolchain", options.version)?;
     }

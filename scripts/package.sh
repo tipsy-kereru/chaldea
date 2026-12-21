@@ -57,6 +57,21 @@ cp "target/release/chaldea-install$suffix" "target/release/chaldea-runtime$suffi
     cmp "unpack/LICENSE" "local runtime/chaldea-runtime.LICENSE"
     cmp "unpack/$name/skills/respond/LICENSE" "local skills/chal-respond/LICENSE"
     [[ $("local runtime/chaldea-runtime$suffix" --version) == "chaldea-runtime $version" ]]
+    mkdir "shared project"
+    private="$PWD/private home"
+    global=(install --global --home "$private")
+    if bash "$launcher" "${global[@]}" --check; then exit 1; else [[ $? == 1 ]]; fi
+    bash "$launcher" "${global[@]}" --yes
+    bash "$launcher" "${global[@]}" --check
+    cli="$private/bin/chaldea$suffix"
+    cmp "unpack/chaldea-runtime$suffix" "$private/engines/$version/chaldea-runtime$suffix"
+    [[ $("$cli" --version) == "Chaldea $version" ]]
+    shared=(init --project "$PWD/shared project" --use global --pin "$version")
+    "$cli" "${shared[@]}" --yes
+    "$cli" "${shared[@]}" --check
+    "$cli" doctor --project "$PWD/shared project" --json
+    [[ ! -e "shared project/.agents/skills" ]]
+    cmp "unpack/LICENSE" "$private/packages/$version/portable/chal-run/LICENSE"
     for archive in *.tar.gz; do
         digest "$archive" > "$archive.sha256"
     done
