@@ -33,6 +33,7 @@ Preserve project authority and DoD. Portable installation requires checks before
 
 ## Required reading and roles
 
+- Original request (exact words) and approved reference (path, version): `<see chal:context>`.
 - Brief/design/authority sources: `<actual paths>`.
 - Read [init](../skills/init/SKILL.md) for Chaldea setup/version comparison/required upgrades, [update](../skills/update/SKILL.md) for upgrade execution or standalone lookup, [run](../skills/run/SKILL.md) for the loop and [route](../skills/route/SKILL.md) for question routing. Missing version declaration does not authorize automatic downgrade. Invocation grants no additional tool, transmission, commit or merge authority.
 - Coordinator: `<handle/run>`; worker: `<dispatch>`; independent read-only reviewer: `<owner>`.

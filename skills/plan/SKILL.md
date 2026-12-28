@@ -1,7 +1,7 @@
 ---
 name: plan
 description: "Break an approved goal into source-grounded work nodes, dependencies, executable DoD, and authority boundaries before implementation, debugging, refactoring, review, security, and recovery. Load this skill before any requested external skill research: Deft calls wait for local reads, and unavailable Deft is noted once, never as a decision or rerun."
-metadata: {"version": "0.44.0"}
+metadata: {"version": "0.45.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -17,12 +17,21 @@ Apply [context](../context/SKILL.md#recall-and-storage-points) once before plann
 
 1. Read project rules, entry points, patterns, callers, data flow, tests and commands before [optional Deft research](#optional-deft-skill-research). Resolve observable facts locally. Map goal, user impact and exclusions. If goal/user/scope/DoD is unclear, obtain an approved [discovery brief](../discover/SKILL.md) as input, not authority. For unknown causes get [investigation evidence](../investigate/SKILL.md) first.
 2. MVP: smallest approved user outcome with binary acceptance checks. A 10x idea belongs in discovery or explicitly approved [measured optimization](../optimize/SKILL.md), not implicit scope. Implement approved features, debug causes, refactor without behavior change. Avoid needless abstractions, fallbacks or rewrites. Prove one end-to-end case before scaling repeated changes; fix the shared cause. Assign files and dependencies, resolve shared prerequisites once, parallelize independent nodes only and name a shared integration owner.
-3. Each node brief includes the goal, allowed absolute paths/prohibited scope, required reading and **actual absolute leaf SKILL.md path**, implementation order, base/head/dirty identity, role, actual DoD commands/cwd/expected exits/evidence paths, report path, and commit/push/PR/merge/send authority. Never run a worker as the coordinator run.
+3. Each node brief opens with the [original request and reference](../context/SKILL.md#original-request), then the goal, allowed absolute paths/prohibited scope, required reading and **actual absolute leaf SKILL.md path**, implementation order, base/head/dirty identity, role, actual DoD commands/cwd/expected exits/evidence paths, report path, and commit/push/PR/merge/send authority. Never run a worker as the coordinator run.
 4. Reuse project tools, checks and required CI. Map affected Feature Map entries, prerequisites, code and expected outcomes to reproduction commands and private [behavior and visual evidence](../verify/SKILL.md#project-evidence). Pin test minimums and required names. Missing mandatory checks, devices or services mean BLOCKED, never SKIP. Without execution approval return only the plan. An optional approved external profile may add requirements, never weaken DoD or authorize commands.
 5. Pin baseline revision, check/config hashes, dependency boundaries, tests, thresholds and allowed suppressions outside worker control. Never lower criteria to pass. For trust boundaries (including installer/updater/auth/permissions/CI/prompt Markdown) include assets, input authors, misuse, regressions and [security-review](../security-review/SKILL.md). For high-risk logic name invariants and reproducible generated counterexample checks.
 6. Lean 4 is the default (D022). Before implementation, prove the safety invariants of state machines, protocols, authority and concurrency/ordering rules on which the node depends. Require `lake build` exit 0 without `sorry` and a non-vacuity example or proof-breaking mutant. For missing tools follow [init](../init/SKILL.md)'s Lean row. Otherwise state `Lean: not applicable — <reason>` for nodes without such invariants. Only on explicit user request, add TLA+ alongside Lean, never instead of it. Also require its model checker to pass and reject a mutant.
 7. Only for performance requirements/regressions, define metrics, baseline/after measurements under the same environment/data/cache, repetition budget, and decision criteria. Otherwise state why not applicable. Do not present static estimates as measurements.
 8. Plan Testing (commands/revision/evidence/unverified scope), Risk (impact/trust boundaries/human approval), and How to revert (target/method/owner/trigger/verification) in the existing brief. Connect [risk](../risk/SKILL.md), [recovery](../recovery/SKILL.md), and mandatory CI without changing external settings.
+
+## Approved reference check
+
+With an approved reference, the DoD includes this table. List the items in scope from the reference itself, not from the brief: every element, state, text, field or clause someone would miss.
+
+| Reference item | Present, deferred to `<named later node>`, or left out | Evidence; reason if deferred, left out or changed |
+|---|---|---|
+
+List additions with a reason too. An unexplained omission fails the condition. Matching sizes or colors, or "looks close", is not enough. Reuse usable source such as HTML and CSS; redrawing it needs a reason.
 
 ## Optional Deft skill research
 

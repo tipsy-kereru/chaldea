@@ -4,7 +4,7 @@ This is optional review guidance, not an automatically installed target-project 
 
 ## Definition of a defect
 
-- Approved intent: `<requirements/brief path>`; invariants to preserve: `<observable behavior>`.
+- Approved intent: `<requester's exact words; approved reference path and version; requirements/brief path>`; invariants to preserve: `<observable behavior>`.
 - Material failure: `<trigger → user impact → affected boundary>`.
 - Verification criteria: `<actual commands, execution path, expected result and evidence>`.
 - Not defects: unrelated stylistic preferences, cleanup suggestions or possibilities without evidence. If uncertain, identify the evidence needed rather than inventing certainty.

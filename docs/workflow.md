@@ -6,7 +6,7 @@ Chaldea means **Continuous Hands-off Agentic Loop for Development, Evaluation & 
 
 ## Project selection and updates
 
-[`chal:init`](../skills/init/SKILL.md) compares the managed `Chaldea version: X.Y.Z` (missing means unversioned legacy), discovered metadata, verified packages and any project pin. [`chal:update`](../skills/update/SKILL.md) handles an approved change in the same task. Source 0.44.0 proves neither tag `v0.44.0` publication nor installation authority.
+[`chal:init`](../skills/init/SKILL.md) compares the managed `Chaldea version: X.Y.Z` (missing means unversioned legacy), discovered metadata, verified packages and any project pin. [`chal:update`](../skills/update/SKILL.md) handles an approved change in the same task. Source 0.45.0 proves neither tag `v0.45.0` publication nor installation authority.
 
 - **Inspect:** `chal:doctor` routes to the [read-only local CLI](install.md#private-global-installation-and-project-selection), not a new skill or slash command. A supporting host can check local state on first entry. For `chal:status` use the trusted settings control below; distinguish configured selection from loaded paths. No per-turn polling or background remote checks.
 - **Decide:** Ask in the user's language only when a decision is needed, never on lookup. First choose where skills come from, then the version. Prefer verified global reuse for new projects with reliable discovery; keep existing local, custom or native installations by default. Respect pin, skip once, skip a release or revisit at next init. Explain the impact before each change.
@@ -258,7 +258,7 @@ The following examples describe **Orca 1.4.212 help inspected on 2026-09-26**, n
 ```bash
 orca terminal create --worktree id:<repo-id>::<absolute-path> --title M1-worker --command 'ai-memory run --new M1-worker codex' --json
 orca terminal wait --terminal <worker-handle> --for tui-idle --timeout-ms 60000 --json
-orca orchestration task-create --spec '<self-contained brief: scope, absolute paths, order, DoD, report path>' --task-title 'M1 implementation' --from <coordinator-handle> --json
+orca orchestration task-create --spec '<self-contained brief: original request and reference, scope, absolute paths, order, DoD, report path>' --task-title 'M1 implementation' --from <coordinator-handle> --json
 orca orchestration dispatch --task <returned-task-id> --to <worker-handle> --from <coordinator-handle> --inject --json
 orca orchestration check --terminal <coordinator-handle> --wait --types worker_done,status,escalation --timeout-ms 60000 --json
 ```

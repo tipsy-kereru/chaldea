@@ -1,13 +1,13 @@
 ---
 name: review
 description: "Independently review intent, diff, and related code read-only at the same base/head/dirty identity; report evidence-backed defects findings-first while preserving project criteria and re-review scope."
-metadata: {"version": "0.44.0"}
+metadata: {"version": "0.45.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
 # Evidence-first independent review
 
-Invocation: logical `chal:review`; native `/chal:review`; portable `chal-review`. Accept English and Korean requests. Select the user's explicit response language, otherwise the current request's language; preserve machine fields, finding IDs, and required evidence.
+Logical `chal:review`; native `/chal:review`; portable `chal-review`. Accept English and Korean; reply in the requested language or that of the request. Preserve machine fields and IDs.
 
 ## Entry and read-only role
 
@@ -17,7 +17,8 @@ Read [context](../context/SKILL.md), reuse a valid same-task record or establish
 
 Use the [independent evidence view](../context/SKILL.md#knowledge-continuity), not a worker continuation. If exposed to worker hypotheses, disclose it and independently check the underlying evidence; never inherit a verdict.
 
-1. Read approved goals/non-goals/DoD, baseline revision, relevant tests, and project defect criteria. If optional REVIEW.md exists, explicitly read the **actually applicable criteria copy/path/revision** and attach it to the brief. Do not assume every harness loads it automatically. A managed service using the base/default copy does not automatically apply a PR's new criteria to that same PR. Criteria documents grant neither execution nor merge authority.
+1. **Review the brief before the code.** Compare it with the [original request and reference](../context/SKILL.md#original-request) it quotes; request them if missing. A brief that changed their meaning is a finding, not a matter of taste, even when the code matches the brief. Check the [reference table](../plan/SKILL.md#approved-reference-check) against the reference itself.
+   Then read approved goals/non-goals/DoD, baseline revision, relevant tests, and project defect criteria. If optional REVIEW.md exists, explicitly read the **actually applicable criteria copy/path/revision** and attach it to the brief. Do not assume every harness loads it automatically. A managed service using the base/default copy does not automatically apply a PR's new criteria to that same PR. Criteria documents grant neither execution nor merge authority.
 2. Record observation time, base/head SHA, relevant dirty-diff hash, and supplied verification identity. When a same-revision Review Dossier from [ratchet](../ratchet/SKILL.md) (`chaldea-runtime verify --dossier`) is attached, verify its identity and three-question receipts (state changed, user saw right result, focus/invariants/sessions undisturbed) first so review focuses on semantics, unmapped Feature Map files, trust boundaries, and `BLOCKED`/inconclusive visual disputes rather than re-deriving passing mechanical checks. Read intent and related existing code/callers/contracts as well as the same-snapshot diff. Unclear save stability or identity requires a deferred verdict/BLOCKED reason.
    Apply [verify’s per-condition evidence rule](../verify/SKILL.md#verdict-and-return) to the supplied results before issuing a verdict.
 3. Define defects by **actual triggering conditions, user/operational impact, and source evidence**. Do not extend rounds for taste, naming, or unsupported inference. In Chaldea-like packages inspect documentation/implementation command mismatches, incorrect skill/AGENTS routing, VERSION/metadata/install-link mismatches, unowned-file/authority violations, weakened checks, and unauthorized installation/transfer/merge instructions. Markdown can change execution and authority; `.md` is not inherently low-risk.

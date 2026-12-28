@@ -384,3 +384,12 @@ Decisions D001–D011 describe the authority and interfaces at the time of each 
 
 - M17 registers one user-private location after approved publication. An explicit root or installed launcher takes priority. Only an absent locator permits the platform fallback; invalid evidence or conflicting ownership holds. Discovery verifies content, not provenance or execution authority.
 - Preserve D041 selection rules, including older default-home registrations. No PATH edit, project scan, implicit migration or workflow restart. Isolated global installations can opt out of registration.
+
+## D045 — Keep the requester's words and the approved reference intact
+
+- Case: a project had an approved HTML design and the instruction to start the new UI from it. Successive briefs turned that into a ban on copying the HTML and then into writing new styles. The author redrew the screen: almost none of the CSS class names matched and many elements were missing. The window test measured only sizes, fonts and colors. Two independent review rounds called the result close to the design, because they judged against the brief. The requester found the difference.
+- Cause: every check was downstream of the brief, and nothing compared the brief with its source. Rendered evidence was already required, but no rule kept the original words, listed the reference's items or put the brief itself under review.
+- Each rule has one owner: [context](../skills/context/SKILL.md#original-request) carries the exact words and the reference version, [plan](../skills/plan/SKILL.md#approved-reference-check) defines the item table, [review](../skills/review/SKILL.md#review-order) judges the brief before the code, and [implement](../skills/implement/SKILL.md#first-render) sends the first render. Other skills, templates and the managed block only point there. Managed runs get the words through each task's `spec`, and the engine already embeds the implement and review leaves.
+- Quoted words state intent and grant no authority. No new approval gate, state file, tool or skill. The render is information, not a decision request.
+- No new lint. Briefs live outside this repository, and whether one changed the meaning is a judgment. A lint for the rule's wording would only prove that the sentence exists. The existing anchor check already fails if an owning section disappears while others point to it.
+- D021 ceilings are unchanged. The compact invocation line already used by other leaves replaced the long form in context, debug, implement, refactor and review to make room.

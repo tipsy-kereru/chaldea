@@ -1,7 +1,7 @@
 ---
 name: discover
 description: "Interview the user before planning: challenge the problem, demand, constraints, and completion criteria one question at a time, compare approaches, and produce an approved discovery brief for plan without implementing anything."
-metadata: {"version": "0.44.0"}
+metadata: {"version": "0.45.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -86,6 +86,7 @@ Write a decision record, not a transcript: one bullet per decision with its reas
 Date: <date> · Mode: <product|build> · Status: <DONE|DONE_WITH_CONCERNS|DRAFT|NEEDS_CONTEXT>
 Supersedes: <prior brief path, if any>
 
+## Original request  <!-- exact words and approved reference, per context -->
 ## Problem
 ## Evidence           <!-- demand and status quo in product mode; motivation in build mode -->
 ## First user and narrowest version

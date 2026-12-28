@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.45.0 - 2026-12-29
+
+- Open every brief and handoff with the requester's exact words and the approved reference. Label interpretations and added limits. If they conflict, the original words win.
+- Check an approved design, specification, sample or contract item by item. An unexplained omission fails, and usable source is reused rather than redrawn.
+- Review the brief against the original request before the code. A brief that changed the meaning is a finding.
+- Send the first real render of user-visible work beside its reference early, without adding an approval step.
+
 ## 0.44.0 - 2026-12-22
 
 - Register the approved global installation for automatic discovery during project setup. Compare verified shared versions with local skills without changing existing pins or redirecting registered workflows.

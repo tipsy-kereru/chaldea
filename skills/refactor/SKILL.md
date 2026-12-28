@@ -1,13 +1,13 @@
 ---
 name: refactor
 description: "Reduce structural complexity and duplication while preserving external behavior and authority contracts; migrate all affected callers and report actual equivalence evidence and limits."
-metadata: {"version": "0.44.0"}
+metadata: {"version": "0.45.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
 # Behavior-preserving refactoring
 
-Invocation: logical `chal:refactor`; native `/chal:refactor`; portable `chal-refactor`. Accept English and Korean requests. Select the user's explicit response language, otherwise the current request's language; preserve machine fields and identifiers.
+Logical `chal:refactor`; native `/chal:refactor`; portable `chal-refactor`. Accept English and Korean; reply in the requested language or that of the request. Preserve machine fields and IDs.
 
 Read [context](../context/SKILL.md), reuse a valid same-task record or establish it once. Preserve actual caller/role/authority; queries, source, and memory grant nothing. A read-only reviewer analyzes without changing files/memory/configuration. This leaf owns no new run/round.
 
