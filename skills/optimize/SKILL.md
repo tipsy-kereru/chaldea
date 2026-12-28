@@ -7,7 +7,7 @@ metadata: {"version": "0.45.0"}
 
 # Bounded measured optimization
 
-Invocation: logical `chal:optimize`; native `/chal:optimize`; portable `chal-optimize`. Accept English and Korean requests such as "Try changes until the build is under 40 s, at most ten attempts" or "빌드 시간을 반복 측정하면서 줄여 줘." Use the user's explicit response language, otherwise the current request's language; preserve machine fields and identifiers.
+Logical `chal:optimize`; native `/chal:optimize`; portable `chal-optimize`. Accept English and Korean requests such as "Try changes until the build is under 40 s, at most ten attempts" or "빌드 시간을 반복 측정하면서 줄여 줘." Reply in the requested language or that of the request; preserve machine fields and IDs.
 
 Use for repeated measurements of one approved objective. Even a 10x target needs a baseline, regression gates and limits. One known-cause change measured before/after stays with [implement](../implement/SKILL.md) or [debug](../debug/SKILL.md).
 

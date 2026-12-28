@@ -197,6 +197,26 @@ fn title_is_a_hint_not_an_invocation_or_role() {
         let plan = TurnPlan::select(&task, false);
         assert_eq!(plan.leaf, expected);
         assert_eq!(TurnPlan::select(&task, true).leaf, Leaf::Review);
+        // Managed turns see one section, not the whole skill or its links (D045).
+        for (plan, rules) in [
+            (
+                plan,
+                match expected {
+                    Leaf::Implement => &["first real render", "redrawing it needs a reason"][..],
+                    _ => &["original request and approved reference win"],
+                },
+            ),
+            (
+                TurnPlan::select(&task, true),
+                &["`Spec` text counts as the request", "A missing table"],
+            ),
+        ] {
+            let mut assignment = String::new();
+            plan.instruct(&mut assignment).unwrap();
+            for rule in rules {
+                assert!(assignment.contains(rule), "{:?}: {rule}", plan.leaf);
+            }
+        }
     }
     task.consecutive_failures = 1;
     assert_eq!(TurnPlan::select(&task, false).leaf, Leaf::Debug);

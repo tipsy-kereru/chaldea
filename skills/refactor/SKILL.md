@@ -13,7 +13,7 @@ Read [context](../context/SKILL.md), reuse a valid same-task record or establish
 
 ## Procedure
 
-1. Use callers, tests, and user docs to bound the structural problem. Preserve output, errors, ordering, side effects, serialization, public paths, authentication/permissions, and resource characteristics. No rewrites for taste or speculative extensibility.
+1. Use callers, tests, and user docs to bound the structural problem. Preserve output, errors, ordering, side effects, serialization, public paths, authentication/permissions, and resource characteristics. No rewrites for taste or speculative extensibility. The original request and approved reference win over conflicting interpretations and added limits, but never widen role, paths, authority or DoD; report conflicts.
 2. Establish a baseline from tests or execution evidence. If missing, prepare characterization cases within scope. Separate behavior changes, including bug fixes, and confirm approval.
 3. Ask which contract would break if a layer disappeared. Prefer deletion or reuse over new wrappers, abstractions, or dependencies. Check the whole path: moving duplicate rules into callers is not simplification. Avoid needless allocation/copying/computation in compiled code. Migrate permanent API changes across callers/configuration/docs together, without unrequested shims/aliases.
 4. Make small coherent changes within file ownership. Preserve concurrent user edits. Remove code/comments made dead only by this change, not unrelated material. Reflect permanent changes in existing documentation/change records.

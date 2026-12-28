@@ -2,10 +2,10 @@
 
 ## 0.45.0 - 2026-12-29
 
-- Open every brief and handoff with the requester's exact words and the approved reference. Label interpretations and added limits. If they conflict, the original words win.
-- Check an approved design, specification, sample or contract item by item. An unexplained omission fails, and usable source is reused rather than redrawn.
+- Open every brief and handoff with the requester's exact words and the approved reference. Label interpretations and added limits. The original words win over them within the assigned scope and authority, and never widen either. Cut secrets always, and private names and paths for public destinations.
+- Check an approved design, specification, sample or contract item by item. An unexplained omission fails, and usable source is reused rather than redrawn. Implementation, verification and review each state these conditions, so managed turns receive them too.
 - Review the brief against the original request before the code. A brief that changed the meaning is a finding.
-- Send the first real render of user-visible work beside its reference early, without adding an approval step.
+- Send the first real render of user-visible work beside its reference early, without adding an approval step. A worker that cannot capture one says why and continues.
 
 ## 0.44.0 - 2026-12-22
 

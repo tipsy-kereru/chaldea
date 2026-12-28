@@ -7,7 +7,7 @@ metadata: {"version": "0.45.0"}
 
 # Early-stage discovery interview
 
-Invocation: logical `chal:discover`; native `/chal:discover`; portable `chal-discover`. Accept English and Korean requests such as "Help me think this through before we build it" or "만들기 전에 인터뷰부터 해줘." Use the user's explicit response language, otherwise the current request's language; preserve machine fields and identifiers.
+Logical `chal:discover`; native `/chal:discover`; portable `chal-discover`. Accept English and Korean requests such as "Help me think this through before we build it" or "만들기 전에 인터뷰부터 해줘." Reply in the requested language or that of the request; preserve machine fields and IDs.
 
 Use this skill when the goal, target user, value, scope, or completion criteria are still unclear. It turns an idea into a decision record that [plan](../plan/SKILL.md) can decompose. When the goal, scope, and DoD are already approved and specific, skip it and go to plan.
 
@@ -86,7 +86,7 @@ Write a decision record, not a transcript: one bullet per decision with its reas
 Date: <date> · Mode: <product|build> · Status: <DONE|DONE_WITH_CONCERNS|DRAFT|NEEDS_CONTEXT>
 Supersedes: <prior brief path, if any>
 
-## Original request  <!-- exact words and approved reference, per context -->
+## Original request  <!-- per context -->
 ## Problem
 ## Evidence           <!-- demand and status quo in product mode; motivation in build mode -->
 ## First user and narrowest version

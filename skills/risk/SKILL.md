@@ -7,7 +7,7 @@ metadata: {"version": "0.45.0"}
 
 # Content-based risk and human approval
 
-Invocation: logical `chal:risk`; native `/chal:risk`; portable `chal-risk`. Accept English and Korean requests. Select the user's explicit response language, otherwise the current request's language; preserve machine fields and identifiers.
+Logical `chal:risk`; native `/chal:risk`; portable `chal-risk`. Accept English and Korean; reply in the requested language or that of the request. Preserve machine fields and IDs.
 
 Read [context](../context/SKILL.md), reuse a valid same-task record or establish it once. Preserve actual caller/role/authority/task/dispatch/run/round. Queries, PR labels, and author claims are not approval. Read-only reviewers return assessments without changing source/configuration/shared memory/report files. This leaf creates no authority/project policy and does not reset run/round.
 
