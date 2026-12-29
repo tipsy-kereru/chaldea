@@ -1227,6 +1227,86 @@ fn cleanup(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::disk_gate::git_command;
+    use std::collections::BTreeMap;
+    use std::time::{Duration, SystemTime};
+
+    fn contents(root: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
+        let mut files = BTreeMap::new();
+        let mut pending = vec![root.to_owned()];
+        while let Some(dir) = pending.pop() {
+            for entry in fs::read_dir(dir)? {
+                let path = entry?.path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else {
+                    files.insert(path.clone(), fs::read(path)?);
+                }
+            }
+        }
+        Ok(files)
+    }
+
+    #[test]
+    fn cleanup_leaves_a_stale_index_alone() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let home = temp.path().canonicalize()?;
+        // Git does not accept the verbatim prefix in worktree arguments.
+        #[cfg(windows)]
+        let home = PathBuf::from(
+            home.to_str()
+                .context("non-UTF8 temp")?
+                .trim_start_matches(r"\\?\"),
+        );
+        let repo = home.join("origin");
+        let tree = home.join("worktrees").join("node");
+        fs::create_dir(&repo)?;
+        fs::create_dir(home.join("worktrees"))?;
+        let run = |dir: &Path, args: &[&str]| -> Result<String> {
+            let out = git_command()
+                .current_dir(dir)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", home.join("no-global"))
+                .args(["-c", "user.name=Test", "-c", "user.email=test@example.org"])
+                // Detached maintenance would change files on its own.
+                .args(["-c", "maintenance.auto=false"])
+                .args(args)
+                .output()?;
+            ensure!(out.status.success(), "git {args:?}: {out:?}");
+            text(out.stdout)
+        };
+        run(&repo, &["init", "--template=", "-b", "main"])?;
+        run(&repo, &["config", "core.autocrlf", "false"])?;
+        fs::write(repo.join("a.txt"), "a\n")?;
+        run(&repo, &["add", "-A"])?;
+        run(&repo, &["commit", "-m", "base"])?;
+        let path = tree.to_str().context("non-UTF8 path")?;
+        run(&repo, &["worktree", "add", "-b", "feat/node", path])?;
+        let head = run(&tree, &["rev-parse", "HEAD"])?;
+
+        // Same content with another timestamp makes an ordinary status rewrite the index.
+        fs::File::options()
+            .write(true)
+            .open(tree.join("a.txt"))?
+            .set_modified(SystemTime::now() - Duration::from_secs(3600))?;
+        let before = contents(&home)?;
+        let (code, report) = cleanup(&repo, &tree, &head, None, &[])?;
+        assert_eq!(code, CONDITIONAL, "{report}");
+        let changed = |after: &BTreeMap<PathBuf, Vec<u8>>| -> Vec<PathBuf> {
+            let paths: BTreeSet<_> = before.keys().chain(after.keys()).collect();
+            let differs = paths
+                .into_iter()
+                .filter(|p| before.get(*p) != after.get(*p));
+            differs.cloned().collect()
+        };
+        assert_eq!(changed(&contents(&home)?), Vec::<PathBuf>::new());
+
+        // Prove that the index really was stale.
+        run(&tree, &["status"])?;
+        let index = repo.join(".git/worktrees/node/index");
+        assert_eq!(changed(&contents(&home)?), [index]);
+        Ok(())
+    }
 
     #[test]
     fn a_nonempty_patch_without_an_id_has_no_answer() {

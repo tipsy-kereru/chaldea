@@ -10,6 +10,9 @@ fn commit(root: &Path) {
             "user.email=test@example.org",
             "-c",
             "commit.gpgSign=false",
+            // Detached maintenance would change .git while a test compares it.
+            "-c",
+            "maintenance.auto=false",
             "commit",
             "-m",
             "fixture",

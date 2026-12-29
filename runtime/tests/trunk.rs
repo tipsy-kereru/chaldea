@@ -19,8 +19,9 @@ struct Fixture {
     base: String,
 }
 
-fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    let out = git_command()
+fn fixture_git(dir: &Path, args: &[&str]) -> Command {
+    let mut command = git_command();
+    command
         .current_dir(dir)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", dir.join("no-global"))
@@ -31,9 +32,16 @@ fn git(dir: &Path, args: &[&str]) -> Result<String> {
             "user.email=test@example.org",
             "-c",
             "core.autocrlf=false",
+            // Detached maintenance outlives its command and removes its lock during a snapshot.
+            "-c",
+            "maintenance.auto=false",
         ])
-        .args(args)
-        .output()?;
+        .args(args);
+    command
+}
+
+fn git(dir: &Path, args: &[&str]) -> Result<String> {
+    let out = fixture_git(dir, args).output()?;
     ensure!(out.status.success(), "git {args:?}: {out:?}");
     Ok(String::from_utf8(out.stdout)?.trim().to_owned())
 }
@@ -229,6 +237,37 @@ impl Fixture {
         files.sort();
         Ok(files)
     }
+
+    fn assert_unchanged(&self, before: &[(PathBuf, Vec<u8>)], message: &str) -> Result<()> {
+        let after = self.contents()?;
+        let only = |a: &[(PathBuf, Vec<u8>)], b: &[(PathBuf, Vec<u8>)]| -> Vec<PathBuf> {
+            let differs = a.iter().filter(|file| !b.contains(file));
+            differs.map(|(path, _)| path.clone()).collect()
+        };
+        // A path in both lists changed its bytes.
+        assert!(
+            before == after,
+            "{message}; removed or changed: {:?}; added or changed: {:?}",
+            only(before, &after),
+            only(&after, before)
+        );
+        Ok(())
+    }
+}
+
+#[test]
+fn fixture_git_starts_no_background_maintenance() -> Result<()> {
+    let f = Fixture::new()?;
+    f.review()?;
+    let trace = f.home.join("trace");
+    let out = fixture_git(&f.repo, &["merge", "--ff-only", BRANCH])
+        .env("GIT_TRACE", &trace)
+        .output()?;
+    ensure!(out.status.success(), "{out:?}");
+    let trace = fs::read_to_string(trace)?;
+    assert!(trace.contains("merge"), "{trace}");
+    assert!(!trace.contains("maintenance run"), "{trace}");
+    Ok(())
 }
 
 #[test]
@@ -264,7 +303,7 @@ fn eligible_rebase_is_case_b_and_writes_nothing() -> Result<()> {
     let before = f.contents()?;
     let report = f.check(3, &reviewed, Some(&head))?;
     f.hygiene(0, &["--sizes"])?;
-    assert!(before == f.contents()?, "a read-only check changed a file");
+    f.assert_unchanged(&before, "a read-only check changed a file")?;
     assert_eq!(report["case"], "B");
     assert_eq!(report["next"], "rerun_required_dod");
     assert_eq!(report["case_b_eligible"], true);
@@ -613,7 +652,7 @@ fn cleanup_only_inspects() -> Result<()> {
     let before = f.contents()?;
     let args = ["--target-dir", external.to_str().unwrap()];
     let report = f.cleanup(3, &f.tree, &head, &args)?;
-    assert!(before == f.contents()?, "cleanup changed a file");
+    f.assert_unchanged(&before, "cleanup changed a file")?;
     assert_eq!(report["ignored_to_review"], json!([".env"]));
     assert_eq!(report["ignored_build_output"], json!(["target/"]));
     assert_eq!(report["target_dirs"][0]["inside_worktree"], false);
@@ -793,7 +832,7 @@ fn dirty_pass(f: &Fixture) -> Result<String> {
     )])?;
     let before = f.contents()?;
     let tree = tree_id(&f.tree, &snapshot_worktree(&f.tree)?)?;
-    assert!(before == f.contents()?, "computing the tree changed a file");
+    f.assert_unchanged(&before, "computing the tree changed a file")?;
     Ok(tree)
 }
 
