@@ -1,13 +1,13 @@
 ---
 name: update
 description: "Inspect installed Chaldea versions read-only or upgrade explicitly approved targets from pinned source, comparing versions before same-scope migration and separating portable checks, native discovery, and new-session loading without automatic downgrade."
-metadata: {"version": "0.45.0"}
+metadata: {"version": "0.46.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
 # Installed-version lookup and upgrade
 
-Logical `chal:update`; native `/chal:update`; portable `chal-update`. Reply in the requested language or that of the request (English/Korean); preserve machine fields and IDs. Neither installed metadata nor the [0.45.0 guide](https://github.com/tipsy-kereru/chaldea/blob/v0.45.0/docs/install.md#0-version-pinned-installation-and-upgrades) proves publication.
+Logical `chal:update`; native `/chal:update`; portable `chal-update`. Reply in the requested language or that of the request (English/Korean); preserve machine fields and IDs. Neither installed metadata nor the [0.46.0 guide](https://github.com/tipsy-kereru/chaldea/blob/v0.46.0/docs/install.md#0-version-pinned-installation-and-upgrades) proves publication.
 
 ## Request and authority
 
@@ -17,7 +17,7 @@ Resolve project, harness, native/portable mode, discovered paths, pins and share
 
 For `chal:doctor` or installation `chal:status` run only the [local diagnostic](#managed-portable-projects) and report; no release or companion queries. No new MCP/hooks/servers, plugin/portable switch, global auth/settings, provider transfer or automatic merge. Reuse approved SSH/HTTPS authentication without exposing secrets.
 
-At a version check, follow the [optional Ponytail companion check](https://github.com/tipsy-kereru/chaldea/blob/v0.45.0/docs/install.md#ponytail-companion-check) and, for an installed pstack, the [pstack companion check](https://github.com/tipsy-kereru/chaldea/blob/v0.45.0/docs/install.md#pstack-companion-check) (or the same sections in the selected checkout). Reuse unchanged comparisons less than a week old. Report the installed and candidate versions per harness; offer an update only for a confirmed older copy. Neither companion is installed or upgraded on Chaldea authority. Lean is not a companion: a version check reports elan and the stable Lean toolchain against their latest releases, and an approved upgrade also upgrades them with the [Lean toolchain procedure](https://github.com/tipsy-kereru/chaldea/blob/v0.45.0/docs/install.md#6-lean-toolchain) (D022).
+At a version check, follow the [optional Ponytail companion check](https://github.com/tipsy-kereru/chaldea/blob/v0.46.0/docs/install.md#ponytail-companion-check) and, for an installed pstack, the [pstack companion check](https://github.com/tipsy-kereru/chaldea/blob/v0.46.0/docs/install.md#pstack-companion-check) (or the same sections in the selected checkout). Reuse unchanged comparisons less than a week old. Report the installed and candidate versions per harness; offer an update only for a confirmed older copy. Neither companion is installed or upgraded on Chaldea authority. Lean is not a companion: a version check reports elan and the stable Lean toolchain against their latest releases, and an approved upgrade also upgrades them with the [Lean toolchain procedure](https://github.com/tipsy-kereru/chaldea/blob/v0.46.0/docs/install.md#6-lean-toolchain) (D022).
 
 ## 1. Select an actual release
 
@@ -27,7 +27,7 @@ Respect the project pin or explicit tag/source. For latest stable, only with net
 git ls-remote --tags --refs git@github.com:tipsy-kereru/chaldea.git
 ```
 
-Among stable `refs/tags/vMAJOR.MINOR.PATCH` names with no unnecessary leading zeros, compare three integer components and choose the greatest SemVer: `v0.45.0 > v0.9.9`, not lexical/date/output order. Exclude `-rc`/`-beta`/`+build` by default; `--refs` omits peeled `^{}` rows. Actual remote tags do not require GitHub Release entries. Never substitute main for the latest release.
+Among stable `refs/tags/vMAJOR.MINOR.PATCH` names with no unnecessary leading zeros, compare three integer components and choose the greatest SemVer: `v0.46.0 > v0.9.9`, not lexical/date/output order. Exclude `-rc`/`-beta`/`+build` by default; `--refs` omits peeled `^{}` rows. Actual remote tags do not require GitHub Release entries. Never substitute main for the latest release.
 
 Offline, failed or empty: latest unconfirmed; report verified local choices only. Never bypass host-key checks. Lookup ends with current/candidate/difference/limits. Stop on lower targets. Recovery needs separate approval and compatibility guidance; never force.
 
@@ -78,7 +78,7 @@ Check mode is read-only, including migration and lock-file handling. The install
 
 Only with explicit approval for runtime placement, pass `--runtime-dir ABS` on both checks and apply. Use an existing trusted absolute directory outside worker control, disjoint from source, project, skills and legacy roots. Replacement requires an authorized stop, reconciled work and an external SQLite backup. Use the verified matching platform package's `bin/chaldea-runtime` (`.exe` on Windows). Confirm installed bytes and receipt against that package, then `--version` against loaded skills. No PATH edit, service, startup registration or execution approval.
 
-For a [registered host](https://github.com/tipsy-kereru/chaldea/blob/v0.45.0/docs/install.md#registering-a-workflow-host), retain the approved `--workflow-host ABS` with `--runtime-dir` throughout. Reconcile every affected worktree before replacing a shared engine. Confirm changed policy/limits separately. Verify `ENGINE handoff --worktree ROOT` returns the agreed binding; an engine-only check is insufficient.
+For a [registered host](https://github.com/tipsy-kereru/chaldea/blob/v0.46.0/docs/install.md#registering-a-workflow-host), retain the approved `--workflow-host ABS` with `--runtime-dir` throughout. Reconcile every affected worktree before replacing a shared engine. Confirm changed policy/limits separately. Verify `ENGINE handoff --worktree ROOT` returns the agreed binding; an engine-only check is insufficient.
 
 The Python v0.12.0 installer copied no scripts into portable roots. For an explicitly approved, stopped, separate v0.12.0 package only, include `--legacy-python-root <retired-package>` in all three commands above. Review `LEGACY_MANAGED` paths, require exact ownership hashes and preserve the reported backups. Follow the selected Rust guide's Python retirement procedure; never infer this path or delete Python files by extension.
 
