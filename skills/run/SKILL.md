@@ -47,7 +47,7 @@ Post-gate commits are PR prep only; promote only final PASS to baseline. CONDITI
 
 Promote one final-PASS node at a time; recheck waiting nodes after each. The read-only `chaldea-runtime trunk` ([contract](https://github.com/tipsy-kereru/chaldea/blob/v0.45.0/docs/workflow.md#trunk-based-integration)) judges but grants no authority.
 
-1. `trunk check`: exit 0 (A) → promote; 1 (C) → reverify and re-review, round kept; 2 → resolve the block first.
+1. `trunk check`: exit 0 (A) → promote; 1 → C: reverify and re-review, round kept; A: fix scope first; 2 → unblock first.
 2. Required CI or protection: PR and existing merge queue. Otherwise `git merge --ff-only` in the clean trunk checkout; if refused, return to step 1.
 3. Before the next node: confirm integration, run `trunk cleanup`, settle its manual items, remove with authority through the worktree's manager (`orca worktree rm`), and confirm it left Orca, Git and disk. Report leftovers; the merge stands.
 

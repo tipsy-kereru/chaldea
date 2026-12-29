@@ -20,7 +20,7 @@ const FAIL: u8 = 1;
 const BLOCKED: u8 = 2;
 const CONDITIONAL: u8 = 3;
 
-#[derive(clap::Subcommand)]
+#[derive(Debug, clap::Subcommand)]
 pub enum Trunk {
     /// Report branch age, drift, dirty files and placement for every worktree
     Hygiene {
@@ -71,6 +71,9 @@ pub enum Trunk {
         /// Full SHA that was reviewed and integrated
         #[arg(long)]
         head: String,
+        /// Integration branch; defaults to the branch of the main checkout
+        #[arg(long)]
+        trunk: Option<String>,
         /// Build output outside the worktree
         #[arg(long)]
         target_dir: Vec<PathBuf>,
@@ -107,9 +110,14 @@ impl Trunk {
                 repo,
                 worktree,
                 head,
+                trunk,
                 target_dir,
                 json,
-            } => ("cleanup", *json, cleanup(repo, worktree, head, target_dir)),
+            } => (
+                "cleanup",
+                *json,
+                cleanup(repo, worktree, head, trunk.as_deref(), target_dir),
+            ),
         };
         let (code, mut report) = result.unwrap_or_else(|error| {
             let mut report = json!({"reasons": [format!("{error:#}")]});
@@ -127,9 +135,17 @@ impl Trunk {
             println!("{report}");
         } else {
             let case = report["case"].as_str().map(|c| format!(" case={c}"));
+            let trunk = report["trunk_branch"]
+                .as_str()
+                .map(|t| format!(" trunk_branch={t}"));
+            let unlisted = report["unlisted_local_branches"]
+                .as_array()
+                .map(|b| format!(" unlisted_local_branches={}", b.len()));
             let line = format!(
-                "trunk {name}: {status}{} reasons={}; authority {AUTHORITY}",
+                "trunk {name}: {status}{}{}{} reasons={}; authority {AUTHORITY}",
                 case.unwrap_or_default(),
+                trunk.unwrap_or_default(),
+                unlisted.unwrap_or_default(),
                 report["reasons"]
             );
             println!("{}", line.replace(char::is_control, " "));
@@ -191,6 +207,15 @@ fn full_ref(name: &str) -> Result<String> {
     )
 }
 
+/// Branch name without its namespace, so `main` and `origin/main` compare equal.
+fn short(name: &str) -> &str {
+    name.strip_prefix("refs/remotes/")
+        .and_then(|rest| rest.split_once('/'))
+        .map(|(_, branch)| branch)
+        .or_else(|| name.strip_prefix("refs/heads/"))
+        .unwrap_or(name)
+}
+
 /// Canonical form for comparisons; Windows paths differ only by case.
 fn key(path: &Path) -> Result<PathBuf> {
     let path = resolve(path)?;
@@ -248,7 +273,9 @@ fn load_nodes(path: &Path, repo: Option<&Repo>) -> Result<NodeFile> {
         );
         let branch = full_ref(&node.branch)?;
         ensure!(
-            branch.starts_with("refs/heads/") && branch != trunk && branches.insert(branch),
+            branch.starts_with("refs/heads/")
+                && short(&branch) != short(&trunk)
+                && branches.insert(branch),
             "node branches must be unique local branches other than trunk"
         );
         ensure!(
@@ -440,7 +467,15 @@ impl Repo {
 
     /// Reference output only; `None` when Git cannot compute it.
     fn patch_id(&self, old: &str, new: &str) -> Option<String> {
-        let args = ["diff", "--no-renames", "--end-of-options", old, new, "--"];
+        let args = [
+            "diff",
+            "--color=never",
+            "--no-renames",
+            "--end-of-options",
+            old,
+            new,
+            "--",
+        ];
         let patch = git(&self.root, &args).ok()?;
         let mut file = tempfile::tempfile().ok()?;
         file.write_all(&patch).ok()?;
@@ -450,10 +485,14 @@ impl Repo {
             .output()
             .ok()?;
         let id = String::from_utf8(output.stdout).ok()?;
-        output
-            .status
-            .success()
-            .then(|| id.split_whitespace().next().unwrap_or("").to_owned())
+        if !output.status.success() {
+            return None;
+        }
+        // No ID for a nonempty patch means Git did not understand it, not that it is empty.
+        match id.split_whitespace().next() {
+            Some(id) => Some(id.to_owned()),
+            None => patch.is_empty().then(String::new),
+        }
     }
 }
 
@@ -529,18 +568,20 @@ fn may_overlap(a: &str, b: &str) -> bool {
         .all(|(x, y)| x == y)
 }
 
-/// Whether a changed file falls under a pattern or replaces one of its parent folders.
+/// Whether a changed file falls under a pattern or replaces its folder or a parent of it.
 fn touches(path: &str, pattern: &str) -> bool {
     let path = path.to_lowercase();
     matches_allowed(&path, &pattern.to_lowercase())
         || fixed_prefix(pattern)
             .join("/")
             .strip_prefix(&path)
-            .is_some_and(|rest| rest.starts_with('/'))
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 // Manifests, lockfiles, toolchains, CI and agent instructions can affect every node.
 const SHARED_FILES: &[&str] = &[
+    ".chaldea-settings.json",
+    ".clippy.toml",
     ".cursorrules",
     ".drone.yml",
     ".editorconfig",
@@ -625,10 +666,12 @@ const SHARED_FOLDERS: &[&str] = &[
     ".agents",
     ".buildkite",
     ".cargo",
+    ".chaldea",
     ".circleci",
     ".claude",
     ".codex",
     ".cursor",
+    ".gemini",
     ".github",
     ".gitlab",
     ".omp",
@@ -787,11 +830,27 @@ fn check(
         }
     }
 
-    let unchanged = trunk == base && candidate.as_ref().is_none_or(|h| *h == reviewed);
+    let same_head = candidate.as_ref().is_none_or(|h| *h == reviewed);
+    let unchanged = trunk == base && same_head;
+    let prediction = candidate.is_none() && !unchanged;
+    if trunk == base && !same_head {
+        // Not a rebase: the content or history under review was replaced.
+        reasons.push("candidate_differs_from_reviewed");
+    }
+    let predicted = prediction && reasons.is_empty();
+    if prediction {
+        reasons.push("candidate_required");
+    }
+    // Only a supplied candidate has had every Case B condition checked.
     let eligible = !unchanged && reasons.is_empty();
     let (code, case, next) = if unchanged {
-        reasons.clear();
-        (PASS, "A", "apply_remaining_gates_to_reviewed_head")
+        // The PASS still stands, but it covers a change this node was not allowed to make.
+        reasons.retain(|r| *r == "outside_allowed_paths");
+        if reasons.is_empty() {
+            (PASS, "A", "apply_remaining_gates_to_reviewed_head")
+        } else {
+            (FAIL, "A", "reconcile_allowed_paths_before_promotion")
+        }
     } else {
         if eligible {
             // Phase 2 returns Case B with exit 3 here, once the carry proof exists.
@@ -808,7 +867,8 @@ fn check(
             "reviewed": reviewed,
             "trunk": trunk,
             "candidate": candidate,
-            "prediction": candidate.is_none() && !unchanged,
+            "prediction": prediction,
+            "rebase_predicted_eligible": predicted,
             "case_b_eligible": eligible,
             "outside_allowed": outside,
             "overlap": overlap,
@@ -825,6 +885,10 @@ fn in_worktrees_folder(path: &Path) -> bool {
     path.parent()
         .and_then(Path::file_name)
         .is_some_and(|name| name.eq_ignore_ascii_case("worktrees"))
+}
+
+fn contains_either(a: &Path, b: &Path) -> bool {
+    a.starts_with(b) || b.starts_with(a)
 }
 
 /// Bytes on disk without following links; `None` if any entry cannot be read.
@@ -862,15 +926,27 @@ fn hygiene(repo: &Path, nodes: &Path, sizes: bool) -> Result<(u8, Value)> {
     let mut flag = |rule: &str, subject: &str| {
         violations.push(json!({"rule": rule, "subject": subject}));
     };
-    for name in text(git(
-        &repo.root,
-        &["for-each-ref", "--format=%(refname)", "refs/heads/"],
-    )?)?
-    .lines()
-    {
+    let refs = |extra: &[&str]| {
+        let mut args = vec!["for-each-ref", "--format=%(refname)"];
+        args.extend(extra);
+        args.push("refs/heads/");
+        text(git(&repo.root, &args)?)
+    };
+    let merged = refs(&[&format!("--merged={trunk}")])?;
+    let mut unlisted = Vec::new();
+    for name in refs(&[])?.lines() {
+        let attached = repo.trees.iter().any(|t| t.branch.as_deref() == Some(name));
         match listed(name) {
             Some(node) if node.expired()? => flag("expired", name),
-            None if name != trunk_ref => flag("branch_not_in_nodes", name),
+            None if short(name) != short(&trunk_ref) => {
+                if attached {
+                    flag("unlisted_worktree_branch", name);
+                } else {
+                    // May belong to the user, so report it without failing.
+                    unlisted.push(json!({"branch": name,
+                        "merged": merged.lines().any(|m| m == name)}));
+                }
+            }
             _ => {}
         }
     }
@@ -892,14 +968,17 @@ fn hygiene(repo: &Path, nodes: &Path, sizes: bool) -> Result<(u8, Value)> {
             flag("detached_head", &label);
         }
         if !main {
-            let nested = keys
-                .iter()
-                .enumerate()
-                .skip(1)
-                .any(|(other, k)| other != index && keys[index].starts_with(k));
-            if nested || !in_worktrees_folder(&tree.path) {
+            let own = &keys[index];
+            let nested = contains_either(own, &repo.common)
+                || keys
+                    .iter()
+                    .enumerate()
+                    .any(|(other, k)| other != index && contains_either(own, k));
+            let placed = in_worktrees_folder(&tree.path);
+            if nested || !placed {
                 flag("outside_worktrees_folder", &label);
-            } else if let Some(parent) = tree.path.parent() {
+            }
+            if let Some(parent) = tree.path.parent().filter(|_| placed) {
                 folders.insert(parent.to_owned());
             }
         }
@@ -957,7 +1036,8 @@ fn hygiene(repo: &Path, nodes: &Path, sizes: bool) -> Result<(u8, Value)> {
         .collect();
     Ok((
         if violations.is_empty() { PASS } else { FAIL },
-        json!({"trunk": trunk, "worktrees": rows, "reasons": reasons, "violations": violations}),
+        json!({"trunk_branch": trunk_ref, "trunk": trunk, "worktrees": rows,
+            "unlisted_local_branches": unlisted, "reasons": reasons, "violations": violations}),
     ))
 }
 
@@ -965,6 +1045,7 @@ fn cleanup(
     repo: &Path,
     worktree: &Path,
     head: &str,
+    trunk: Option<&str>,
     target_dirs: &[PathBuf],
 ) -> Result<(u8, Value)> {
     let repo = Repo::open(repo)?;
@@ -990,29 +1071,39 @@ fn cleanup(
     let status = status(&worktree)?;
     ensure!(status.dirty.is_empty(), "worktree is dirty");
 
-    // The main checkout receives integrations; a differing remote default is ambiguous.
-    let trunk_ref = repo.trees[0]
-        .branch
-        .clone()
-        .context("main checkout is not on a branch")?;
-    let remote = git_code(
-        &repo.root,
-        &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
-    )?;
-    if remote.0 == Some(0) {
-        ensure!(
-            text(remote.1)?.strip_prefix("refs/remotes/origin/")
-                == trunk_ref.strip_prefix("refs/heads/"),
-            "main checkout is not on the remote default branch"
-        );
-    }
+    // Without an explicit trunk, assume the main checkout receives integrations.
+    let trunk_ref = match trunk {
+        Some(name) => full_ref(name).context("invalid --trunk")?,
+        None => repo.trees[0]
+            .branch
+            .clone()
+            .context("main checkout is not on a branch; pass --trunk")?,
+    };
+    ensure!(
+        tree.branch.as_deref().map(short) != Some(short(&trunk_ref)),
+        "trunk is the branch under cleanup"
+    );
+    let args = ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"];
+    let remote = match git_code(&repo.root, &args)? {
+        (Some(0), name) => Some(text(name)?),
+        (Some(1), _) => None,
+        _ => bail!("git symbolic-ref failed"),
+    };
+    let differs = remote
+        .as_ref()
+        .is_some_and(|r| short(r) != short(&trunk_ref));
+    ensure!(
+        trunk.is_some() || !differs,
+        "main checkout is not on the remote default branch; pass --trunk"
+    );
+    let unconfirmed = trunk.is_none() && remote.is_none();
     let trunk = repo.trunk(&trunk_ref)?;
 
     let mut reasons = Vec::new();
     if !repo.is_ancestor(&head, &trunk)? {
         reasons.push("head_not_in_trunk");
     }
-    if !in_worktrees_folder(&worktree) {
+    if !in_worktrees_folder(&worktree) || others.iter().any(|o| contains_either(&own, o)) {
         reasons.push("outside_worktrees_folder");
     }
     if tree.locked {
@@ -1022,11 +1113,9 @@ fn cleanup(
     for path in target_dirs {
         let dir = direct(path).context("invalid --target-dir path")?;
         let dir_key = key(&dir)?;
-        let unsafe_path = own.starts_with(&dir_key)
-            || others
-                .iter()
-                .any(|o| dir_key.starts_with(o) || o.starts_with(&dir_key));
-        if unsafe_path {
+        let unsafe_path =
+            own.starts_with(&dir_key) || others.iter().any(|o| contains_either(&dir_key, o));
+        if unsafe_path && !reasons.contains(&"unsafe_target_dir") {
             reasons.push("unsafe_target_dir");
         }
         outputs.push(json!({"path": dir, "exists": dir.try_exists()?,
@@ -1051,6 +1140,8 @@ fn cleanup(
         "confirm_worktree_ownership",
     ];
     for (needed, item) in [
+        (unconfirmed, "confirm_trunk_branch_without_remote_head"),
+        (differs, "confirm_trunk_differs_from_remote_default"),
         (!preserve.is_empty(), "decide_ignored_file_preservation"),
         (!hidden.is_empty(), "inspect_files_hidden_from_status"),
         (!outputs.is_empty(), "handle_external_build_output"),

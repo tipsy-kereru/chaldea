@@ -253,6 +253,9 @@ fn eligible_rebase_stays_case_c_and_writes_nothing() -> Result<()> {
     let predicted = f.check(1, &reviewed, None)?;
     assert_eq!(predicted["prediction"], true);
     assert_eq!(predicted["delta_equal"], Value::Null);
+    assert_eq!(predicted["case_b_eligible"], false);
+    assert_eq!(predicted["rebase_predicted_eligible"], true);
+    assert_eq!(predicted["reasons"], json!(["candidate_required"]));
 
     let head = f.rebase()?;
     // A stale index stat would make an ordinary status refresh the index.
@@ -264,6 +267,8 @@ fn eligible_rebase_stays_case_c_and_writes_nothing() -> Result<()> {
     assert!(before == f.contents()?, "a read-only check changed a file");
     assert_eq!(report["case"], "C");
     assert_eq!(report["case_b_eligible"], true);
+    assert_eq!(report["prediction"], false);
+    assert_eq!(report["rebase_predicted_eligible"], false);
     assert_eq!(report["delta_equal"], true);
     assert_eq!(report["patch_id_verbatim_equal"], true);
     assert_eq!(
@@ -360,13 +365,21 @@ fn shared_paths_always_need_review() -> Result<()> {
         "web/package.json",
         ".gitattributes",
         "skills/x/SKILL.md",
+        ".chaldea-settings.json",
+        ".chaldea/state.md",
+        ".gemini/settings.json",
+        ".clippy.toml",
     ] {
         let f = Fixture::new()?;
         let reviewed = f.review()?;
         commit(&f.repo, &[(path, "changed\n")])?;
         let report = f.check(1, &reviewed, None)?;
         assert_eq!(report["shared"], json!([path]));
-        assert_eq!(report["reasons"], json!(["shared_path_changed"]));
+        assert_eq!(
+            report["reasons"],
+            json!(["shared_path_changed", "candidate_required"])
+        );
+        assert_eq!(report["rebase_predicted_eligible"], false);
     }
     // The node's own side counts too, and a project can add paths.
     let f = Fixture::new()?;
@@ -568,12 +581,12 @@ fn hygiene_reports_without_calling_anything_deletable() -> Result<()> {
     assert_eq!(
         report["reasons"],
         json!([
-            "branch_not_in_nodes",
             "detached_head",
             "expired",
             "folder_registration_mismatch",
             "main_checkout_dirty",
             "outside_worktrees_folder",
+            "unlisted_worktree_branch",
             "unregistered_entry"
         ])
     );
@@ -610,6 +623,9 @@ fn cleanup_only_inspects() -> Result<()> {
         let report = f.cleanup(1, &f.tree, &head, &args)?;
         assert_eq!(report["reasons"], json!(["unsafe_target_dir"]));
     }
+    let (a, b) = (f.repo.to_str().unwrap(), f.home.to_str().unwrap());
+    let report = f.cleanup(1, &f.tree, &head, &["--target-dir", a, "--target-dir", b])?;
+    assert_eq!(report["reasons"], json!(["unsafe_target_dir"]));
 
     // An index flag can hide an edit from Git status.
     git(
@@ -648,5 +664,203 @@ fn cleanup_blocks_redirected_and_misplaced_worktrees() -> Result<()> {
     )?;
     let report = f.cleanup(1, &stray, &f.base, &[])?;
     assert_eq!(report["reasons"], json!(["outside_worktrees_folder"]));
+    Ok(())
+}
+
+#[test]
+fn case_a_rejects_changes_outside_the_node() -> Result<()> {
+    let f = Fixture::new()?;
+    let reviewed = commit(&f.tree, &[("docs/guide.txt", "unrelated\n")])?;
+    let report = f.check(1, &reviewed, None)?;
+    assert_eq!(report["case"], "A");
+    assert_eq!(report["outside_allowed"], json!(["docs/guide.txt"]));
+    assert_eq!(report["reasons"], json!(["outside_allowed_paths"]));
+    assert_eq!(report["next"], "reconcile_allowed_paths_before_promotion");
+
+    // An allowed shared file was already reviewed, so Case A keeps it.
+    let f = Fixture::new()?;
+    let reviewed = commit(&f.tree, &[("src/chat/Cargo.toml", "[package]\n")])?;
+    let report = f.check(0, &reviewed, None)?;
+    assert_eq!(report["shared"], json!(["src/chat/Cargo.toml"]));
+    Ok(())
+}
+
+#[test]
+fn amended_candidate_on_a_still_trunk_is_case_c() -> Result<()> {
+    let f = Fixture::new()?;
+    let reviewed = f.review()?;
+    // Identical content under a new commit is still not the reviewed head.
+    git(&f.tree, &["commit", "--amend", "-m", "reworded"])?;
+    let head = git(&f.tree, &["rev-parse", "HEAD"])?;
+    let report = f.check(1, &reviewed, Some(&head))?;
+    assert_eq!(report["case"], "C");
+    assert_eq!(report["delta_equal"], true);
+    assert_eq!(report["case_b_eligible"], false);
+    assert_eq!(
+        report["reasons"],
+        json!(["candidate_differs_from_reviewed"])
+    );
+    Ok(())
+}
+
+#[test]
+fn folder_replaced_by_a_file_or_symlink_overlaps() -> Result<()> {
+    for (mode, pattern) in [
+        ("100644", "src/chat/"),
+        ("100644", "src/chat/*.py"),
+        ("120000", "src/chat/"),
+        ("120000", "src/chat/*.py"),
+    ] {
+        let f = Fixture::new()?;
+        f.set_nodes(&[node(json!({"allowed_paths": [pattern]}))])?;
+        let reviewed = f.review()?;
+        git(&f.repo, &["rm", "-r", "src/chat"])?;
+        let blob = git(&f.repo, &["rev-parse", "HEAD:docs/guide.txt"])?;
+        let entry = format!("{mode},{blob},src/chat");
+        git(&f.repo, &["update-index", "--add", "--cacheinfo", &entry])?;
+        git(&f.repo, &["commit", "-m", "replace"])?;
+        git(&f.repo, &["reset", "--hard"])?;
+        let report = f.check(1, &reviewed, None)?;
+        assert!(
+            list(&report["overlap"]).contains(&"src/chat"),
+            "{mode} {pattern}: {report}"
+        );
+    }
+    // No deleted child gives it away when the folder does not exist yet.
+    let f = Fixture::new()?;
+    let mut file: Value = serde_json::from_slice(&fs::read(&f.nodes)?)?;
+    file["nodes"][0]["contract_paths"] = json!(["src/later/"]);
+    file["shared_paths"] = json!(["db/schema/"]);
+    fs::write(&f.nodes, file.to_string())?;
+    let reviewed = f.review()?;
+    commit(&f.repo, &[("src/later", "file\n"), ("db/schema", "file\n")])?;
+    let report = f.check(1, &reviewed, None)?;
+    assert_eq!(report["overlap"], json!(["src/later"]));
+    assert_eq!(report["shared"], json!(["db/schema"]));
+    Ok(())
+}
+
+#[test]
+fn nested_worktrees_are_misplaced() -> Result<()> {
+    for inside_repo in [true, false] {
+        let f = Fixture::new()?;
+        fs::create_dir_all(f.repo.join(".git/info"))?;
+        fs::write(f.repo.join(".git/info/exclude"), "worktrees/\n")?;
+        let outer = if inside_repo { &f.repo } else { &f.tree };
+        let nested = outer.join("worktrees").join("nested");
+        let path = nested.to_str().unwrap();
+        git(&f.repo, &["worktree", "add", "-b", "feat/nested", path])?;
+        f.set_nodes(&[
+            node(json!({})),
+            node(json!({"id": "N2", "branch": "feat/nested", "allowed_paths": ["docs/"]})),
+        ])?;
+        let report = f.hygiene(1, &[])?;
+        assert_eq!(report["reasons"], json!(["outside_worktrees_folder"]));
+        let report = f.cleanup(1, &nested, &f.base, &[])?;
+        assert_eq!(report["reasons"], json!(["outside_worktrees_folder"]));
+        // Removing the outer worktree would take the nested one with it.
+        f.cleanup(if inside_repo { 3 } else { 1 }, &f.tree, &f.base, &[])?;
+    }
+    Ok(())
+}
+
+#[test]
+fn cleanup_makes_its_trunk_explicit() -> Result<()> {
+    let f = Fixture::new()?;
+    let head = f.review()?;
+    let missing = "confirm_trunk_branch_without_remote_head";
+    let report = f.cleanup(1, &f.tree, &head, &[])?;
+    assert_eq!(report["trunk_branch"], "refs/heads/main");
+    assert!(list(&report["manual"]).contains(&missing));
+
+    // Another checked-out branch holds the head although main does not.
+    git(&f.repo, &["switch", "-c", "feat/other"])?;
+    git(&f.repo, &["merge", "--ff-only", BRANCH])?;
+    let report = f.cleanup(3, &f.tree, &head, &[])?;
+    assert_eq!(report["trunk_branch"], "refs/heads/feat/other");
+    assert!(list(&report["manual"]).contains(&missing));
+    let report = f.cleanup(1, &f.tree, &head, &["--trunk", "main"])?;
+    assert_eq!(report["reasons"], json!(["head_not_in_trunk"]));
+    assert!(!list(&report["manual"]).contains(&missing));
+    let line = Command::new(env!("CARGO_BIN_EXE_chaldea-runtime"))
+        .args(["trunk", "cleanup", "--trunk", "main", "--head", &head])
+        .arg("--repo")
+        .arg(&f.repo)
+        .arg("--worktree")
+        .arg(&f.tree)
+        .output()?;
+    assert!(String::from_utf8(line.stdout)?.contains("trunk_branch=refs/heads/main"));
+
+    // Every branch contains itself.
+    f.cleanup(2, &f.tree, &head, &["--trunk", BRANCH])?;
+    let copy = format!("refs/remotes/origin/{BRANCH}");
+    git(&f.repo, &["update-ref", &copy, &head])?;
+    f.cleanup(2, &f.tree, &head, &["--trunk", &copy])?;
+    f.cleanup(2, &f.tree, &head, &["--trunk", "missing"])?;
+    f.cleanup(2, &f.tree, &head, &["--trunk=--all"])?;
+
+    // The remote default overrides the guess but not an explicit choice.
+    git(&f.repo, &["update-ref", "refs/remotes/origin/main", "main"])?;
+    let remote_head = "refs/remotes/origin/HEAD";
+    git(
+        &f.repo,
+        &["symbolic-ref", remote_head, "refs/remotes/origin/main"],
+    )?;
+    f.cleanup(2, &f.tree, &head, &[])?;
+    let report = f.cleanup(3, &f.tree, &head, &["--trunk", "feat/other"])?;
+    assert!(list(&report["manual"]).contains(&"confirm_trunk_differs_from_remote_default"));
+    git(&f.repo, &["switch", "main"])?;
+    git(&f.repo, &["merge", "--ff-only", BRANCH])?;
+    let report = f.cleanup(3, &f.tree, &head, &[])?;
+    assert!(!list(&report["manual"]).contains(&missing));
+    Ok(())
+}
+
+#[test]
+fn hygiene_separates_local_branches_from_worktrees() -> Result<()> {
+    let f = Fixture::new()?;
+    git(&f.repo, &["branch", "old/merged"])?;
+    commit(&f.tree, &[("src/chat/b.py", "new\n")])?;
+    git(&f.repo, &["branch", "old/open", BRANCH])?;
+    let report = f.hygiene(0, &[])?;
+    assert_eq!(
+        report["unlisted_local_branches"],
+        json!([{"branch": "refs/heads/old/merged", "merged": true},
+            {"branch": "refs/heads/old/open", "merged": false}])
+    );
+    let path = f.home.join("worktrees").join("old");
+    git(
+        &f.repo,
+        &["worktree", "add", path.to_str().unwrap(), "old/open"],
+    )?;
+    let report = f.hygiene(1, &[])?;
+    assert_eq!(report["reasons"], json!(["unlisted_worktree_branch"]));
+
+    // A remote trunk does not make the local trunk checkout an unknown branch.
+    let f = Fixture::new()?;
+    git(&f.repo, &["update-ref", "refs/remotes/origin/main", "main"])?;
+    let mut file: Value = serde_json::from_slice(&fs::read(&f.nodes)?)?;
+    file["trunk"] = json!("refs/remotes/origin/main");
+    fs::write(&f.nodes, file.to_string())?;
+    f.hygiene(0, &[])?;
+    Ok(())
+}
+
+#[test]
+fn forced_color_does_not_fake_equal_patches() -> Result<()> {
+    let f = Fixture::new()?;
+    git(&f.repo, &["config", "color.ui", "always"])?;
+    let reviewed = f.review()?;
+    commit(&f.repo, &[("docs/guide.txt", "updated\n")])?;
+    let head = f.rebase()?;
+    let report = f.check(1, &reviewed, Some(&head))?;
+    assert_eq!(report["patch_id_verbatim_equal"], true);
+    assert_eq!(report["case_b_eligible"], true);
+    write(&f.tree, "src/chat/b.py", "different\n")?;
+    git(&f.tree, &["commit", "-a", "--amend", "--no-edit"])?;
+    let head = git(&f.tree, &["rev-parse", "HEAD"])?;
+    let report = f.check(1, &reviewed, Some(&head))?;
+    assert_eq!(report["patch_id_verbatim_equal"], false);
+    assert_eq!(report["delta_equal"], false);
     Ok(())
 }

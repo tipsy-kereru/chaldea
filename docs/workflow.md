@@ -344,7 +344,7 @@ Run one implementation worker by default and at most three on nodes that pass `t
 trunk hygiene --repo ABS --nodes FILE [--sizes] [--json]
 trunk overlap --nodes FILE [--json]
 trunk check   --repo ABS --nodes FILE --node ID --base B --reviewed R [--candidate H] [--json]
-trunk cleanup --repo ABS --worktree ABS --head SHA [--target-dir ABS]... [--json]
+trunk cleanup --repo ABS --worktree ABS --head SHA [--trunk BRANCH] [--target-dir ABS]... [--json]
 ```
 
 | Exit | Meaning |
@@ -379,19 +379,22 @@ The coordinator keeps one JSON file at an absolute path outside every checkout, 
 
 | Case | Condition | Next step |
 |---|---|---|
-| A, exit 0 | `T` equals `B` and the candidate, if given, is `R` | Keep the PASS and apply the remaining gates to `R` |
+| A, exit 0 | `T` equals `B`, the candidate, if given, is `R`, and every change is inside `allowed_paths` | Keep the PASS and apply the remaining gates to `R` |
+| A, exit 1 | As above, but `outside_allowed` is not empty | Correct the scope or the node file with approval before promotion |
 | C, exit 1 | Trunk moved, or the candidate differs from `R` | Revalidate and review again; the round count continues |
 | BLOCKED, exit 2 | Identity, cleanliness or ancestry cannot be established | Fix the cause; do not promote |
 
-Case A does not re-judge scope: `outside_allowed` and `shared` are listed for the coordinator. Without `--candidate`, the result predicts what a rebase would face.
+Case A lists `shared` paths but does not reject them, because the review already covered them. A candidate that differs from `R` while trunk stands still was edited, not rebased: C with `candidate_differs_from_reviewed`.
 
-**Case B is planned, not active.** It would let an opted-in node keep its review after a non-overlapping rebase, with every required check repeated on `H`. The tool already tests its conditions: ancestry and clean trees; node changes inside `allowed_paths`; no trunk change touching `allowed_paths` or `contract_paths`; no shared path on either side; `H` on `T` without merge commits; identical `git diff --raw --no-renames --no-abbrev` output for `B..R` and `T..H`; opt-in with no security review needed. Even when all hold it returns C with `case_b_eligible: true` and `carry_disabled_pending_phase2_proof`. Activation needs a Lean proof first. Always pass the original `B` and `R`, never the previous candidate. `patch_id_verbatim_equal` is reference output only.
+Without `--candidate` a moved trunk gives a prediction: `prediction: true`, reason `candidate_required`, and `rebase_predicted_eligible` for the conditions that can be known before a rebase. `case_b_eligible` stays false until a candidate has passed every condition.
+
+**Case B is planned, not active.** It would let an opted-in node keep its review after a non-overlapping rebase, with every required check repeated on `H`. The tool already tests its conditions: ancestry and clean trees; node changes inside `allowed_paths`; no trunk change touching `allowed_paths` or `contract_paths`; no shared path on either side; `H` on `T` without merge commits; identical `git diff --raw --no-renames --no-abbrev` output for `B..R` and `T..H`; opt-in with no security review needed. Even when all hold for a supplied candidate it returns C with `case_b_eligible: true` and `carry_disabled_pending_phase2_proof`. Activation needs a Lean proof first. Always pass the original `B` and `R`, never the previous candidate. `patch_id_verbatim_equal` is reference output only.
 
 ### What the other checks cannot tell
 
 - `overlap` compares the folders before the first wildcard, ignoring case. `src/*.rs` and `src/*.ts` count as overlapping; narrow the paths.
-- `hygiene` flags expired or unlisted local branches, detached worktrees, worktrees not directly inside a `worktrees` folder, folders and registrations that disagree, and uncommitted changes in the main checkout. `merged_or_unstarted` means only that a branch has no unique commit; it may hold unsaved work.
-- `cleanup` takes the main checkout's branch as trunk and blocks if the remote default differs. It lists ignored files such as `.env`, files hidden from Git status and build output outside the worktree. A squash merge reports `head_not_in_trunk`; settle it with the PR record.
+- `hygiene` flags expired node branches, unlisted branches checked out in a worktree, detached worktrees, worktrees not directly inside a `worktrees` folder or nested with another checkout, folders and registrations that disagree, and uncommitted changes in the main checkout. Other unlisted local branches appear in `unlisted_local_branches` with their merge state and never fail the check. `merged_or_unstarted` means only that a branch has no unique commit; it may hold unsaved work.
+- `cleanup` uses `--trunk`, or else the main checkout's branch, and prints it. Without `--trunk` it blocks if `origin/HEAD` names another branch and asks for manual confirmation if `origin/HEAD` is missing. An explicit trunk that differs from `origin/HEAD` also needs confirmation. The branch under cleanup can never be its own trunk. A worktree inside or around another checkout fails. It lists ignored files such as `.env`, files hidden from Git status and build output outside the worktree. A squash merge reports `head_not_in_trunk`; settle it with the PR record.
 - Undeclared semantic dependencies stay invisible to every check.
 
 If the engine is missing or older, treat a moved trunk as Case C and apply the cleanup gates by hand.
