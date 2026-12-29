@@ -27,7 +27,7 @@ Preserve project authority and DoD. Portable installation requires checks before
 - Current issue/milestone: `<ID>`; goal: `<observable result>`.
 - Absolute project path: `<path>`; base branch/SHA: `<base>`.
 - Allowed changes: `<paths>`; excluded: `<paths/external repositories>`.
-- Trunk: `<main>`; branch lifetime: target `4h`, limit `24h`, then split or record an exception; integration: `<PR/merge queue where CI or protection is required, else local ff-only>`; node file outside checkouts: `<path>`; review carry-over: `off` (not active). Checks: [`chaldea-runtime trunk`](../docs/workflow.md#trunk-based-integration).
+- Trunk: `<main>`; branch lifetime: target `4h`, limit `24h`, then split or record an exception; integration: `<PR/merge queue where CI or protection is required, else local ff-only>`; node file outside checkouts: `<path>`; review carry-over: `off` by default; opt in per node with `carry_review: true` only if the DoD would catch semantic conflicts. Checks: [`chaldea-runtime trunk`](../docs/workflow.md#trunk-based-integration).
 - Trust stage: `1`; commit authority: `<scope>`; push/PR authority: `<scope>`; merge authority: `<scope or none>`.
 - Execution order: `<prerequisite contract → core implementation → integration → verification → documentation>`.
 - Question channel: `<user-designated tool>`; in a Spokenly environment, use `ask_user_dictation` for questions.
@@ -74,7 +74,7 @@ Preserve project authority and DoD. Portable installation requires checks before
 | G4 | `<feature E2E/reproduction command>` | `<root>` | Expected state/screen/result | `<artifact>` |
 | G5 | `git diff --check` | `<root>` | Exit 0 | `<log>` |
 
-For nonapplicable checks, record the reason and alternative during selection. Do not reclassify a failed check as N/A after execution. Completion requires all mandatory gates and final review PASS for the same revision.
+For nonapplicable checks, record the reason and alternative during selection. Do not reclassify a failed check as N/A after execution. Completion requires all mandatory gates and final review PASS for the same revision, or a valid [Case B](../docs/workflow.md#promotion-cases) carry.
 
 Real examples for a documentation/installer project: `bash -n install.sh`, `cargo run --locked -p chaldea-verify`, `cargo test --workspace --locked`, `git diff --check`. Use these only where the files actually exist. Check new-artifact relative links; distinguish immutable seeded links resolved against their original source paths.
 

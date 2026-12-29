@@ -1,6 +1,6 @@
 //! Exercise the read-only trunk checks against disposable repositories.
 use anyhow::{ensure, Context, Result};
-use chaldea_runtime::disk_gate::git_command;
+use chaldea_runtime::disk_gate::{git_command, snapshot_worktree, tree_id};
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -246,7 +246,7 @@ fn unchanged_trunk_is_case_a() -> Result<()> {
 }
 
 #[test]
-fn eligible_rebase_stays_case_c_and_writes_nothing() -> Result<()> {
+fn eligible_rebase_is_case_b_and_writes_nothing() -> Result<()> {
     let f = Fixture::new()?;
     let reviewed = f.review()?;
     commit(&f.repo, &[("docs/guide.txt", "updated\n")])?;
@@ -262,19 +262,17 @@ fn eligible_rebase_stays_case_c_and_writes_nothing() -> Result<()> {
     let same = fs::read(f.tree.join("src/chat/a.py"))?;
     fs::write(f.tree.join("src/chat/a.py"), same)?;
     let before = f.contents()?;
-    let report = f.check(1, &reviewed, Some(&head))?;
+    let report = f.check(3, &reviewed, Some(&head))?;
     f.hygiene(0, &["--sizes"])?;
     assert!(before == f.contents()?, "a read-only check changed a file");
-    assert_eq!(report["case"], "C");
+    assert_eq!(report["case"], "B");
+    assert_eq!(report["next"], "rerun_required_dod");
     assert_eq!(report["case_b_eligible"], true);
     assert_eq!(report["prediction"], false);
     assert_eq!(report["rebase_predicted_eligible"], false);
     assert_eq!(report["delta_equal"], true);
     assert_eq!(report["patch_id_verbatim_equal"], true);
-    assert_eq!(
-        report["reasons"],
-        json!(["carry_disabled_pending_phase2_proof"])
-    );
+    assert_eq!(report["reasons"], json!([]));
 
     // The branch must point to the revision under judgment.
     f.check(2, &reviewed, None)?;
@@ -284,11 +282,16 @@ fn eligible_rebase_stays_case_c_and_writes_nothing() -> Result<()> {
         json!({"security_review": null}),
     ] {
         f.set_nodes(&[node(extra)])?;
-        assert_eq!(
-            f.check(1, &reviewed, Some(&head))?["case_b_eligible"],
-            false
-        );
+        let report = f.check(1, &reviewed, Some(&head))?;
+        assert_eq!(report["case"], "C");
+        assert_eq!(report["case_b_eligible"], false);
     }
+    // Leaving the opt-in out is the same as declining it.
+    let mut silent = node(json!({}));
+    silent.as_object_mut().unwrap().remove("carry_review");
+    f.set_nodes(&[silent])?;
+    let report = f.check(1, &reviewed, Some(&head))?;
+    assert_eq!(report["reasons"], json!(["carry_review_not_enabled"]));
     Ok(())
 }
 
@@ -418,8 +421,8 @@ fn repeated_rebases_compare_with_the_reviewed_pair() -> Result<()> {
     for text in ["one\n", "two\n"] {
         commit(&f.repo, &[("docs/guide.txt", text)])?;
         head = f.rebase()?;
-        let report = f.check(1, &reviewed, Some(&head))?;
-        assert_eq!(report["case_b_eligible"], true);
+        let report = f.check(3, &reviewed, Some(&head))?;
+        assert_eq!(report["case"], "B");
         assert_eq!(report["base"], f.base);
     }
     // A change slipped into one rebase stays visible after the next clean one.
@@ -500,6 +503,8 @@ fn node_file_must_be_external_and_valid() -> Result<()> {
     for bad in [
         json!({"id": "OTHER"}),
         json!({"branch": "--all"}),
+        json!({"branch": "main"}),
+        json!({"branch": "refs/heads/main"}),
         json!({"allowed_paths": ["../up"]}),
         json!({"allowed_paths": []}),
         json!({"expires": "tomorrow"}),
@@ -741,6 +746,137 @@ fn folder_replaced_by_a_file_or_symlink_overlaps() -> Result<()> {
 }
 
 #[test]
+fn wildcard_folder_replaced_by_a_file_or_symlink_needs_review() -> Result<()> {
+    for mode in ["100644", "120000"] {
+        for pattern in ["lib/*/x.py", "lib/**/x.py"] {
+            for field in ["contract_paths", "shared_paths"] {
+                let f = Fixture::new()?;
+                let mut file: Value = serde_json::from_slice(&fs::read(&f.nodes)?)?;
+                let owner = match field {
+                    "shared_paths" => &mut file,
+                    _ => &mut file["nodes"][0],
+                };
+                owner[field] = json!([pattern]);
+                fs::write(&f.nodes, file.to_string())?;
+                let reviewed = f.review()?;
+                let blob = git(&f.repo, &["rev-parse", "HEAD:docs/guide.txt"])?;
+                let entry = format!("{mode},{blob},lib/foo");
+                git(&f.repo, &["update-index", "--add", "--cacheinfo", &entry])?;
+                git(&f.repo, &["commit", "-m", "occupy"])?;
+                git(&f.repo, &["reset", "--hard"])?;
+                let head = f.rebase()?;
+                let report = f.check(1, &reviewed, Some(&head))?;
+                assert_eq!(report["case"], "C");
+                let (list, reason) = match field {
+                    "shared_paths" => ("shared", "shared_path_changed"),
+                    _ => ("overlap", "trunk_overlaps_node"),
+                };
+                assert_eq!(report[list], json!(["lib/foo"]), "{mode} {pattern}");
+                assert_eq!(report["reasons"], json!([reason]));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Uncommitted work as an engine run leaves it at PASS: edited, added, deleted and ignored.
+fn dirty_pass(f: &Fixture) -> Result<String> {
+    write(&f.tree, "src/chat/a.py", "if x:\n    three()\n")?;
+    write(&f.tree, "src/chat/new/b.py", "new\n")?;
+    write(&f.tree, "src/chat/staged.py", "staged\n")?;
+    git(&f.tree, &["add", "src/chat/staged.py"])?;
+    write(&f.tree, "src/chat/staged.py", "staged, then edited\n")?;
+    fs::remove_file(f.tree.join("src/api/types.rs"))?;
+    write(&f.tree, ".env", "TOKEN=example\n")?;
+    f.set_nodes(&[node(
+        json!({"allowed_paths": ["src/"], "contract_paths": []}),
+    )])?;
+    let before = f.contents()?;
+    let tree = tree_id(&f.tree, &snapshot_worktree(&f.tree)?)?;
+    assert!(before == f.contents()?, "computing the tree changed a file");
+    Ok(tree)
+}
+
+fn check_tree(f: &Fixture, code: i32, reviewed: &str, tree: &str) -> Result<Value> {
+    let (repo, nodes) = (f.repo.to_str().unwrap(), f.nodes.to_str().unwrap());
+    f.run(
+        code,
+        &[
+            "check",
+            "--repo",
+            repo,
+            "--nodes",
+            nodes,
+            "--node",
+            "N1",
+            "--base",
+            &f.base,
+            "--reviewed",
+            reviewed,
+            "--pass-tree",
+            tree,
+        ],
+    )
+}
+
+#[test]
+fn committing_passed_content_unchanged_keeps_its_tree() -> Result<()> {
+    let f = Fixture::new()?;
+    let tree = dirty_pass(&f)?;
+    let head = commit(&f.tree, &[])?;
+    assert_eq!(git(&f.tree, &["rev-parse", "HEAD^{tree}"])?, tree);
+    let report = check_tree(&f, 0, &head, &tree)?;
+    assert_eq!(report["case"], "A");
+    assert_eq!(report["pass_tree_equal"], true);
+    assert_eq!(f.check(0, &head, None)?["pass_tree_equal"], Value::Null);
+    for bad in ["HEAD", &tree[..12], "--all"] {
+        let flag = format!("--pass-tree={bad}");
+        let (repo, nodes) = (f.repo.to_str().unwrap(), f.nodes.to_str().unwrap());
+        let mut args = vec!["check", "--repo", repo, "--nodes", nodes, "--node", "N1"];
+        args.extend(["--base", &f.base, "--reviewed", &head, &flag]);
+        assert_eq!(f.run(2, &args)?["case"], "BLOCKED");
+    }
+
+    // A clean checkout already has the tree of its commit.
+    assert_eq!(tree_id(&f.tree, &snapshot_worktree(&f.tree)?)?, tree);
+    Ok(())
+}
+
+#[test]
+fn any_difference_between_pass_and_commit_is_blocked() -> Result<()> {
+    type Change = fn(&Fixture) -> Result<()>;
+    let changes: [(&str, Change); 5] = [
+        ("one byte", |f| {
+            write(&f.tree, "src/chat/a.py", "if x:\n    three( )\n")
+        }),
+        ("mode", |f| {
+            git(&f.tree, &["config", "core.fileMode", "false"])?;
+            git(&f.tree, &["add", "-A"])?;
+            git(&f.tree, &["update-index", "--chmod=+x", "src/chat/a.py"])?;
+            Ok(())
+        }),
+        ("new file", |f| write(&f.tree, "src/chat/late.py", "")),
+        ("lost file", |f| {
+            Ok(fs::remove_file(f.tree.join("src/chat/new/b.py"))?)
+        }),
+        ("ignored file added", |f| {
+            git(&f.tree, &["add", "-f", ".env"]).map(drop)
+        }),
+    ];
+    for (name, change) in changes {
+        let f = Fixture::new()?;
+        let tree = dirty_pass(&f)?;
+        change(&f)?;
+        let head = commit(&f.tree, &[])?;
+        let report = check_tree(&f, 2, &head, &tree)?;
+        assert_eq!(report["case"], "BLOCKED", "{name}");
+        let reason = list(&report["reasons"])[0];
+        assert!(reason.starts_with("pass_tree_mismatch"), "{name}: {reason}");
+    }
+    Ok(())
+}
+
+#[test]
 fn nested_worktrees_are_misplaced() -> Result<()> {
     for inside_repo in [true, false] {
         let f = Fixture::new()?;
@@ -853,9 +989,8 @@ fn forced_color_does_not_fake_equal_patches() -> Result<()> {
     let reviewed = f.review()?;
     commit(&f.repo, &[("docs/guide.txt", "updated\n")])?;
     let head = f.rebase()?;
-    let report = f.check(1, &reviewed, Some(&head))?;
+    let report = f.check(3, &reviewed, Some(&head))?;
     assert_eq!(report["patch_id_verbatim_equal"], true);
-    assert_eq!(report["case_b_eligible"], true);
     write(&f.tree, "src/chat/b.py", "different\n")?;
     git(&f.tree, &["commit", "-a", "--amend", "--no-edit"])?;
     let head = git(&f.tree, &["rev-parse", "HEAD"])?;

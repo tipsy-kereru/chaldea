@@ -58,6 +58,33 @@ fn replacement_directory_hashes_children_but_not_the_deleted_file() -> Result<()
 }
 
 #[test]
+fn tree_follows_the_snapshot_and_never_a_stale_one() -> Result<()> {
+    let dir = fixture();
+    let root = dir.path();
+    let before = snapshot_worktree(root)?;
+    let clean = tree_id(root, &before)?;
+    // Same size and timestamp as the committed file: only a content read tells them apart.
+    let path = root.join("secret");
+    let modified = fs::metadata(&path)?.modified()?;
+    fs::write(&path, "PRIVATE\n")?;
+    File::options()
+        .write(true)
+        .open(&path)?
+        .set_modified(modified)?;
+    let index = root.join(".git/index");
+    File::options()
+        .write(true)
+        .open(&index)?
+        .set_modified(modified)?;
+    let bytes = fs::read(&index)?;
+    let edited = snapshot_worktree(root)?;
+    assert_ne!(tree_id(root, &edited)?, clean);
+    assert!(tree_id(root, &before).is_err());
+    assert_eq!(fs::read(&index)?, bytes);
+    Ok(())
+}
+
+#[test]
 fn index_only_changes_and_touches_are_not_content_progress() -> Result<()> {
     let dir = fixture();
     let root = dir.path();

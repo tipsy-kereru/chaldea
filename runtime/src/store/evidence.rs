@@ -6,6 +6,7 @@ use crate::{
     verification::{digest, Contract, Counts},
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 fn hash(value: impl Serialize) -> Result<String> {
     Ok(digest(&serde_json::to_vec(&value)?))
@@ -278,7 +279,43 @@ pub(super) fn managed_revision(
         .optional()?)
 }
 
+// `pass_rev` hashes uncommitted content under the old HEAD, so a commit cannot reproduce it.
+// The tree can be compared after the commit. Databases without this table stay valid.
+pub(super) fn record_pass_tree(
+    conn: &Connection,
+    id: &str,
+    tid: i64,
+    rev: &str,
+    tree: &str,
+) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS pass_trees(
+            run_id TEXT NOT NULL, task_id INTEGER NOT NULL, revision TEXT NOT NULL, tree_id TEXT NOT NULL,
+            PRIMARY KEY(run_id,task_id),
+            FOREIGN KEY(run_id,task_id) REFERENCES tasks(run_id,task_id) ON DELETE CASCADE)",
+    )?;
+    conn.execute(
+        "INSERT OR REPLACE INTO pass_trees(run_id,task_id,revision,tree_id) VALUES(?,?,?,?)",
+        (id, tid, rev, tree),
+    )?;
+    Ok(())
+}
+
 impl StateStore {
+    /// Trees of the PASSes that still stand; a task passed by an older engine has none.
+    pub(crate) fn pass_trees(&self, id: &str) -> Result<BTreeMap<i64, String>> {
+        let conn = self.connect()?;
+        if !has_table(&conn, "pass_trees")? {
+            return Ok(BTreeMap::new());
+        }
+        let mut stmt = conn.prepare(
+            "SELECT p.task_id,p.tree_id FROM pass_trees p JOIN tasks t USING(run_id,task_id)
+             WHERE p.run_id=? AND p.revision=t.pass_rev",
+        )?;
+        let rows = stmt.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub(crate) fn pending_pass<'a>(
         &self,
         tasks: &'a [TaskRecord],

@@ -40,7 +40,7 @@ For an MVP, choose the smallest approved user outcome with yes/no checks. Implem
 
 ## Rules agents most often break
 
-1. **Same-revision evidence.** A PASS, test run or CI result applies only to the revision it ran on. A new head makes earlier evidence stale. Keep branches short (target 4h, limit 24h) and judge a moved trunk with [`trunk check`](workflow.md#trunk-based-integration).
+1. **Same-revision evidence.** A PASS, test run or CI result applies only to the revision it ran on. A new head makes earlier evidence stale. Keep branches short (target 4h, limit 24h) and judge a moved trunk with [`trunk check`](workflow.md#trunk-based-integration). Only its [Case B](workflow.md#promotion-cases) carries a review to a rebased head, and never the checks.
 2. **Authority.** No unapproved commit, push, PR, merge, install, hook or MCP change. [D022](install.md#6-lean-toolchain) pre-approves only the specified elan/Lean procedure, never on read-only requests.
 3. **Reviewers are read-only.** No fixes, no test edits, no memory writes.
 4. **Three rounds, including the first verdict.** New commits, triage and leaf calls never reset the count; escalate after the third.

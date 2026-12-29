@@ -299,10 +299,12 @@ pub fn observe_run_snapshot(
             "model": a.model, "pid": a.pid, "session_id": a.session_id, "started_at": a.started_at,
         })
     });
+    let trees = store.pass_trees(run_id)?;
     snapshot["tasks"] = tasks.into_iter().map(|t| json!({
         "task_id": t.task_id, "title": t.title, "status": t.status, "review_round": t.review_round,
         "consecutive_failures": t.consecutive_failures,
         "reported_rev": t.reported_rev, "verified_rev": t.verified_rev, "pass_rev": t.pass_rev,
+        "pass_tree": trees.get(&t.task_id),
     })).collect();
     snapshot["open_decisions"] = summary["open_decisions"].take();
     snapshot["held_actions"] = held

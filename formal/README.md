@@ -10,9 +10,14 @@ Proved for every reachable state or transition (no `sorry`; only the standard ax
 
 | Theorem | Invariant |
 |---|---|
-| `completion_sound` | Completion happens only through the coordinator, at `completionDecision`, when the final PASS, every required check, two fresh disk observations and the recorded worker report all name the same revision (three-party evidence). |
+| `completion_sound` | Completion happens only through the coordinator, at `completionDecision`, when every required check, two fresh disk observations and the recorded worker report name the same revision and the final PASS covers it, directly or through a valid carry (three-party evidence). |
 | `only_worker_reports` | Only the worker records a worker report; another role can at most clear it with a new milestone. |
-| `merge_sound` | A merge happens only through the coordinator, with separately granted authority, on the revision that holds the final PASS and every required check. |
+| `merge_sound` | A merge happens only through the coordinator, with separately granted authority, on a revision that holds every required check and that the reviewer passed directly or that was validly carried from the passed revision. |
+| `carry_sound`, `pass_only_from_reviewer` | A review is carried only from the revision the reviewer passed, with no overlap, an identical delta, opt-in and no security review needed. |
+| `carry_needs_checks`, `no_checks_no_merge` | After a carry nothing merges until the coordinator records passing checks, which need two fresh observations of the candidate. |
+| `carry_preserves_round` | A carry neither uses nor resets a review round. |
+| `carry_from_origin` | However often a node is rebased, the carry starts from the reviewed revision. Naming the previous candidate drops the PASS. |
+| `conflict_never_carries` | An overlap or a changed delta leaves no PASS. |
 | `round_cap` | The review round never exceeds three. |
 | `round_resets_only_with_new_milestone` | The round decreases only when a new milestone identity starts. |
 | `authority_only_from_human`, `no_grant_no_merge` | Only the user grants merge authority; without a user grant anywhere in the trace nothing merges. |
@@ -24,7 +29,7 @@ Proved for every reachable state or transition (no `sorry`; only the standard ax
 | `escalation_reopens`, `capped_delivery_escalates` | Decisions F1 and F2 below. |
 | `process_idem` ([`Trace.lean`](ChaldeaFormal/Trace.lean)) | Redelivery of the same delivery ID is inert (deduplication by ID, not subject). |
 
-Non-vacuity: `example`s in `Run.lean` show that the happy path completes and does not complete without the worker report, that a granted merge merges the PASS revision, that three non-PASS verdicts escalate, and that one observation after REQUEST CHANGES does not reach revalidation. Each of twelve mutants, one rule broken per build, made at least one proof fail; a thirteenth, counting failures without their signature, passes the proofs but fails the `different-check-failures` fixture. The mutation runs are recorded in [VERIFICATION](../docs/VERIFICATION.md#2026-12-09--d022-lean-model-of-chalrun-proposal).
+Non-vacuity: `example`s in `Run.lean` show that the happy path completes and does not complete without the worker report, that a granted merge merges the PASS revision, that three non-PASS verdicts escalate, and that one observation after REQUEST CHANGES does not reach revalidation. Each of twelve mutants, one rule broken per build, made at least one proof fail; a thirteenth, counting failures without their signature, passes the proofs but fails the `different-check-failures` fixture. Five more mutants of the carry rule (no disjointness, no delta check, any origin, old checks kept, round reset) each broke at least one theorem. The first mutation runs are recorded in [VERIFICATION](../docs/VERIFICATION.md#2026-12-09--d022-lean-model-of-chalrun-proposal).
 
 ## Deviations from the diagram and findings
 
@@ -41,7 +46,7 @@ Formalizing forced six decisions that the prose and diagram did not state. The o
 
 `chaldea-trace` replays each fixture in [`fixtures/`](fixtures) from the initial state and reports the first divergence: a new coordinator action (`dodReady`, `checks`, `deliver`, `merge`, `confirmComplete`, `queue`) that the model rejects, or a claimed phase the model contradicts. The report gives the 0-based position in `messages` and the delivery ID. The expected answers live separately in [`expected.json`](expected.json) and were written from the specification, not from checker output.
 
-The 20 fixtures cover these ROADMAP cases:
+The 24 fixtures cover these ROADMAP cases:
 - **Stage 2:** direct PASS; REQUEST CHANGES then repair and PASS; escalation after three non-converging rounds; delayed save; duplicate delivery; missing `worker_done`.
 - **Stage 3:** merge without approval.
 - **Stage 4:** redelivery of an earlier-round message; required-test failure.
@@ -57,13 +62,15 @@ They also cover:
 - a coordinator sending the worker report itself;
 - a post-PASS change at round three;
 - different check failures in a row;
-- a new scope after escalation.
+- a new scope after escalation;
+- a review carried over two rebases and merged after its checks;
+- a carried candidate merged without checks, after an overlap, or from the previous candidate.
 
 Stage-4 stale memory, scope confusion and duplicate Slack delivery are not modeled.
 
 Fixture fields:
 - top level: `description`, `messages`
-- per message: `id` (delivery ID); `from` (`coordinator`, `worker`, `reviewer` or `human`); `ev` with its arguments (`rev`, `failure`, `round`, `verdict`, `more`); an optional `claim` (the phase the coordinator reported)
+- per message: `id` (delivery ID); `from` (`coordinator`, `worker`, `reviewer` or `human`); `ev` with its arguments (`rev`, `failure`, `round`, `verdict`, `more`; for `carry` also `origin`, `disjoint`, `sameDelta`, `optIn`, `securityFree`); an optional `claim` (the phase the coordinator reported)
 - `checks` must carry `failure` explicitly: `null` when every required check passed, otherwise a failure signature number. A missing `failure` is an error, so a lossy log conversion cannot turn a failure into a pass.
 
 Unknown keys are rejected. The fixtures are hand-written. Converting a real Orca or harness log into this format is the next step and is not done.
@@ -82,7 +89,7 @@ lake build                                                             # checks 
 
 ## Unattended runtime model (`Runtime.lean`, D032)
 
-[`ChaldeaFormal/Runtime.lean`](ChaldeaFormal/Runtime.lean) models the optional single-host unattended run manager (Issue #9) alongside `Run.lean` without changing the pinned `chal:run` phase diagram or its 20 fixtures. Proved invariants (no `sorry`, standard axioms only):
+[`ChaldeaFormal/Runtime.lean`](ChaldeaFormal/Runtime.lean) models the optional single-host unattended run manager (Issue #9) alongside `Run.lean` without changing the pinned `chal:run` phase diagram or its fixtures. Proved invariants (no `sorry`, standard axioms only):
 
 | Theorem | Invariant |
 |---|---|
@@ -110,6 +117,7 @@ lake build                                                             # checks 
 ## Limits
 
 - Revision identity (head SHA plus dirty hash) is a number, and the required checks include required CI as one result.
+- Whether trunk overlaps a node and whether two deltas are equal are inputs to a carry. `trunk check` establishes them; Rust tests cover that, not these proofs.
 - One coordinator and one task at a time. The task DAG, worker concurrency, Slack, memory and installation are not modeled. Three-party evidence is the worker report, the coordinator's disk observations and checks, and the reviewer verdict, each reduced to the revision it names.
 - The checker sees only what the log records. A save the coordinator never observed leaves no event, so the model cannot detect it; `delayed-save` covers a save that was observed and then ignored.
 - Re-review of an unchanged revision is allowed after two fresh observations, as needed when a finding is rebutted as a false positive in `review-triage`. The model does not check that a requested repair actually changed content.

@@ -2749,11 +2749,14 @@ fn apply_delivery(
             if task(conn, id, tid)?.status == TaskStatus::Verified {
                 evidence::require_review(conn, run, tid)?;
             }
-            conn.execute(
+            let passed = conn.execute(
                 "UPDATE tasks SET pass_rev=?1,review_round=MIN(review_round+1,?2)
                 WHERE run_id=?3 AND task_id=?4 AND status='verified' AND verified_rev=?1",
                 (rev, MAX_REVIEW_ROUNDS, id, tid),
             )?;
+            if let Some(tree) = options.pass_tree.filter(|_| passed == 1) {
+                evidence::record_pass_tree(conn, id, tid, rev, tree)?;
+            }
             attempt_outcome = Some("pass");
             exit_code = Some(exit_code.unwrap_or(0));
             fields["rev"] = rev.into();

@@ -39,7 +39,7 @@ These are coordinator state transitions. Leaves return results; they own neither
 | Complete/next | With merge authority, [promote and clean up](#trunk-promotion-and-cleanup). Record revision/report/handoff, run final session/process cleanup, update queue | Select next approved dependent node with new context; else finish cleanup and stop. |
 | Escalate | Round-3 non-convergence, content change after round-3 PASS, 3 consecutive identical required-check failures, missing env, or unsolvable blocker | Record cause/attempts/last valid identity/decision, retire unneeded sessions/processes (full sweep on terminal escalations; keep clearance/resume sessions if needed), and mark dependent work BLOCKED. After round-cap, capped-delivery or repeated-failure escalation, only the user's new scope decision continues as a new milestone at round 0 (offer, never decide). Cleared env/blockers without scope change resume the same milestone/round. |
 
-Post-gate commits are PR prep only; promote only final PASS to baseline. CONDITIONAL PASS is not final PASS. **Max 3 rounds including first verdict** (general and security review share one round). Revision changes stale evidence without resetting the round. Three consecutive identical machine failures (different failure resets count) or budget expiry escalate rather than hide failure.
+Post-gate commits are PR prep only; promote only final PASS to baseline. CONDITIONAL PASS is not final PASS. **Max 3 rounds including first verdict** (general and security review share one round). Revision changes stale evidence without resetting the round. Three consecutive identical machine failures (different failure resets count) or budget expiry escalate.
 
 **Local-only authority:** Without commit/push/PR approval, verify/review base/head/dirty hash and report local completion only, never PR/merge. Missing authority never waives mandatory PR/CI/approval/send DoD (task stays BLOCKED). Merge needs separate explicit authority and current-identity gates; low risk/PASS grants none.
 
@@ -47,7 +47,7 @@ Post-gate commits are PR prep only; promote only final PASS to baseline. CONDITI
 
 Promote one final-PASS node at a time; recheck waiting nodes after each. The read-only `chaldea-runtime trunk` ([contract](https://github.com/tipsy-kereru/chaldea/blob/v0.45.0/docs/workflow.md#trunk-based-integration)) judges but grants no authority.
 
-1. `trunk check`: exit 0 (A) → promote; 1 → C: reverify and re-review, round kept; A: fix scope first; 2 → unblock first.
+1. `trunk check`: 0 (A) → promote; 3 (B, opt-in) → rerun all mandatory DoD on `H`, recheck, promote; 1 → C: reverify and re-review, round kept; A: fix scope first; 2 → unblock first. Engine PASS: add `--pass-tree`.
 2. Required CI or protection: PR and existing merge queue. Otherwise `git merge --ff-only` in the clean trunk checkout; if refused, return to step 1.
 3. Before the next node: confirm integration, run `trunk cleanup`, settle its manual items, remove with authority through the worktree's manager (`orca worktree rm`), and confirm it left Orca, Git and disk. Report leftovers; the merge stands.
 
@@ -100,7 +100,7 @@ Workers save the following at the approved absolute report path; reviewers retur
 
 - Issue/milestone/task_id/dispatch_id/run/round, cwd, branch/base/head SHA, relevant dirty hash.
 - Change summary/file list/save completion/report time; actual `git diff --stat`. If empty after commit, say so and add `git diff <base>...HEAD --stat`.
-- Key-file mtimes: macOS `stat -f '%Sm %N' <files>`, Linux `stat -c '%y %n' <files>`, or actual supported-tool output on other systems; content hashes and observed revision.
+- Key-file mtimes: macOS `stat -f '%Sm %N' <files>`, Linux `stat -c '%y %n' <files>`, or the supported tool elsewhere; content hashes and observed revision.
 - Mandatory verification commands/cwd/exits/actual results/log paths/non-execution; Testing, Risk, How to revert, Promotions.
 - Reviewer verdict/observation time/reviewed identity or non-execution, finding disposition, residual risks/blockers/next action.
 - context_start/context_end/report paths, exact session-finalization/handoff state, and approved Slack receipt or unsent status.
@@ -115,7 +115,7 @@ Use `--outcome failed` on failure. In active Dispatch, omitted recipient routes 
 
 ## Disk gate and same revision
 
-Apply [verify](../verify/SKILL.md) independently, including file/diff checks and **two stable observations 5s apart** (mtime/hash/revision). Check every path changed/created since the node's base/dirty identity against allowed paths; exclude unchanged paths and other owners' concurrent edits. Outside scope → development or scope decision, never review. Confirm real fixes; treat post-report changes as a save race.
+Apply [verify](../verify/SKILL.md) independently with **two stable observations 5s apart** (mtime/hash/revision). Check every path changed/created since the node's base/dirty identity against allowed paths; exclude unchanged paths and other owners' concurrent edits. Outside scope → development or scope decision, never review. Confirm real fixes; treat post-report changes as a save race.
 
 ## Browser and quality checks
 

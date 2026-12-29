@@ -59,6 +59,10 @@ pub enum Trunk {
         /// Full SHA after rebasing; omit to predict before a rebase
         #[arg(long)]
         candidate: Option<String>,
+        /// Tree ID recorded when uncommitted content passed review; the reviewed commit must
+        /// contain exactly that content
+        #[arg(long)]
+        pass_tree: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -100,11 +104,19 @@ impl Trunk {
                 base,
                 reviewed,
                 candidate,
+                pass_tree,
                 json,
             } => (
                 "check",
                 *json,
-                check(repo, nodes, node, base, reviewed, candidate.as_deref()),
+                check(
+                    repo,
+                    nodes,
+                    node,
+                    [base, reviewed],
+                    candidate.as_deref(),
+                    pass_tree.as_deref(),
+                ),
             ),
             Self::Cleanup {
                 repo,
@@ -301,15 +313,22 @@ fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
 }
 
 fn git_code(root: &Path, args: &[&str]) -> Result<(Option<i32>, Vec<u8>)> {
-    // Status must not refresh the index, and local rewrites must not change history.
+    // Local rewrites must not change history.
     let output = git_at(root, args)
-        .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_NO_REPLACE_OBJECTS", "1")
         .env("GIT_GRAFT_FILE", "/dev/null")
         .stdin(Stdio::null())
         .output()
         .context("cannot run git")?;
     Ok((output.status.code(), output.stdout))
+}
+
+fn full_id(id: &str) -> Result<String> {
+    ensure!(
+        matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit()),
+        "expected a full object ID"
+    );
+    Ok(id.to_ascii_lowercase())
 }
 
 fn text(bytes: Vec<u8>) -> Result<String> {
@@ -406,16 +425,20 @@ impl Repo {
 
     /// Accept only the full ID of an existing commit, never a name or an abbreviation.
     fn commit(&self, sha: &str) -> Result<String> {
-        ensure!(
-            matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit()),
-            "expected a full commit SHA"
-        );
-        let sha = sha.to_ascii_lowercase();
+        let sha = full_id(sha)?;
         ensure!(
             self.find_ref(&sha)?.as_ref() == Some(&sha),
             "commit not found: {sha}"
         );
         Ok(sha)
+    }
+
+    fn tree_of(&self, commit: &str) -> Result<String> {
+        let object = format!("{commit}^{{tree}}");
+        text(git(
+            &self.root,
+            &["rev-parse", "--verify", "--end-of-options", &object],
+        )?)
     }
 
     fn is_ancestor(&self, old: &str, new: &str) -> Result<bool> {
@@ -488,11 +511,15 @@ impl Repo {
         if !output.status.success() {
             return None;
         }
-        // No ID for a nonempty patch means Git did not understand it, not that it is empty.
-        match id.split_whitespace().next() {
-            Some(id) => Some(id.to_owned()),
-            None => patch.is_empty().then(String::new),
-        }
+        first_id(&id, patch.is_empty())
+    }
+}
+
+/// No ID for a nonempty patch means Git did not understand it, not that it is empty.
+fn first_id(output: &str, empty_patch: bool) -> Option<String> {
+    match output.split_whitespace().next() {
+        Some(id) => Some(id.to_owned()),
+        None => empty_patch.then(String::new),
     }
 }
 
@@ -548,17 +575,24 @@ fn status(tree: &Path) -> Result<Status> {
     Ok(status)
 }
 
-/// Literal components before the first wildcard, lowercased because the same repository
-/// may be checked out on a case-insensitive filesystem.
-fn fixed_prefix(pattern: &str) -> Vec<String> {
+/// Pattern components, lowercased because the same repository may be checked out on a
+/// case-insensitive filesystem.
+fn segments(pattern: &str) -> Vec<String> {
     pattern
         .replace('\\', "/")
         .to_lowercase()
         .split('/')
         .filter(|part| !matches!(*part, "" | "."))
-        .take_while(|part| !part.contains(['*', '?', '[']))
         .map(str::to_owned)
         .collect()
+}
+
+/// Literal components before the first wildcard.
+fn fixed_prefix(pattern: &str) -> Vec<String> {
+    let mut parts = segments(pattern);
+    let fixed = parts.iter().take_while(|p| !p.contains(['*', '?', '[']));
+    parts.truncate(fixed.count());
+    parts
 }
 
 fn may_overlap(a: &str, b: &str) -> bool {
@@ -568,14 +602,27 @@ fn may_overlap(a: &str, b: &str) -> bool {
         .all(|(x, y)| x == y)
 }
 
-/// Whether a changed file falls under a pattern or replaces its folder or a parent of it.
+/// Whether a changed file falls under a pattern or sits where the pattern needs a folder.
 fn touches(path: &str, pattern: &str) -> bool {
     let path = path.to_lowercase();
-    matches_allowed(&path, &pattern.to_lowercase())
-        || fixed_prefix(pattern)
-            .join("/")
-            .strip_prefix(&path)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    matches_allowed(&path, &pattern.to_lowercase()) || blocks_folder(&path, &segments(pattern))
+}
+
+/// Whether the whole path matches the leading components of a pattern. `**` may stand for any
+/// number of folders, so every path that reaches it counts.
+fn blocks_folder(path: &str, pattern: &[String]) -> bool {
+    let mut pattern = pattern.iter();
+    for part in path.split('/') {
+        match pattern.next().map(String::as_str) {
+            Some("**") => return true,
+            Some(segment) if glob::Pattern::new(segment).is_ok_and(|p| !p.matches(part)) => {
+                return false
+            }
+            Some(_) => {}
+            None => return false,
+        }
+    }
+    true
 }
 
 // Manifests, lockfiles, toolchains, CI and agent instructions can affect every node.
@@ -727,9 +774,9 @@ fn check(
     repo: &Path,
     nodes: &Path,
     id: &str,
-    base: &str,
-    reviewed: &str,
+    [base, reviewed]: [&str; 2],
     candidate: Option<&str>,
+    pass_tree: Option<&str>,
 ) -> Result<(u8, Value)> {
     let repo = Repo::open(repo)?;
     let file = load_nodes(nodes, Some(&repo))?;
@@ -744,6 +791,12 @@ fn check(
         .map(|sha| repo.commit(sha))
         .transpose()
         .context("invalid --candidate")?;
+    if let Some(tree) = pass_tree {
+        ensure!(
+            repo.tree_of(&reviewed)? == full_id(tree).context("invalid --pass-tree")?,
+            "pass_tree_mismatch: the reviewed commit differs from the content that passed review"
+        );
+    }
     let trunk = repo.trunk(&file.trunk)?;
 
     let branch = full_ref(&node.branch)?;
@@ -851,11 +904,10 @@ fn check(
         } else {
             (FAIL, "A", "reconcile_allowed_paths_before_promotion")
         }
+    } else if eligible {
+        // The review carries over, the checks do not: `carry_needs_checks` in Run.lean.
+        (CONDITIONAL, "B", "rerun_required_dod")
     } else {
-        if eligible {
-            // Phase 2 returns Case B with exit 3 here, once the carry proof exists.
-            reasons.push("carry_disabled_pending_phase2_proof");
-        }
         (FAIL, "C", "reverify_and_rereview_same_round")
     };
     Ok((
@@ -873,6 +925,7 @@ fn check(
             "outside_allowed": outside,
             "overlap": overlap,
             "shared": shared,
+            "pass_tree_equal": pass_tree.map(|_| true),
             "delta_equal": delta_equal,
             "patch_id_verbatim_equal": patch_equal,
             "reasons": reasons,
@@ -1169,4 +1222,38 @@ fn cleanup(
             "manual": manual,
         }),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_nonempty_patch_without_an_id_has_no_answer() {
+        assert_eq!(first_id("", false), None);
+        assert_eq!(first_id("", true), Some(String::new()));
+        assert_eq!(first_id("abc 000\n", false), Some("abc".into()));
+    }
+
+    #[test]
+    fn a_file_in_a_folder_position_touches_the_pattern() {
+        for (path, pattern, expected) in [
+            ("src", "src/*/x.py", true),
+            ("src/foo", "src/*/x.py", true),
+            ("SRC/Foo", "src/f*/x.py", true),
+            ("src/foo/x.py", "src/*/x.py", true),
+            ("src/foo/y.py", "src/*/x.py", false),
+            ("src/foo/x.py/z", "src/*/x.py", false),
+            ("src/bar", "src/f*/x.py", false),
+            ("lib/foo", "src/*/x.py", false),
+            ("src/foo", "src/**/x.py", true),
+            ("src/a/b", "src/**/x.py", true),
+            ("lib/a", "src/**/x.py", false),
+            ("src/a/lib", "src/*/lib/*.rs", true),
+            ("src/ch", "src/chat/", false),
+            ("src/chat", "./src/chat/", true),
+        ] {
+            assert_eq!(touches(path, pattern), expected, "{path} {pattern}");
+        }
+    }
 }

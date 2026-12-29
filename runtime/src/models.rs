@@ -195,6 +195,8 @@ fn present_contract<'de, D: serde::Deserializer<'de>>(
 pub struct DeliveryOptions<'a> {
     pub attempt_id: Option<i64>,
     pub rev: Option<&'a str>,
+    /// Git tree of the content at `rev`, recorded with a reviewer PASS.
+    pub pass_tree: Option<&'a str>,
     pub reported: bool,
     pub exit_code: Option<i64>,
     pub role: &'a str,
@@ -209,6 +211,7 @@ impl Default for DeliveryOptions<'_> {
         Self {
             attempt_id: None,
             rev: None,
+            pass_tree: None,
             reported: false,
             exit_code: None,
             role: "worker",

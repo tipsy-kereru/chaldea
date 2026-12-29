@@ -90,7 +90,8 @@ fn git(root: &Path, args: &[&str]) -> io::Result<Output> {
 
 pub(crate) fn git_at(root: &Path, args: &[&str]) -> Command {
     let mut command = git_command();
-    command.args([
+    // Reading evidence must not refresh the checkout's index.
+    command.env("GIT_OPTIONAL_LOCKS", "0").args([
         "-c",
         "core.fsmonitor=false",
         "-c",
@@ -304,6 +305,58 @@ pub fn snapshot_worktree(root: &Path) -> Result<WorktreeSnapshot> {
         diff_stat,
         git_ok,
     })
+}
+
+/// Tree that committing everything in `snapshot` produces, with the same untracked and ignore
+/// rules. The index copy and new objects stay in a temporary folder, so neither the checkout's
+/// index nor its object store changes.
+pub fn tree_id(root: &Path, snapshot: &WorktreeSnapshot) -> Result<String> {
+    let paths = git(
+        root,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "index",
+            "--git-path",
+            "objects",
+        ],
+    )?;
+    ensure!(paths.status.success(), "cannot locate the Git index");
+    let paths = String::from_utf8(paths.stdout)?;
+    let mut paths = paths.lines();
+    let index = paths.next().context("missing index path")?;
+    let objects = paths.next().context("missing object path")?;
+    let temp = tempfile::tempdir()?;
+    let copy = temp.path().join("index");
+    let modified = fs::metadata(index)?.modified()?;
+    fs::copy(index, &copy)?;
+    // Git rereads files at least as new as the index; a newer copy would hide a late edit.
+    File::options()
+        .write(true)
+        .open(&copy)?
+        .set_modified(modified)?;
+    let store = temp.path().join("objects");
+    fs::create_dir(&store)?;
+    let run = |args: &[&str]| -> Result<Vec<u8>> {
+        let output = git_at(root, args)
+            .env("GIT_INDEX_FILE", &copy)
+            .env("GIT_OBJECT_DIRECTORY", &store)
+            .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", objects)
+            .stdin(Stdio::null())
+            .output()?;
+        ensure!(output.status.success(), "cannot compute the worktree tree");
+        Ok(output.stdout)
+    };
+    // A split index would write its shared part next to the real one.
+    run(&["-c", "core.splitIndex=false", "add", "-A"])?;
+    let tree = String::from_utf8(run(&["write-tree"])?)?.trim().to_owned();
+    let after = snapshot_worktree(root)?;
+    ensure!(
+        snapshot.git_ok && after.git_ok && after.rev_id == snapshot.rev_id,
+        "Worktree changed while its tree was computed"
+    );
+    Ok(tree)
 }
 
 pub fn verify_two_stable_observations(

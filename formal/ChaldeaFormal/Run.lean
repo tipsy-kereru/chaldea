@@ -7,7 +7,7 @@ readings F1 to F6 on 2026-12-09, so the diagram and the model now agree; see `fo
 
 `chaldea-verify` fails when the workflow diagram no longer has this SHA-256; update the model
 and this line together.
-workflow-diagram-sha256: 595be61341f999492b05c39d4194e69036c962f667dbecca21c6f82bb3f9a3bf
+workflow-diagram-sha256: ad5411510c1b4cfabfb773519d27dd2c59288b7ccc2bec9eaf3480184221a818
 -/
 namespace Chaldea
 
@@ -28,6 +28,32 @@ inductive Phase where
 
 inductive Verdict where
   | pass | conditionalPass | requestChanges
+  deriving DecidableEq, Repr, Inhabited
+
+/-- What `chaldea-runtime trunk check` and the node file report about rebasing the reviewed
+revision onto a moved trunk. The model takes them as given; how Git establishes them is tested
+in Rust, not proved here. -/
+structure CarryFacts where
+  /-- No trunk change touches the node's allowed, contract or shared paths. -/
+  disjoint : Bool
+  /-- The candidate's delta over trunk equals the reviewed delta over the reviewed base. -/
+  sameDelta : Bool
+  /-- The node opted in with `carry_review`. -/
+  optIn : Bool
+  /-- The node is declared not to need a security review. -/
+  securityFree : Bool
+  deriving DecidableEq, Repr, Inhabited
+
+def CarryFacts.ok (f : CarryFacts) : Prop :=
+  f.disjoint = true ∧ f.sameDelta = true ∧ f.optIn = true ∧ f.securityFree = true
+
+instance (f : CarryFacts) : Decidable f.ok := by unfold CarryFacts.ok; infer_instance
+
+/-- An applied carry: the final PASS of `origin` stands for the rebased `candidate`. -/
+structure Carry where
+  origin : Rev
+  candidate : Rev
+  facts : CarryFacts
   deriving DecidableEq, Repr, Inhabited
 
 inductive Ev where
@@ -56,6 +82,9 @@ inductive Ev where
   /-- Worker report (`worker_done`) for revision `r`: one of the three parties, never enough
   on its own. -/
   | workerDone (r : Rev)
+  /-- Trunk moved: the revision `r` was rebased to the candidate `h`, with facts measured
+  between those two. -/
+  | carry (r h : Rev) (f : CarryFacts)
   deriving DecidableEq, Repr, Inhabited
 
 structure St where
@@ -70,7 +99,10 @@ structure St where
   /-- Two fresh consecutive observations of `head` matched. -/
   stable : Bool
   verifiedAt : Option Rev
+  /-- Revision that received the final PASS from the reviewer. A carry never changes it. -/
   passAt : Option Rev
+  /-- Set while that PASS stands for a rebased candidate instead of its own revision. -/
+  carry : Option Carry
   /-- Consecutive required-check failures with the same signature `failSig`. -/
   failures : Nat
   failSig : Option Nat
@@ -83,8 +115,8 @@ structure St where
 
 def St.init : St :=
   { phase := .instructionReceived, milestone := 0, round := 0, head := none, primed := false,
-    stable := false, verifiedAt := none, passAt := none, failures := 0, failSig := none,
-    reportedAt := none, mergeAuthority := false, mergedAt := none, completions := 0 }
+    stable := false, verifiedAt := none, passAt := none, carry := none, failures := 0,
+    failSig := none, reportedAt := none, mergeAuthority := false, mergedAt := none, completions := 0 }
 
 def maxRounds : Nat := 3
 def maxFailures : Nat := 3
@@ -102,7 +134,7 @@ def Phase.onStable : Phase → Phase
 
 /-- Requested repairs or retries need two fresh matching observations and fresh checks. -/
 def St.unsettle (s : St) : St :=
-  { s with primed := false, stable := false, verifiedAt := none, passAt := none }
+  { s with primed := false, stable := false, verifiedAt := none, passAt := none, carry := none }
 
 def St.failCount (s : St) (sig : Nat) : Nat :=
   if s.failSig = some sig then s.failures + 1 else 1
@@ -129,13 +161,15 @@ def step (s : St) (who : Role) : Ev → St
       else { s with primed := true }
     else
       { s with head := some r, primed := true, stable := false, verifiedAt := none,
-               passAt := none,
+               passAt := none, carry := none,
                phase := if s.phase.postDelivery then .revalidation else s.phase }
   | .checks r f =>
     if who = .coordinator ∧ s.head = some r ∧ s.stable = true ∧
         (s.phase = .verificationGate ∨ s.phase = .revalidation) then
       match f with
-      | none => { s with verifiedAt := some r, failures := 0, failSig := none, phase := .delivery }
+      | none =>
+        { s with verifiedAt := some r, failures := 0, failSig := none,
+                 phase := if s.carry.isSome then .completionDecision else .delivery }
       | some sig =>
         { s.unsettle with
             failures := s.failCount sig, failSig := some sig,
@@ -148,7 +182,8 @@ def step (s : St) (who : Role) : Ev → St
     else s
   | .verdict n r v =>
     if who = .reviewer ∧ s.phase = .reviewCycle ∧ n = s.round + 1 ∧ s.head = some r then
-      if v = .pass then { s with round := n, passAt := some r, phase := .completionDecision }
+      if v = .pass then
+        { s with round := n, passAt := some r, carry := none, phase := .completionDecision }
       else { s.unsettle with round := n, phase := if n < maxRounds then .repair else .escalation }
     else s
   | .grantMerge =>
@@ -167,6 +202,14 @@ def step (s : St) (who : Role) : Ev → St
     if who = .human ∧ s.phase = .escalation then s.nextMilestone else s
   | .workerDone r =>
     if who = .worker then { s with reportedAt := some r } else s
+  | .carry r h f =>
+    if who = .coordinator ∧ s.mergedAt = none ∧
+        (s.phase = .completionDecision ∨ s.phase = .revalidation) then
+      if s.passAt = some r ∧ f.ok then
+        { s with head := some h, primed := false, stable := false, verifiedAt := none,
+                 carry := some ⟨r, h, f⟩, phase := .revalidation }
+      else { s.unsettle with head := some h, phase := .revalidation }
+    else s
 
 /-- Run a trace of `(sender, event)` pairs. -/
 def run (s : St) (t : List (Role × Ev)) : St :=
@@ -176,9 +219,11 @@ def run (s : St) (t : List (Role × Ev)) : St :=
 
 structure Inv (s : St) : Prop where
   verified : ∀ r, s.verifiedAt = some r → s.head = some r ∧ s.stable = true
-  passed : ∀ r, s.passAt = some r → s.verifiedAt = some r
+  passed : ∀ r, s.passAt = some r → s.carry = none → s.verifiedAt = some r
+  carried : ∀ c, s.carry = some c →
+    s.passAt = some c.origin ∧ s.head = some c.candidate ∧ c.facts.ok
   reviewing : s.phase = .delivery ∨ s.phase = .reviewCycle → ∃ r, s.verifiedAt = some r
-  decision : s.phase = .completionDecision → ∃ r, s.passAt = some r
+  decision : s.phase = .completionDecision → (∃ r, s.passAt = some r) ∧ ∃ r, s.verifiedAt = some r
   roundCap : s.round ≤ maxRounds
   reviewRound : s.phase = .reviewCycle → s.round < maxRounds
   merged : s.mergedAt ≠ none → s.mergeAuthority = true
@@ -188,13 +233,13 @@ theorem inv_init : Inv St.init := by
   constructor <;> simp [St.init, maxRounds]
 
 theorem inv_step {s : St} {who : Role} {e : Ev} (h : Inv s) : Inv (step s who e) := by
-  obtain ⟨hv, hp, hr, hd, hc, hrr, hm, hps⟩ := h
+  obtain ⟨hv, hp, hcr, hr, hd, hc, hrr, hm, hps⟩ := h
   cases e with
   | observe r =>
     simp only [step]
     repeat' split
     all_goals first
-      | exact ⟨hv, hp, hr, hd, hc, hrr, hm, hps⟩
+      | exact ⟨hv, hp, hcr, hr, hd, hc, hrr, hm, hps⟩
       | (constructor <;> simp_all <;>
           (cases hph : s.phase <;> simp_all [Phase.onStable, Phase.postDelivery]))
   | verdict n r v =>
@@ -209,13 +254,23 @@ theorem inv_step {s : St} {who : Role} {e : Ev} (h : Inv s) : Inv (step s who e)
       have := hrr hph
       split <;> (constructor <;> simp_all [St.unsettle, maxRounds]) <;>
         first | omega | (split <;> simp_all)
-    · exact ⟨hv, hp, hr, hd, hc, hrr, hm, hps⟩
+    · exact ⟨hv, hp, hcr, hr, hd, hc, hrr, hm, hps⟩
+  | checks r f =>
+    simp only [step]
+    split
+    · cases f with
+      | none =>
+        cases hca : s.carry with
+        | none => constructor <;> simp_all
+        | some c => constructor <;> simp_all
+      | some sig => constructor <;> simp_all [St.unsettle] <;> (repeat' split) <;> simp_all
+    · exact ⟨hv, hp, hcr, hr, hd, hc, hrr, hm, hps⟩
   | _ =>
     simp only [step]
     repeat' split
     all_goals
       first
-      | exact ⟨hv, hp, hr, hd, hc, hrr, hm, hps⟩
+      | exact ⟨hv, hp, hcr, hr, hd, hc, hrr, hm, hps⟩
       | (constructor <;> simp_all [St.nextMilestone, St.unsettle, maxRounds] <;> omega)
       | (constructor <;> simp_all [St.nextMilestone, St.unsettle, maxRounds] <;>
           (repeat' split) <;> simp_all)
@@ -231,32 +286,49 @@ theorem reachable_inv {s : St} (h : Reachable s) : Inv s := by
 
 /-! ## Safety theorems -/
 
-/-- Completion happens only through the coordinator, and only when the final PASS, every
-required check, two fresh disk observations and the worker report refer to the same revision
-(three-party evidence). -/
+/-- The final PASS covers `m`: the reviewer passed `m` itself, or passed the origin of a valid
+carry whose candidate is `m`. -/
+def St.PassCovers (s : St) (m : Rev) : Prop :=
+  (s.carry = none ∧ s.passAt = some m) ∨
+  ∃ c, s.carry = some c ∧ c.candidate = m ∧ s.passAt = some c.origin ∧ c.facts.ok
+
+/-- At the completion decision one revision holds every kind of evidence. -/
+theorem decision_evidence {s : St} (h : Inv s) (hp : s.phase = .completionDecision) :
+    ∃ m, s.head = some m ∧ s.stable = true ∧ s.verifiedAt = some m ∧ s.PassCovers m := by
+  obtain ⟨⟨p, hpa⟩, m, hv⟩ := h.decision hp
+  have ⟨hh, hs⟩ := h.verified m hv
+  refine ⟨m, hh, hs, hv, ?_⟩
+  cases hc : s.carry with
+  | none =>
+    have := h.passed p hpa hc
+    simp_all [St.PassCovers]
+  | some c =>
+    have ⟨ho, hcand, hok⟩ := h.carried c hc
+    exact Or.inr ⟨c, hc, by simp_all, ho, hok⟩
+
+/-- Completion happens only through the coordinator, and only when every required check, two
+fresh disk observations and the worker report refer to the same revision, and the final PASS
+covers it (three-party evidence). -/
 theorem completion_sound {s : St} {who : Role} {e : Ev} (h : Inv s)
     (hc : (step s who e).completions ≠ s.completions) :
     who = .coordinator ∧ s.phase = .completionDecision ∧
-    ∃ r, s.head = some r ∧ s.stable = true ∧ s.verifiedAt = some r ∧ s.passAt = some r ∧
+    ∃ r, s.head = some r ∧ s.stable = true ∧ s.verifiedAt = some r ∧ s.PassCovers r ∧
       s.reportedAt = some r := by
   cases e <;> simp only [step] at hc <;> (repeat' split at hc) <;>
     simp_all [St.nextMilestone, St.unsettle]
-  obtain ⟨r, hr⟩ := h.decision (by simp_all)
-  have hv := h.passed r hr
-  have ⟨hh, hs⟩ := h.verified r hv
-  exact ⟨r, hh, hs, hv, hr, by simp_all⟩
+  obtain ⟨r, hh, hs, hv, hp⟩ := decision_evidence h (by simp_all)
+  exact ⟨r, by simp_all, hs, hv, hp, by simp_all⟩
 
-/-- A merge happens only through the coordinator, with separately granted authority, on the
-revision that holds the final PASS and every required check. -/
+/-- A merge happens only through the coordinator, with separately granted authority, on a
+revision that holds every required check and that the reviewer passed directly or that was
+validly carried from the revision the reviewer passed. -/
 theorem merge_sound {s : St} {who : Role} {e : Ev} {m : Rev} (h : Inv s)
     (hm : (step s who e).mergedAt = some m) (h0 : s.mergedAt = none) :
     who = .coordinator ∧ s.mergeAuthority = true ∧ s.head = some m ∧ s.stable = true ∧
-    s.verifiedAt = some m ∧ s.passAt = some m := by
+    s.verifiedAt = some m ∧ s.PassCovers m := by
   cases e <;> simp only [step] at hm <;> (repeat' split at hm) <;>
     simp_all [St.nextMilestone, St.unsettle]
-  obtain ⟨r, hr⟩ := h.decision (by simp_all)
-  have hv := h.passed r hr
-  have ⟨hh, hs⟩ := h.verified r hv
+  obtain ⟨r, hh, hs, hv, hp⟩ := decision_evidence h (by simp_all)
   simp_all
 
 /-- The review round never exceeds three in any reachable state. -/
@@ -375,6 +447,116 @@ theorem capped_delivery_escalates {s : St} (h : s.phase = .delivery) (hr : s.rou
     (step s .coordinator .deliver).phase = .escalation := by
   simp [step, h, hr, maxRounds]
 
+/-! ## Carrying a review across a rebase (D046, Case B) -/
+
+/-- A carry is recorded only by the coordinator, from the revision that holds the final PASS,
+when trunk did not overlap the node, the delta is identical and the node opted in without
+needing a security review. -/
+theorem carry_sound {s : St} {who : Role} {e : Ev} {c : Carry}
+    (h : (step s who e).carry = some c) (h0 : s.carry ≠ some c) :
+    who = .coordinator ∧ e = .carry c.origin c.candidate c.facts ∧
+    s.passAt = some c.origin ∧ s.mergedAt = none ∧
+    c.facts.disjoint = true ∧ c.facts.sameDelta = true ∧
+    c.facts.optIn = true ∧ c.facts.securityFree = true := by
+  cases e <;> simp only [step] at h <;> (repeat' split at h) <;>
+    simp_all [St.nextMilestone, St.unsettle, CarryFacts.ok]
+  subst h
+  simp_all
+
+/-- The PASS a carry relies on was given by the reviewer to that very revision. -/
+theorem pass_only_from_reviewer {s : St} {who : Role} {e : Ev} {r : Rev}
+    (h : (step s who e).passAt = some r) (h0 : s.passAt ≠ some r) :
+    who = .reviewer ∧ e = .verdict (s.round + 1) r .pass ∧ s.head = some r := by
+  cases e <;> simp only [step] at h <;> (repeat' split at h) <;>
+    simp_all [St.nextMilestone, St.unsettle]
+
+/-- Right after an applied carry nothing observed or checked before counts. -/
+theorem carry_resets_evidence {s : St} {who : Role} {r h : Rev} {f : CarryFacts}
+    (hch : step s who (.carry r h f) ≠ s) :
+    (step s who (.carry r h f)).head = some h ∧
+    (step s who (.carry r h f)).phase = .revalidation ∧
+    (step s who (.carry r h f)).primed = false ∧
+    (step s who (.carry r h f)).stable = false ∧
+    (step s who (.carry r h f)).verifiedAt = none ∧
+    (step s who (.carry r h f)).mergedAt = none := by
+  simp only [step] at hch ⊢
+  split
+  · split <;> simp_all [St.unsettle]
+  · simp_all
+
+/-- Until the coordinator records passing checks, no trace from a state without verified
+content can merge. -/
+theorem no_checks_no_merge (t : List (Role × Ev)) {s : St} (hi : Inv s)
+    (ht : ∀ r, (Role.coordinator, Ev.checks r none) ∉ t)
+    (hv : s.verifiedAt = none) (hm : s.mergedAt = none) :
+    (run s t).mergedAt = none := by
+  induction t generalizing s with
+  | nil => simpa [run] using hm
+  | cons p t ih =>
+    obtain ⟨who, e⟩ := p
+    simp only [List.mem_cons, not_or] at ht
+    have hd : s.phase ≠ .completionDecision := fun hp => by
+      obtain ⟨_, r, hr⟩ := hi.decision hp
+      simp [hv] at hr
+    have hstep : (step s who e).verifiedAt = none ∧ (step s who e).mergedAt = none := by
+      cases e with
+      | checks r f =>
+        have := (ht r).1
+        cases f <;> simp only [step] <;> (repeat' split) <;> simp_all [St.unsettle]
+      | _ =>
+        simp only [step] <;> (repeat' split) <;> simp_all [St.nextMilestone, St.unsettle]
+    exact ih (inv_step hi) (fun r => (ht r).2) hstep.1 hstep.2
+
+/-- A carry never permits a merge by itself: without passing checks on the candidate no
+continuation merges, and one observation is not enough for those checks to count. -/
+theorem carry_needs_checks {s : St} {who : Role} {r h : Rev} {f : CarryFacts} (hi : Inv s)
+    (hch : step s who (.carry r h f) ≠ s) :
+    (∀ t : List (Role × Ev), (∀ x, (Role.coordinator, Ev.checks x none) ∉ t) →
+      (run (step s who (.carry r h f)) t).mergedAt = none) ∧
+    (∀ x y g, let once := step (step s who (.carry r h f)) .coordinator (.observe x)
+      step once .coordinator (.checks y g) = once) := by
+  obtain ⟨_, _, hp, _, hv, hm⟩ := carry_resets_evidence hch
+  refine ⟨fun t ht => no_checks_no_merge t (inv_step hi) ht hv hm, fun x y g => ?_⟩
+  have := single_observation_not_stable (who := .coordinator) (r := x) (inv_step hi) hp
+  generalize step (step s who (.carry r h f)) .coordinator (.observe x) = once at *
+  simp [step, this]
+
+/-- A carry neither consumes nor resets a review round, and stays in the same milestone. -/
+theorem carry_preserves_round {s : St} {who : Role} {r h : Rev} {f : CarryFacts} :
+    (step s who (.carry r h f)).round = s.round ∧
+    (step s who (.carry r h f)).milestone = s.milestone := by
+  simp only [step]
+  repeat' split
+  all_goals simp [St.unsettle]
+
+/-- However often the review is carried, the origin stays the revision the reviewer passed:
+the PASS does not move, and naming the previous candidate instead drops it. -/
+theorem carry_from_origin {s : St} (h : Reachable s) {c : Carry} (hc : s.carry = some c) :
+    s.passAt = some c.origin ∧
+    (∀ who r x f c', (step s who (.carry r x f)).carry = some c' → c'.origin = c.origin) ∧
+    (∀ x f, c.candidate ≠ c.origin → s.mergedAt = none →
+      (s.phase = .completionDecision ∨ s.phase = .revalidation) →
+      (step s .coordinator (.carry c.candidate x f)).passAt = none) := by
+  have ho := ((reachable_inv h).carried c hc).1
+  refine ⟨ho, fun who r x f c' h' => ?_, fun x f hne hm hp => ?_⟩
+  · simp only [step] at h'
+    repeat' split at h'
+    all_goals simp_all [St.unsettle]
+    subst h'
+    rfl
+  · simp [step, hm, hp, ho, Ne.symm hne, St.unsettle]
+
+/-- When trunk overlaps the node or the delta differs, the coordinator's rebase leaves no PASS
+and no carry behind, so only a new review can reach the completion decision. -/
+theorem conflict_never_carries {s : St} {r h : Rev} {f : CarryFacts}
+    (hf : f.disjoint = false ∨ f.sameDelta = false) (hm : s.mergedAt = none)
+    (hp : s.phase = .completionDecision ∨ s.phase = .revalidation) :
+    (step s .coordinator (.carry r h f)).passAt = none ∧
+    (step s .coordinator (.carry r h f)).carry = none ∧
+    (step s .coordinator (.carry r h f)).phase = .revalidation := by
+  have : ¬ f.ok := by rcases hf with hf | hf <;> simp [CarryFacts.ok, hf]
+  simp [step, hm, hp, this, St.unsettle]
+
 /-! ## D042: managed review and completion
 
 Each authorization samples the owning run's ledger in its own transaction. A prepared
@@ -432,13 +614,14 @@ example (s : St) : advance s [.unconfirmed] .completeRun = s := by rfl
 
 -- A late cleanup hold may outlive the reviewed checkout, even after task completion.
 def resumeFinal (s : St) (ledger : List State) (disk : Rev) : Bool :=
-  admit .completeRun ledger && s.passAt == some disk
+  -- A managed run never rebases, so a carried PASS cannot resume one.
+  admit .completeRun ledger && s.carry.isNone && s.passAt == some disk
 
 theorem recovered_candidate {s : St} {ledger : List State} {disk : Rev}
     (h : resumeFinal s ledger disk = true) :
-    s.passAt = some disk ∧ ∀ q ∈ ledger, q = .closed := by
-  simp only [resumeFinal, Bool.and_eq_true, beq_iff_eq] at h
-  exact ⟨h.2, completion_requires_closure rfl h.1⟩
+    s.passAt = some disk ∧ s.carry = none ∧ ∀ q ∈ ledger, q = .closed := by
+  simp only [resumeFinal, Bool.and_eq_true, beq_iff_eq, Option.isNone_iff_eq_none] at h
+  exact ⟨h.2, h.1.2, completion_requires_closure rfl h.1.1⟩
 
 end SessionGate
 
@@ -467,6 +650,30 @@ example : (run St.init (happyPath.filter (·.1 ≠ .worker))).completions = 0 :=
 /-- Merge needs the user's grant; with it, the PASS revision is merged. -/
 example : (run St.init (happyPath.dropLast ++
     [(.human, .grantMerge), (.coordinator, .merge)])).mergedAt = some 7 := by decide
+
+def eligible : CarryFacts :=
+  { disjoint := true, sameDelta := true, optIn := true, securityFree := true }
+
+/-- Trunk moves twice after a PASS on 7: rebased to 8, then to 9, checked only on 9. -/
+def carried (first second : CarryFacts) (origin : Rev) : St :=
+  run St.init (happyPath.take 7 ++
+    [(.human, .grantMerge), (.coordinator, .carry 7 8 first), (.coordinator, .observe 8),
+     (.coordinator, .carry origin 9 second), (.coordinator, .observe 9), (.coordinator, .observe 9),
+     (.coordinator, .checks 9 none), (.coordinator, .merge)])
+
+/-- A valid carry merges the rechecked candidate in the same round. -/
+example : (carried eligible eligible 7).mergedAt = some 9 ∧
+    (carried eligible eligible 7).round = 1 := by decide
+
+/-- An overlap, a changed delta or the previous candidate as origin needs a new review. -/
+example :
+    let blocked := fun s : St => s.mergedAt = none ∧ s.phase = .delivery ∧ s.passAt = none
+    blocked (carried { eligible with disjoint := false } eligible 7) ∧
+    blocked (carried eligible { eligible with disjoint := false } 7) ∧
+    blocked (carried eligible { eligible with sameDelta := false } 7) ∧
+    blocked (carried eligible { eligible with optIn := false } 7) ∧
+    blocked (carried eligible { eligible with securityFree := false } 7) ∧
+    blocked (carried eligible eligible 8) := by decide
 
 /-- Three non-PASS verdicts escalate. -/
 example : (run St.init

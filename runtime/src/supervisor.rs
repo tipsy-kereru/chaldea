@@ -1797,10 +1797,20 @@ impl<'a> TaskGate<'a> {
                 notes.push("Settings blocked reviewer PASS".into());
                 return Ok(());
             }
+            let root = self.store.get_run(run_id)?.worktree_path;
+            // Without a tree the PASS stands, but a later commit cannot be matched to it.
+            let tree = match crate::disk_gate::tree_id(Path::new(&root), after) {
+                Ok(tree) => Some(tree),
+                Err(error) => {
+                    notes.push(format!("PASS tree not recorded: {error:#}"));
+                    None
+                }
+            };
             self.delivery(
                 DeliveryOutcome::ReviewerPass,
                 DeliveryOptions {
                     rev: Some(&after.rev_id),
+                    pass_tree: tree.as_deref(),
                     ..self.receipt()
                 },
             )?;
@@ -2234,6 +2244,41 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn pass_records_the_tree_that_a_later_commit_must_match() -> Result<()> {
+        let f = Fixture::new()?;
+        f.start("tree", &[task(1, "calc.rs")], 2, 1.0)?;
+        let tree = || -> Result<Value> {
+            let status = crate::orca_bridge::observe_run_snapshot(&f.store, "tree", false, None)?;
+            Ok(status["tasks"][0]["pass_tree"].clone())
+        };
+        let mut sup = f.supervisor(policy(), [script("claude", fix), script("codex", pass)]);
+        sup.step_once("tree", 1)?;
+        assert_eq!(tree()?, Value::Null);
+        sup.step_once("tree", 1)?;
+        let passed = f.store.get_task("tree", 1)?;
+        assert_eq!(passed.status, TaskStatus::Done);
+        let git = |args: &[&str]| -> Result<String> {
+            let out = git_command()
+                .args(["-c", "user.name=Test", "-c", "user.email=test@example.org"])
+                .args(args)
+                .current_dir(&f.repo)
+                .output()?;
+            assert!(out.status.success(), "{out:?}");
+            Ok(String::from_utf8(out.stdout)?.trim().to_owned())
+        };
+        git(&["add", "-A"])?;
+        git(&["commit", "-m", "integrate"])?;
+        // The revision ID changes with the commit; the tree does not.
+        assert_ne!(Some(snapshot_worktree(&f.repo)?.rev_id), passed.pass_rev);
+        assert_eq!(tree()?, git(&["rev-parse", "HEAD^{tree}"])?);
+
+        // A state database from an older engine has no such table and still opens.
+        f.store.connect()?.execute_batch("DROP TABLE pass_trees")?;
+        assert_eq!(tree()?, Value::Null);
+        f.review("tree")
     }
 
     #[test]

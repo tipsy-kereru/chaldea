@@ -18,5 +18,9 @@
  "different-check-failures": {"phase": "development", "completions": 0, "merged": false, "firstDivergence": null},
  "escalation-new-scope": {"phase": "nextMilestone", "completions": 1, "merged": false, "firstDivergence": null},
  "new-milestone-same-revision": {"phase": "development", "completions": 1, "merged": false, "firstDivergence": 11},
- "coordinator-poses-as-worker": {"phase": "completionDecision", "completions": 0, "merged": false, "firstDivergence": 8}
+ "coordinator-poses-as-worker": {"phase": "completionDecision", "completions": 0, "merged": false, "firstDivergence": 8},
+ "carry-then-merge": {"phase": "nextMilestone", "completions": 1, "merged": true, "firstDivergence": null},
+ "carry-without-checks": {"phase": "revalidation", "completions": 0, "merged": false, "firstDivergence": 11},
+ "carry-with-overlap": {"phase": "delivery", "completions": 0, "merged": false, "firstDivergence": 11},
+ "carry-from-previous-candidate": {"phase": "delivery", "completions": 0, "merged": false, "firstDivergence": 14}
 }

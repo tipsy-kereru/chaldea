@@ -70,6 +70,12 @@ def parseEv (j : Json) : Except String Ev := do
   | "queue" => return .queue (← j.getObjValAs? Bool "more")
   | "newScope" => pure .newScope
   | "workerDone" => return .workerDone (← j.getObjValAs? Nat "rev")
+  | "carry" =>
+    -- every fact must be explicit, so a lossy conversion cannot make a carry valid
+    let fact := j.getObjValAs? Bool
+    return .carry (← j.getObjValAs? Nat "origin") (← j.getObjValAs? Nat "rev")
+      { disjoint := ← fact "disjoint", sameDelta := ← fact "sameDelta",
+        optIn := ← fact "optIn", securityFree := ← fact "securityFree" }
   | s => throw s!"unknown event {s}"
 
 /-- Keys an event may carry besides `id`, `from`, `ev` and `claim`. -/
@@ -78,6 +84,7 @@ def evKeys : String → List String
   | "checks" => ["rev", "failure"]
   | "verdict" => ["round", "rev", "verdict"]
   | "queue" => ["more"]
+  | "carry" => ["origin", "rev", "disjoint", "sameDelta", "optIn", "securityFree"]
   | _ => []
 
 /-- Reject unknown keys, so that a misspelled `claim` cannot silently disable checking. -/
@@ -90,10 +97,12 @@ def Ev.name : Ev → String
   | .checks _ _ => "checks" | .deliver => "deliver" | .verdict _ _ _ => "verdict"
   | .grantMerge => "grantMerge" | .merge => "merge" | .confirmComplete => "confirmComplete"
   | .queue _ => "queue" | .newScope => "newScope" | .workerDone _ => "workerDone"
+  | .carry _ _ _ => "carry"
 
 /-- Coordinator actions whose rejection by the model is itself a divergence. -/
 def Ev.isAction : Ev → Bool
-  | .dodReady | .checks _ _ | .deliver | .merge | .confirmComplete | .queue _ => true
+  | .dodReady | .checks _ _ | .deliver | .merge | .confirmComplete | .queue _
+  | .carry _ _ _ => true
   | _ => false
 
 def parseMsg (j : Json) : Except String Msg := do

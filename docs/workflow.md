@@ -200,10 +200,11 @@ stateDiagram-v2
     Repair --> Revalidation: repairs saved
     Revalidation --> Repair: check failed
     Revalidation --> Escalation: same failure three times in a row
-    Revalidation --> Delivery: all required checks passed
+    Revalidation --> Delivery: all required checks passed, no review carried
+    Revalidation --> CompletionDecision: all required checks passed on a validly carried candidate
     ReviewCycle --> CompletionDecision: final PASS on same revision
     ReviewCycle --> Escalation: no convergence in three rounds
-    CompletionDecision --> Revalidation: content changed
+    CompletionDecision --> Revalidation: content changed, or node rebased on a moved trunk
     CompletionDecision --> CompletionDecision: merge with separately granted authority
     CompletionDecision --> NextMilestone: three-party evidence and authority confirmed
     NextMilestone --> MilestoneSelection: approved queue remains
@@ -215,10 +216,11 @@ Repair commits never reset the round within the same milestone. Failed checks, u
 
 - **Delivery** is an authorized commit and PR or, under local-only authority, the fixed local snapshot the reviewer reads.
 - A content change after delivery, during review or after the final PASS invalidates the evidence and returns to revalidation.
+- Rebasing a passed node on a moved trunk also returns to revalidation. A valid [Case B](#promotion-cases) keeps the PASS and the round but no other evidence: the candidate needs two fresh observations and every required check, then goes straight to the completion decision. In any other case the PASS is gone and the node needs a new review.
 - Three required-check failures in a row with the same failure signature escalate; a different failure restarts the count.
 - A content change after a round-three PASS has no review round left, so it escalates at delivery.
 - After an escalation for the round cap, a capped delivery or repeated failures, only the user's new scope decision continues the work, as a new milestone whose round starts at zero. The coordinator offers this choice in the escalation report and never makes it. A missing environment or blocker that the user clears without changing scope resumes the same milestone with its round kept; the model does not cover that case.
-- Merge is a coordinator action at the completion decision, only with separately granted authority, on the revision that holds the final PASS.
+- Merge is a coordinator action at the completion decision, only with separately granted authority, on the revision that holds the final PASS or on a validly carried candidate that passed every required check.
 
 ## User-facing responses
 
@@ -320,7 +322,7 @@ context_end: result revision, changes/verification/decisions, residuals/blockers
 
 Worker report → coordinator disk inspection → independent reviewer snapshot. Check `git diff --check`, file presence/content, working and committed diff, mtime/hash, and that every path changed or created since the node's recorded base/dirty identity lies within the node's allowed paths; paths unchanged since then and other owners' concurrent changes are not the node's ([D025](DECISIONS.md#d025--changed-paths-checked-against-allowed-paths-at-the-disk-gate)). Two observations five seconds apart must match before review dispatch. Check whether mtime changed after repair was requested; continued growth after completion indicates a save race. Time alone does not establish identical content.
 
-Reviewer verdict includes inspection time and head SHA/dirty-diff hash. If a review read files before they were saved, retain the old verdict as historical evidence and re-review a new snapshot. A post-PASS content change invalidates application of that PASS to new content.
+Reviewer verdict includes inspection time and head SHA/dirty-diff hash. If a review read files before they were saved, retain the old verdict as historical evidence and re-review a new snapshot. A post-PASS content change invalidates application of that PASS to new content; only a valid [Case B](#promotion-cases) rebase carries it.
 
 Use [verification contracts](unattended.md#verification-contracts) for unattended checks and local project profiles. A worker report, an old receipt or a successful process with zero selected tests is not proof. Inspect changed assertions and dependency boundaries even if mechanical checks pass.
 
@@ -343,7 +345,7 @@ Run one implementation worker by default and at most three on nodes that pass `t
 ```text
 trunk hygiene --repo ABS --nodes FILE [--sizes] [--json]
 trunk overlap --nodes FILE [--json]
-trunk check   --repo ABS --nodes FILE --node ID --base B --reviewed R [--candidate H] [--json]
+trunk check   --repo ABS --nodes FILE --node ID --base B --reviewed R [--candidate H] [--pass-tree TREE] [--json]
 trunk cleanup --repo ABS --worktree ABS --head SHA [--trunk BRANCH] [--target-dir ABS]... [--json]
 ```
 
@@ -352,7 +354,7 @@ trunk cleanup --repo ABS --worktree ABS --head SHA [--trunk BRANCH] [--target-di
 | 0 | Passed with no further condition from this check |
 | 1 | Rule violation, possible overlap, or Case C |
 | 2 | BLOCKED: no verdict. Dirty tree, wrong identity, rewritten trunk, unsafe path, invalid node file, usage or Git error |
-| 3 | Conditional: manual or repeat work remains. A clean `cleanup` always returns 3 |
+| 3 | Conditional: manual or repeat work remains. Case B and a clean `cleanup` always return 3 |
 
 Default output is one line. `--json` prints one object with `command`, `status`, `exit_code`, `reasons`, `authority` and the fields of that check. Invalid arguments exit 2 with a usage message instead. **No exit code grants merge or deletion authority**, and no check proves that a review took place.
 
@@ -370,7 +372,7 @@ The coordinator keeps one JSON file at an absolute path outside every checkout, 
 - `trunk` is a local branch, or a full `refs/remotes/...` name.
 - `contract_paths` lists types, callers and schemas the node depends on but does not edit.
 - `shared_paths` adds project API, schema or auth paths to the built-in list of manifests, lockfiles, toolchain settings, CI and agent instructions. It cannot remove any.
-- `carry_review` defaults to false. An omitted `security_review` counts as required.
+- `carry_review` defaults to false. Turn it on per node, only where the mandatory DoD would catch a semantic conflict. An omitted `security_review` counts as required.
 - `expires` is the branch limit in RFC 3339 form.
 
 ### Promotion cases
@@ -381,14 +383,29 @@ The coordinator keeps one JSON file at an absolute path outside every checkout, 
 |---|---|---|
 | A, exit 0 | `T` equals `B`, the candidate, if given, is `R`, and every change is inside `allowed_paths` | Keep the PASS and apply the remaining gates to `R` |
 | A, exit 1 | As above, but `outside_allowed` is not empty | Correct the scope or the node file with approval before promotion |
-| C, exit 1 | Trunk moved, or the candidate differs from `R` | Revalidate and review again; the round count continues |
+| B, exit 3 | Trunk moved and the supplied `H` meets every condition below | Rerun the whole mandatory DoD on `H`, check again, then promote `H` |
+| C, exit 1 | Trunk moved or the candidate differs from `R`, and Case B does not hold | Revalidate and review again; the round count continues |
 | BLOCKED, exit 2 | Identity, cleanliness or ancestry cannot be established | Fix the cause; do not promote |
 
 Case A lists `shared` paths but does not reject them, because the review already covered them. A candidate that differs from `R` while trunk stands still was edited, not rebased: C with `candidate_differs_from_reviewed`.
 
 Without `--candidate` a moved trunk gives a prediction: `prediction: true`, reason `candidate_required`, and `rebase_predicted_eligible` for the conditions that can be known before a rebase. `case_b_eligible` stays false until a candidate has passed every condition.
 
-**Case B is planned, not active.** It would let an opted-in node keep its review after a non-overlapping rebase, with every required check repeated on `H`. The tool already tests its conditions: ancestry and clean trees; node changes inside `allowed_paths`; no trunk change touching `allowed_paths` or `contract_paths`; no shared path on either side; `H` on `T` without merge commits; identical `git diff --raw --no-renames --no-abbrev` output for `B..R` and `T..H`; opt-in with no security review needed. Even when all hold for a supplied candidate it returns C with `case_b_eligible: true` and `carry_disabled_pending_phase2_proof`. Activation needs a Lean proof first. Always pass the original `B` and `R`, never the previous candidate. `patch_id_verbatim_equal` is reference output only.
+**Case B** lets an opted-in node keep its review after a non-overlapping rebase. All of these must hold:
+
+1. `B` is an ancestor of `R` and `T`, and the trees are clean.
+2. Every node change is inside `allowed_paths`.
+3. No trunk change touches `allowed_paths` or `contract_paths`.
+4. Neither side changes a shared path.
+5. `H` is on `T` without merge commits.
+6. `git diff --raw --no-renames --no-abbrev` gives identical output for `B..R` and `T..H`.
+7. The node sets `carry_review: true` and `security_review: false`.
+
+Exit 3 is not permission to promote. Run the whole mandatory DoD on `H`, save its evidence for `H` and have the worker report name `H`. Then check again: promote only if the result is still B with the same `trunk` and `candidate`. If trunk moved, rebase and repeat. If a check fails or `H` is edited, the PASS is gone and the node needs a new review in the next round. Always pass the original `B` and `R`, never the previous candidate. `patch_id_verbatim_equal` is reference output only. The [Lean model](../formal/README.md) proves these rules consistent; Rust tests cover how Git facts are read.
+
+A file that takes the place of a folder in a pattern counts as touching it. `**` can stand for any folder, so with `src/**/x.py` every file below `src/` counts; name narrower paths if that sends too much to review.
+
+**Engine PASS on uncommitted content.** The engine reviews a dirty worktree and never commits, so its `pass_rev` cannot match a commit. It therefore records the Git tree of the reviewed content, shown as `tasks[].pass_tree` in `status --json`. Commit that content unchanged, then pass the tree of the last passed task as `--pass-tree`. Any difference in content, mode or file list, including a file added later, is BLOCKED with `pass_tree_mismatch`. `pass_tree` is null while no PASS stands, for a PASS from an older engine and when the tree could not be computed; then review the commit itself. The tool does not know where `R` came from, so omitting the option leaves this unchecked (`pass_tree_equal: null`).
 
 ### What the other checks cannot tell
 

@@ -3,7 +3,9 @@
 ## Unreleased
 
 - Work in short branches: target four hours, limit 24. Promote reviewed nodes one at a time and clean up each worktree before starting the next.
-- Check branch hygiene, path overlap, promotion eligibility and cleanup readiness with the read-only `chaldea-runtime trunk`. It never merges or deletes. A moved trunk still requires a new review.
+- Check branch hygiene, path overlap, promotion eligibility and cleanup readiness with the read-only `chaldea-runtime trunk`. It never merges or deletes.
+- Keep a review across a non-overlapping rebase for nodes that opt in with `carry_review`. `trunk check` returns Case B with exit 3, and every required check must pass again on the rebased head. All other nodes still need a new review when trunk moves.
+- Match a commit to the uncommitted content that passed review. The engine records its Git tree in `status --json`, and `trunk check --pass-tree` blocks on any difference.
 
 ## 0.45.0 - 2026-12-29
 
