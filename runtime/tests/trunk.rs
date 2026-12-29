@@ -1,0 +1,652 @@
+//! Exercise the read-only trunk checks against disposable repositories.
+use anyhow::{ensure, Context, Result};
+use chaldea_runtime::disk_gate::git_command;
+use serde_json::{json, Value};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+const BRANCH: &str = "feat/node";
+
+struct Fixture {
+    _temp: tempfile::TempDir,
+    home: PathBuf,
+    repo: PathBuf,
+    tree: PathBuf,
+    nodes: PathBuf,
+    base: String,
+}
+
+fn git(dir: &Path, args: &[&str]) -> Result<String> {
+    let out = git_command()
+        .current_dir(dir)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", dir.join("no-global"))
+        .args([
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "-c",
+            "core.autocrlf=false",
+        ])
+        .args(args)
+        .output()?;
+    ensure!(out.status.success(), "git {args:?}: {out:?}");
+    Ok(String::from_utf8(out.stdout)?.trim().to_owned())
+}
+
+fn write(dir: &Path, rel: &str, content: &str) -> Result<()> {
+    let path = dir.join(rel);
+    fs::create_dir_all(path.parent().context("no parent")?)?;
+    Ok(fs::write(path, content)?)
+}
+
+fn commit(dir: &Path, files: &[(&str, &str)]) -> Result<String> {
+    for (rel, content) in files {
+        write(dir, rel, content)?;
+    }
+    git(dir, &["add", "-A"])?;
+    git(dir, &["commit", "--allow-empty", "-m", "change"])?;
+    git(dir, &["rev-parse", "HEAD"])
+}
+
+fn link_dir(link: &Path, target: &Path) -> Result<()> {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link)?;
+    #[cfg(windows)]
+    {
+        let out = Command::new("cmd")
+            .args(["/D", "/C", "mklink", "/J"])
+            .args([link, target])
+            .output()?;
+        ensure!(out.status.success(), "{out:?}");
+    }
+    Ok(())
+}
+
+fn node(extra: Value) -> Value {
+    let mut node = json!({"id": "N1", "branch": BRANCH, "allowed_paths": ["src/chat/"],
+        "contract_paths": ["src/api/types.rs"], "carry_review": true,
+        "security_review": false, "expires": "2999-01-01T00:00:00Z"});
+    for (key, value) in extra.as_object().into_iter().flatten() {
+        node[key] = value.clone();
+    }
+    node
+}
+
+fn list(value: &Value) -> Vec<&str> {
+    value
+        .as_array()
+        .map(|v| v.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default()
+}
+
+impl Fixture {
+    fn new() -> Result<Self> {
+        let temp = tempfile::tempdir()?;
+        let home = temp.path().canonicalize()?;
+        // Git does not accept the verbatim prefix in worktree arguments.
+        #[cfg(windows)]
+        let home = PathBuf::from(
+            home.to_str()
+                .context("non-UTF8 temp")?
+                .trim_start_matches(r"\\?\"),
+        );
+        let repo = home.join("origin");
+        fs::create_dir(&repo)?;
+        fs::create_dir(home.join("host"))?;
+        fs::create_dir(home.join("worktrees"))?;
+        git(&repo, &["init", "--template=", "-b", "main"])?;
+        git(&repo, &["config", "core.autocrlf", "false"])?;
+        let base = commit(
+            &repo,
+            &[
+                (".gitignore", ".env\n/target\n"),
+                ("src/chat/a.py", "if x:\n    one()\n    two()\n"),
+                ("src/api/types.rs", "struct A;\n"),
+                ("docs/guide.txt", "guide\n"),
+                ("Cargo.lock", "version = 3\n"),
+            ],
+        )?;
+        let tree = home.join("worktrees").join("node");
+        let path = tree.to_str().context("non-UTF8 path")?.to_owned();
+        git(&repo, &["worktree", "add", "-b", BRANCH, &path])?;
+        let fixture = Self {
+            nodes: home.join("host/nodes.json"),
+            _temp: temp,
+            home,
+            repo,
+            tree,
+            base,
+        };
+        fixture.set_nodes(&[node(json!({}))])?;
+        Ok(fixture)
+    }
+
+    fn set_nodes(&self, nodes: &[Value]) -> Result<()> {
+        let file = json!({"version": 1, "trunk": "main", "nodes": nodes});
+        Ok(fs::write(&self.nodes, file.to_string())?)
+    }
+
+    fn run(&self, code: i32, args: &[&str]) -> Result<Value> {
+        let run = |json: bool| {
+            Command::new(env!("CARGO_BIN_EXE_chaldea-runtime"))
+                .current_dir(&self.home)
+                .arg("trunk")
+                .args(args)
+                .args(json.then_some("--json"))
+                .output()
+        };
+        let out = run(true)?;
+        ensure!(out.status.code() == Some(code), "{args:?}: {out:?}");
+        let report: Value = serde_json::from_slice(&out.stdout)?;
+        let status = ["PASS", "FAIL", "BLOCKED", "CONDITIONAL"][code as usize];
+        assert_eq!(report["status"], status);
+        assert_eq!(report["exit_code"], code);
+        assert_eq!(report["command"], args[0]);
+        assert!(report["reasons"].is_array());
+        let grants = "grants no merge or deletion authority";
+        assert!(report["authority"]
+            .as_str()
+            .is_some_and(|s| s.contains(grants)));
+        let plain = run(false)?;
+        let line = String::from_utf8(plain.stdout)?;
+        assert_eq!(plain.status.code(), Some(code));
+        assert_eq!(line.lines().count(), 1, "{line}");
+        assert!(line.contains(status) && line.contains(grants), "{line}");
+        Ok(report)
+    }
+
+    fn check(&self, code: i32, reviewed: &str, candidate: Option<&str>) -> Result<Value> {
+        let (repo, nodes) = (self.repo.to_str().unwrap(), self.nodes.to_str().unwrap());
+        let mut args = vec![
+            "check",
+            "--repo",
+            repo,
+            "--nodes",
+            nodes,
+            "--node",
+            "N1",
+            "--base",
+            &self.base,
+            "--reviewed",
+            reviewed,
+        ];
+        if let Some(sha) = candidate {
+            args.extend(["--candidate", sha]);
+        }
+        self.run(code, &args)
+    }
+
+    fn hygiene(&self, code: i32, extra: &[&str]) -> Result<Value> {
+        let (repo, nodes) = (self.repo.to_str().unwrap(), self.nodes.to_str().unwrap());
+        let mut args = vec!["hygiene", "--repo", repo, "--nodes", nodes];
+        args.extend(extra);
+        self.run(code, &args)
+    }
+
+    fn cleanup(&self, code: i32, tree: &Path, head: &str, extra: &[&str]) -> Result<Value> {
+        let (repo, tree) = (self.repo.to_str().unwrap(), tree.to_str().unwrap());
+        let mut args = vec![
+            "cleanup",
+            "--repo",
+            repo,
+            "--worktree",
+            tree,
+            "--head",
+            head,
+        ];
+        args.extend(extra);
+        self.run(code, &args)
+    }
+
+    fn review(&self) -> Result<String> {
+        commit(&self.tree, &[("src/chat/b.py", "new\n")])
+    }
+
+    fn rebase(&self) -> Result<String> {
+        git(&self.tree, &["rebase", "main"])?;
+        git(&self.tree, &["rev-parse", "HEAD"])
+    }
+
+    /// Every file below the fixture, including the shared Git directory and indexes.
+    fn contents(&self) -> Result<Vec<(PathBuf, Vec<u8>)>> {
+        let mut files = Vec::new();
+        let mut pending = vec![self.home.clone()];
+        while let Some(dir) = pending.pop() {
+            for entry in fs::read_dir(dir)? {
+                let path = entry?.path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else {
+                    files.push((path.clone(), fs::read(path)?));
+                }
+            }
+        }
+        files.sort();
+        Ok(files)
+    }
+}
+
+#[test]
+fn unchanged_trunk_is_case_a() -> Result<()> {
+    let f = Fixture::new()?;
+    let reviewed = f.review()?;
+    let report = f.check(0, &reviewed, None)?;
+    assert_eq!(report["case"], "A");
+    assert_eq!(report["reasons"], json!([]));
+    f.check(0, &reviewed, Some(&reviewed))?;
+
+    write(&f.tree, "src/chat/b.py", "dirty\n")?;
+    assert_eq!(f.check(2, &reviewed, None)?["case"], "BLOCKED");
+    Ok(())
+}
+
+#[test]
+fn eligible_rebase_stays_case_c_and_writes_nothing() -> Result<()> {
+    let f = Fixture::new()?;
+    let reviewed = f.review()?;
+    commit(&f.repo, &[("docs/guide.txt", "updated\n")])?;
+    let predicted = f.check(1, &reviewed, None)?;
+    assert_eq!(predicted["prediction"], true);
+    assert_eq!(predicted["delta_equal"], Value::Null);
+
+    let head = f.rebase()?;
+    // A stale index stat would make an ordinary status refresh the index.
+    let same = fs::read(f.tree.join("src/chat/a.py"))?;
+    fs::write(f.tree.join("src/chat/a.py"), same)?;
+    let before = f.contents()?;
+    let report = f.check(1, &reviewed, Some(&head))?;
+    f.hygiene(0, &["--sizes"])?;
+    assert!(before == f.contents()?, "a read-only check changed a file");
+    assert_eq!(report["case"], "C");
+    assert_eq!(report["case_b_eligible"], true);
+    assert_eq!(report["delta_equal"], true);
+    assert_eq!(report["patch_id_verbatim_equal"], true);
+    assert_eq!(
+        report["reasons"],
+        json!(["carry_disabled_pending_phase2_proof"])
+    );
+
+    // The branch must point to the revision under judgment.
+    f.check(2, &reviewed, None)?;
+    for extra in [
+        json!({"carry_review": false}),
+        json!({"security_review": true}),
+        json!({"security_review": null}),
+    ] {
+        f.set_nodes(&[node(extra)])?;
+        assert_eq!(
+            f.check(1, &reviewed, Some(&head))?["case_b_eligible"],
+            false
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn indentation_only_change_is_detected() -> Result<()> {
+    let f = Fixture::new()?;
+    let reviewed = commit(
+        &f.tree,
+        &[(
+            "src/chat/a.py",
+            "if x:\n    one()\n    two()\n    three()\n",
+        )],
+    )?;
+    commit(&f.repo, &[("docs/guide.txt", "updated\n")])?;
+    f.rebase()?;
+    write(
+        &f.tree,
+        "src/chat/a.py",
+        "if x:\n    one()\n    two()\nthree()\n",
+    )?;
+    git(&f.tree, &["commit", "-a", "--amend", "--no-edit"])?;
+    let head = git(&f.tree, &["rev-parse", "HEAD"])?;
+    let report = f.check(1, &reviewed, Some(&head))?;
+    assert_eq!(report["delta_equal"], false);
+    assert_eq!(report["patch_id_verbatim_equal"], false);
+    assert_eq!(report["reasons"], json!(["delta_changed"]));
+    Ok(())
+}
+
+#[test]
+fn mode_only_change_is_detected() -> Result<()> {
+    let f = Fixture::new()?;
+    let reviewed = f.review()?;
+    commit(&f.repo, &[("docs/guide.txt", "updated\n")])?;
+    f.rebase()?;
+    git(&f.tree, &["config", "core.fileMode", "false"])?;
+    git(&f.tree, &["update-index", "--chmod=+x", "src/chat/b.py"])?;
+    git(&f.tree, &["commit", "--amend", "--no-edit"])?;
+    let head = git(&f.tree, &["rev-parse", "HEAD"])?;
+    let report = f.check(1, &reviewed, Some(&head))?;
+    assert_eq!(report["delta_equal"], false);
+    assert_eq!(report["reasons"], json!(["delta_changed"]));
+    Ok(())
+}
+
+#[test]
+fn renamed_contract_file_overlaps() -> Result<()> {
+    let f = Fixture::new()?;
+    let reviewed = f.review()?;
+    git(&f.repo, &["config", "diff.renames", "copies"])?;
+    git(&f.repo, &["mv", "src/api/types.rs", "docs/types.rs"])?;
+    commit(&f.repo, &[])?;
+    let head = f.rebase()?;
+    let report = f.check(1, &reviewed, Some(&head))?;
+    assert_eq!(report["overlap"], json!(["src/api/types.rs"]));
+    assert_eq!(report["reasons"], json!(["trunk_overlaps_node"]));
+
+    // Moving a file out of the node's own folder is outside its scope too.
+    let f = Fixture::new()?;
+    git(&f.tree, &["mv", "src/chat/a.py", "docs/a.py"])?;
+    let reviewed = commit(&f.tree, &[])?;
+    commit(&f.repo, &[("docs/guide.txt", "updated\n")])?;
+    let report = f.check(1, &reviewed, None)?;
+    assert_eq!(report["outside_allowed"], json!(["docs/a.py"]));
+    Ok(())
+}
+
+#[test]
+fn shared_paths_always_need_review() -> Result<()> {
+    for path in [
+        "Cargo.lock",
+        ".github/workflows/ci.yml",
+        "AGENTS.md",
+        "web/package.json",
+        ".gitattributes",
+        "skills/x/SKILL.md",
+    ] {
+        let f = Fixture::new()?;
+        let reviewed = f.review()?;
+        commit(&f.repo, &[(path, "changed\n")])?;
+        let report = f.check(1, &reviewed, None)?;
+        assert_eq!(report["shared"], json!([path]));
+        assert_eq!(report["reasons"], json!(["shared_path_changed"]));
+    }
+    // The node's own side counts too, and a project can add paths.
+    let f = Fixture::new()?;
+    let reviewed = commit(&f.tree, &[("src/chat/Cargo.toml", "[package]\n")])?;
+    commit(&f.repo, &[("db/schema.sql", "create\n")])?;
+    let mut file: Value = serde_json::from_slice(&fs::read(&f.nodes)?)?;
+    file["shared_paths"] = json!(["DB/"]);
+    fs::write(&f.nodes, file.to_string())?;
+    assert_eq!(
+        f.check(1, &reviewed, None)?["shared"],
+        json!(["db/schema.sql", "src/chat/Cargo.toml"])
+    );
+    Ok(())
+}
+
+#[test]
+fn case_differences_still_overlap() -> Result<()> {
+    let f = Fixture::new()?;
+    let reviewed = f.review()?;
+    // Build the tree directly: a case-insensitive disk would merge the two folders.
+    let blob = git(&f.repo, &["rev-parse", "HEAD:docs/guide.txt"])?;
+    let entry = format!("100644,{blob},SRC/Chat/other.py");
+    git(&f.repo, &["update-index", "--add", "--cacheinfo", &entry])?;
+    git(&f.repo, &["commit", "-m", "case"])?;
+    git(&f.repo, &["reset", "--hard"])?;
+    let report = f.check(1, &reviewed, None)?;
+    assert_eq!(report["overlap"], json!(["SRC/Chat/other.py"]));
+    Ok(())
+}
+
+#[test]
+fn repeated_rebases_compare_with_the_reviewed_pair() -> Result<()> {
+    let f = Fixture::new()?;
+    let reviewed = f.review()?;
+    let mut head = String::new();
+    for text in ["one\n", "two\n"] {
+        commit(&f.repo, &[("docs/guide.txt", text)])?;
+        head = f.rebase()?;
+        let report = f.check(1, &reviewed, Some(&head))?;
+        assert_eq!(report["case_b_eligible"], true);
+        assert_eq!(report["base"], f.base);
+    }
+    // A change slipped into one rebase stays visible after the next clean one.
+    write(&f.tree, "src/chat/b.py", "drift\n")?;
+    git(&f.tree, &["commit", "-a", "--amend", "--no-edit"])?;
+    let drifted = git(&f.tree, &["rev-parse", "HEAD"])?;
+    assert_ne!(drifted, head);
+    commit(&f.repo, &[("docs/guide.txt", "three\n")])?;
+    let head = f.rebase()?;
+    let report = f.check(1, &reviewed, Some(&head))?;
+    assert_eq!(report["reasons"], json!(["delta_changed"]));
+    Ok(())
+}
+
+#[test]
+fn merge_commit_and_unrebased_candidate_are_rejected() -> Result<()> {
+    let f = Fixture::new()?;
+    let reviewed = f.review()?;
+    commit(&f.repo, &[("docs/guide.txt", "updated\n")])?;
+    let report = f.check(1, &reviewed, Some(&reviewed))?;
+    assert!(list(&report["reasons"]).contains(&"candidate_not_on_trunk"));
+    git(&f.tree, &["merge", "--no-edit", "main"])?;
+    let head = git(&f.tree, &["rev-parse", "HEAD"])?;
+    let report = f.check(1, &reviewed, Some(&head))?;
+    assert_eq!(report["delta_equal"], true);
+    assert_eq!(report["reasons"], json!(["candidate_contains_merge"]));
+    Ok(())
+}
+
+#[test]
+fn rewritten_trunk_and_bad_identities_are_blocked() -> Result<()> {
+    let f = Fixture::new()?;
+    let reviewed = f.review()?;
+    for bad in ["HEAD", BRANCH, &reviewed[..12], &"0".repeat(40)] {
+        f.check(2, bad, None)?;
+    }
+    git(&f.repo, &["commit", "--amend", "-m", "rewritten"])?;
+    let report = f.check(2, &reviewed, None)?;
+    assert_eq!(report["case"], "BLOCKED");
+    assert!(list(&report["reasons"])[0].contains("not an ancestor of trunk"));
+    // A local replacement must not hide the rewrite.
+    let trunk = git(&f.repo, &["rev-parse", "HEAD"])?;
+    git(&f.repo, &["replace", &trunk, &f.base])?;
+    f.check(2, &reviewed, None)?;
+    Ok(())
+}
+
+#[test]
+fn node_file_must_be_external_and_valid() -> Result<()> {
+    let mut f = Fixture::new()?;
+    let good = fs::read(&f.nodes)?;
+    let external = f.nodes.clone();
+    let reviewed = f.review()?;
+    let exclude = f.repo.join(".git/info");
+    fs::create_dir_all(&exclude)?;
+    fs::write(exclude.join("exclude"), "nodes.json\n")?;
+    for inside in [
+        f.repo.join("nodes.json"),
+        f.tree.join("nodes.json"),
+        f.repo.join(".git/nodes.json"),
+    ] {
+        fs::write(&inside, &good)?;
+        f.nodes = inside.clone();
+        f.check(2, &reviewed, None)?;
+        f.hygiene(2, &[])?;
+        if !inside.starts_with(f.repo.join(".git")) {
+            f.run(2, &["overlap", "--nodes", inside.to_str().unwrap()])?;
+        }
+        fs::remove_file(inside)?;
+    }
+    link_dir(&f.home.join("alias"), &f.home.join("host"))?;
+    f.nodes = f.home.join("alias/nodes.json");
+    f.check(2, &reviewed, None)?;
+    f.run(2, &["overlap", "--nodes", "host/nodes.json"])?;
+
+    f.nodes = external;
+    f.check(0, &reviewed, None)?;
+    for bad in [
+        json!({"id": "OTHER"}),
+        json!({"branch": "--all"}),
+        json!({"allowed_paths": ["../up"]}),
+        json!({"allowed_paths": []}),
+        json!({"expires": "tomorrow"}),
+        json!({"unknown": 1}),
+    ] {
+        f.set_nodes(&[node(bad)])?;
+        f.check(2, &reviewed, None)?;
+    }
+    fs::write(&f.nodes, "{")?;
+    f.hygiene(2, &[])?;
+    Ok(())
+}
+
+#[test]
+fn overlap_compares_fixed_prefixes() -> Result<()> {
+    let f = Fixture::new()?;
+    let nodes = f.nodes.to_str().unwrap();
+    let args = ["overlap", "--nodes", nodes];
+    f.run(0, &args)?;
+    let other = |paths: Value, contracts: Value| {
+        node(
+            json!({"id": "N2", "branch": "feat/two", "allowed_paths": paths,
+            "contract_paths": contracts}),
+        )
+    };
+    for (paths, contracts, code) in [
+        (json!(["src/chatter/"]), json!([]), 0),
+        (json!(["src/chat/deep/x.py"]), json!([]), 1),
+        (json!(["SRC/Chat"]), json!([]), 1),
+        (json!(["src/*.rs"]), json!([]), 1),
+        (json!(["**/x.rs"]), json!([]), 1),
+        (json!(["src/api/types.rs"]), json!([]), 1),
+        (json!(["docs/"]), json!(["src/chat/a.py"]), 1),
+        (json!(["docs/"]), json!(["src/api/types.rs"]), 0),
+    ] {
+        f.set_nodes(&[node(json!({})), other(paths, contracts)])?;
+        let report = f.run(code, &args)?;
+        assert_eq!(report["overlap"].as_array().unwrap().is_empty(), code == 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn hygiene_reports_without_calling_anything_deletable() -> Result<()> {
+    let f = Fixture::new()?;
+    write(&f.tree, "src/chat/wip.py", "unfinished\n")?;
+    commit(&f.repo, &[("docs/guide.txt", "updated\n")])?;
+    let report = f.hygiene(0, &["--sizes"])?;
+    let row = &report["worktrees"][1];
+    assert_eq!(row["state"], "merged_or_unstarted");
+    assert_eq!(row["unique_commits"], 0);
+    assert_eq!(row["behind"], 1);
+    assert_eq!(row["dirty"], 1);
+    assert!(row["size_bytes"].as_u64().is_some_and(|n| n > 0));
+    assert!(!report.to_string().contains("deletable"));
+
+    // Break every placement rule at once.
+    f.set_nodes(&[node(json!({"expires": "2020-01-01T00:00:00Z"}))])?;
+    write(&f.repo, "docs/guide.txt", "dirty\n")?;
+    fs::create_dir(f.home.join("worktrees/leftover"))?;
+    let stray = f.home.join("stray");
+    git(
+        &f.repo,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "feat/unknown",
+            stray.to_str().unwrap(),
+        ],
+    )?;
+    let gone = f.home.join("worktrees/gone");
+    git(
+        &f.repo,
+        &["worktree", "add", "--detach", gone.to_str().unwrap()],
+    )?;
+    fs::remove_dir_all(&gone)?;
+    let report = f.hygiene(1, &[])?;
+    assert_eq!(
+        report["reasons"],
+        json!([
+            "branch_not_in_nodes",
+            "detached_head",
+            "expired",
+            "folder_registration_mismatch",
+            "main_checkout_dirty",
+            "outside_worktrees_folder",
+            "unregistered_entry"
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+fn cleanup_only_inspects() -> Result<()> {
+    let f = Fixture::new()?;
+    let head = f.review()?;
+    let report = f.cleanup(1, &f.tree, &head, &[])?;
+    assert_eq!(report["reasons"], json!(["head_not_in_trunk"]));
+    git(&f.repo, &["merge", "--ff-only", BRANCH])?;
+
+    write(&f.tree, ".env", "TOKEN=example\n")?;
+    write(&f.tree, "target/out.bin", "x")?;
+    let external = f.home.join("target-b");
+    fs::create_dir(&external)?;
+    let before = f.contents()?;
+    let args = ["--target-dir", external.to_str().unwrap()];
+    let report = f.cleanup(3, &f.tree, &head, &args)?;
+    assert!(before == f.contents()?, "cleanup changed a file");
+    assert_eq!(report["ignored_to_review"], json!([".env"]));
+    assert_eq!(report["ignored_build_output"], json!(["target/"]));
+    assert_eq!(report["target_dirs"][0]["inside_worktree"], false);
+    let manual = list(&report["manual"]);
+    assert!(manual.contains(&"decide_ignored_file_preservation"));
+    assert!(manual.contains(&"handle_external_build_output"));
+    assert!(manual.contains(&"confirm_review_pass_and_user_approval"));
+
+    // Never accept output folders that hold a checkout.
+    for target in [&f.repo, &f.home, &f.home.join("worktrees")] {
+        let args = ["--target-dir", target.to_str().unwrap()];
+        let report = f.cleanup(1, &f.tree, &head, &args)?;
+        assert_eq!(report["reasons"], json!(["unsafe_target_dir"]));
+    }
+
+    // An index flag can hide an edit from Git status.
+    git(
+        &f.tree,
+        &["update-index", "--assume-unchanged", "docs/guide.txt"],
+    )?;
+    write(&f.tree, "docs/guide.txt", "hidden edit\n")?;
+    let report = f.cleanup(3, &f.tree, &head, &[])?;
+    assert_eq!(report["hidden_from_status"], json!(["docs/guide.txt"]));
+
+    f.cleanup(2, &f.tree, &f.base, &[])?;
+    f.cleanup(2, &f.repo, &head, &[])?;
+    write(&f.tree, "note.txt", "untracked\n")?;
+    f.cleanup(2, &f.tree, &head, &[])?;
+    Ok(())
+}
+
+#[test]
+fn cleanup_blocks_redirected_and_misplaced_worktrees() -> Result<()> {
+    let f = Fixture::new()?;
+    let alias = f.home.join("worktrees").join("alias");
+    link_dir(&alias, &f.tree)?;
+    assert_eq!(f.hygiene(1, &[])?["reasons"], json!(["unregistered_entry"]));
+    f.cleanup(2, &alias, &f.base, &[])?;
+
+    // A registered path that was replaced with a link to its moved folder.
+    let moved = f.home.join("moved");
+    fs::rename(&f.tree, &moved)?;
+    link_dir(&f.tree, &moved)?;
+    f.cleanup(2, &f.tree, &f.base, &[])?;
+
+    let stray = f.home.join("stray");
+    git(
+        &f.repo,
+        &["worktree", "add", "--detach", stray.to_str().unwrap()],
+    )?;
+    let report = f.cleanup(1, &stray, &f.base, &[])?;
+    assert_eq!(report["reasons"], json!(["outside_worktrees_folder"]));
+    Ok(())
+}

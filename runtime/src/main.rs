@@ -153,6 +153,11 @@ enum Command {
         #[command(subcommand)]
         action: SessionCommand,
     },
+    /// Read-only trunk-based development checks; grants no merge or deletion authority
+    Trunk {
+        #[command(subcommand)]
+        action: chaldea_runtime::trunk::Trunk,
+    },
     /// Check installed harness unattended permission capabilities
     Preflight {
         #[arg(long)]
@@ -628,6 +633,7 @@ fn main() -> Result<ExitCode> {
     let output = match cli.command {
         Command::Handoff(options) => return workflow::handoff(options),
         Command::Workflow(options) => return workflow::launch(options, &state_dir),
+        Command::Trunk { action } => return Ok(ExitCode::from(action.run())),
         Command::Verify {
             worktree,
             profile,

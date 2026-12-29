@@ -16,4 +16,5 @@ pub mod store;
 mod strategy;
 pub mod supervisor;
 pub mod trace_export;
+pub mod trunk;
 pub mod verification;

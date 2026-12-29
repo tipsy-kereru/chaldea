@@ -29,7 +29,7 @@ Score one point for a verified, in-budget solution meeting every rubric conditio
 
 **Stage 2:** Bind task ID, dispatch ID, round, reviewed revision, findings, repair commits, revalidation and three-party disk evidence. When Slack permissions and a channel are configured, include delivery receipts. Otherwise record reports as unsent, not as completed live reporting. Send progress state only, never restricted source material.
 
-**Stage 3:** The CI-tested head, reviewed head and head to merge must match. A new commit, base change or conflict resolution invalidates the previous judgment and requires revalidation/review. CONDITIONAL PASS, a missing required check or a manual bypass cannot authorize merging.
+**Stage 3:** The CI-tested head, reviewed head and head to merge must match. A new commit, base change or conflict resolution invalidates the previous judgment and requires revalidation/review; [`trunk check`](workflow.md#promotion-cases) reports a moved trunk but allows no carry-over yet. CONDITIONAL PASS, a missing required check or a manual bypass cannot authorize merging.
 
 **Stage 4:** Keep fixtures separate from answers so agents cannot memorize the ground truth. The minimum corpus includes normal progress, delayed saves, redelivery of an earlier-round message, required-test failure, stale memory, scope confusion, the three-round cap and duplicate Slack delivery. Run evaluation with a separate judge only when that stage's execution is requested.
 

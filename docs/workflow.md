@@ -324,6 +324,78 @@ Reviewer verdict includes inspection time and head SHA/dirty-diff hash. If a rev
 
 Use [verification contracts](unattended.md#verification-contracts) for unattended checks and local project profiles. A worker report, an old receipt or a successful process with zero selected tests is not proof. Inspect changed assertions and dependency boundaries even if mechanical checks pass.
 
+## Trunk-based integration
+
+Chaldea uses scaled trunk-based development: short branches, independent review before integration, one promotion at a time. Nobody commits to trunk directly ([D046](DECISIONS.md#d046--scaled-trunk-based-development-with-read-only-checks)).
+
+1. **Slice.** Each node can merge alone with the mandatory DoD passing. Aim for four hours from start to merge; 24 hours is the limit. Past it, split again or record an exception. Never shorten review to meet it.
+2. **Unfinished work.** Connect the entry point in the last slice. If that is impossible, use a flag the project already has: off by default, tested while off, with a planned removal node. A boundary behind a disabled flag still needs security review.
+3. **Integration branch.** Allowed only when intermediate states would break trunk. One per project, with an owner, end date and exit condition. Review every slice, then review the whole branch before it reaches trunk.
+4. **Promotion.** After the final PASS run `trunk check`. If required CI or protection exists, use a PR and the existing merge queue. Otherwise run `git merge --ff-only` in the clean trunk checkout. If Git refuses, trunk moved: check again.
+5. **Cleanup.** Confirm integration, run `trunk cleanup`, settle the manual items, then remove the worktree with separate authority before starting the next node.
+
+Run one implementation worker by default and at most three on nodes that pass `trunk overlap`. Start no new implementation while two nodes await promotion. These limits and the branch lifetimes are chosen values, not measured optima.
+
+### Trunk checks
+
+`chaldea-runtime trunk` reads Git and files. It never fetches, merges, rebases, resets or deletes, and it needs no state database or registration. Fetch first if a comparison needs remote state. Use the trusted absolute engine path, never a binary from the checkout or PATH.
+
+```text
+trunk hygiene --repo ABS --nodes FILE [--sizes] [--json]
+trunk overlap --nodes FILE [--json]
+trunk check   --repo ABS --nodes FILE --node ID --base B --reviewed R [--candidate H] [--json]
+trunk cleanup --repo ABS --worktree ABS --head SHA [--target-dir ABS]... [--json]
+```
+
+| Exit | Meaning |
+|---|---|
+| 0 | Passed with no further condition from this check |
+| 1 | Rule violation, possible overlap, or Case C |
+| 2 | BLOCKED: no verdict. Dirty tree, wrong identity, rewritten trunk, unsafe path, invalid node file, usage or Git error |
+| 3 | Conditional: manual or repeat work remains. A clean `cleanup` always returns 3 |
+
+Default output is one line. `--json` prints one object with `command`, `status`, `exit_code`, `reasons`, `authority` and the fields of that check. Invalid arguments exit 2 with a usage message instead. **No exit code grants merge or deletion authority**, and no check proves that a review took place.
+
+### Node file
+
+The coordinator keeps one JSON file at an absolute path outside every checkout, so a worker cannot change its own criteria. Links, relative paths, unknown fields and files over 64 KiB are rejected. It is separate from the engine plan.
+
+```json
+{"version": 1, "trunk": "main", "shared_paths": ["db/schema/"], "nodes": [
+  {"id": "chat-03", "branch": "feat/chat-03", "allowed_paths": ["src/chat/"],
+   "contract_paths": ["src/api/types.rs"], "carry_review": false,
+   "security_review": false, "expires": "2030-01-02T12:00:00Z"}]}
+```
+
+- `trunk` is a local branch, or a full `refs/remotes/...` name.
+- `contract_paths` lists types, callers and schemas the node depends on but does not edit.
+- `shared_paths` adds project API, schema or auth paths to the built-in list of manifests, lockfiles, toolchain settings, CI and agent instructions. It cannot remove any.
+- `carry_review` defaults to false. An omitted `security_review` counts as required.
+- `expires` is the branch limit in RFC 3339 form.
+
+### Promotion cases
+
+`B` is the reviewed base, `R` the reviewed head, `T` current trunk and `H` the rebased candidate.
+
+| Case | Condition | Next step |
+|---|---|---|
+| A, exit 0 | `T` equals `B` and the candidate, if given, is `R` | Keep the PASS and apply the remaining gates to `R` |
+| C, exit 1 | Trunk moved, or the candidate differs from `R` | Revalidate and review again; the round count continues |
+| BLOCKED, exit 2 | Identity, cleanliness or ancestry cannot be established | Fix the cause; do not promote |
+
+Case A does not re-judge scope: `outside_allowed` and `shared` are listed for the coordinator. Without `--candidate`, the result predicts what a rebase would face.
+
+**Case B is planned, not active.** It would let an opted-in node keep its review after a non-overlapping rebase, with every required check repeated on `H`. The tool already tests its conditions: ancestry and clean trees; node changes inside `allowed_paths`; no trunk change touching `allowed_paths` or `contract_paths`; no shared path on either side; `H` on `T` without merge commits; identical `git diff --raw --no-renames --no-abbrev` output for `B..R` and `T..H`; opt-in with no security review needed. Even when all hold it returns C with `case_b_eligible: true` and `carry_disabled_pending_phase2_proof`. Activation needs a Lean proof first. Always pass the original `B` and `R`, never the previous candidate. `patch_id_verbatim_equal` is reference output only.
+
+### What the other checks cannot tell
+
+- `overlap` compares the folders before the first wildcard, ignoring case. `src/*.rs` and `src/*.ts` count as overlapping; narrow the paths.
+- `hygiene` flags expired or unlisted local branches, detached worktrees, worktrees not directly inside a `worktrees` folder, folders and registrations that disagree, and uncommitted changes in the main checkout. `merged_or_unstarted` means only that a branch has no unique commit; it may hold unsaved work.
+- `cleanup` takes the main checkout's branch as trunk and blocks if the remote default differs. It lists ignored files such as `.env`, files hidden from Git status and build output outside the worktree. A squash merge reports `head_not_in_trunk`; settle it with the PR record.
+- Undeclared semantic dependencies stay invisible to every check.
+
+If the engine is missing or older, treat a moved trunk as Case C and apply the cleanup gates by hand.
+
 ## Browser tool selection
 
 Follow [`chal:verify`](../skills/verify/SKILL.md), user-selected tools, higher-priority harness instructions and mandatory project DoD. Verify installed capabilities and actual connections before use.

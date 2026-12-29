@@ -395,3 +395,14 @@ Decisions D001–D011 describe the authority and interfaces at the time of each 
 - No new approval gate, state file, tool or skill. The render is information, not a decision request.
 - No new lint. Briefs live outside this repository, and whether one changed the meaning is a judgment. A lint for the rule's wording would only prove that the sentence exists. The existing anchor check already fails if an owning section disappears while others point to it.
 - D021 ceilings are unchanged. The compact invocation line already used by other leaves replaced the standard long form where it remained, and sentences in run, context and implement that repeated a rule stated elsewhere were removed.
+
+## D046 — Scaled trunk-based development with read-only checks
+
+- Status: **APPROVED**, 2026-12-29. The owner chose short branches (target 4h, limit 24h), PR or merge queue where CI or protection is required and local `ff-only` otherwise, a judge-only tool, and per-node review carry-over only after a Lean proof.
+- Case: branches fell hundreds of commits behind, merged worktrees and build output stayed on disk, and one unrelated merge made every waiting PASS stale.
+- Direct commits to trunk are rejected. They would move the revision under review and make unreviewed work the baseline. Reviewed short branches keep one writer per worktree and the same-revision PASS.
+- `chaldea-runtime trunk` reuses the shipped engine, its Git isolation and its path matching. A separate script or binary would need its own distribution. `chaldea-verify` checks this package, not target projects.
+- The tool cannot write, so a wrong verdict cannot merge or delete anything. Exit 3 is separate from 0 so that `trunk cleanup && remove` cannot skip manual gates. Node criteria live outside every checkout.
+- Raw diffs decide equality, not patch IDs: `git patch-id --stable` ignores whitespace, so it misses a Python line moved out of its block.
+- Phase 1 changes no safety invariant: every moved trunk still needs revalidation and review. Phase 2 may activate Case B after proving that carry-over needs the original PASS, disjoint paths, an identical delta, opt-in and repeated checks.
+- Limits: undeclared semantic dependencies are not detected, Git alone cannot show that a commit was reviewed, and no efficiency gain has been measured. D021 ceilings are unchanged; the skill text was paid for by removing sentences that repeated other rules.

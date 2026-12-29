@@ -103,7 +103,7 @@ fn absolute(path: &Path) -> Result<PathBuf> {
 }
 
 // Resolve the existing prefix even when the state directory has not been created yet.
-fn resolve(path: &Path) -> Result<PathBuf> {
+pub(crate) fn resolve(path: &Path) -> Result<PathBuf> {
     let absolute = absolute(path)?;
     for prefix in absolute.ancestors() {
         match fs::canonicalize(prefix) {

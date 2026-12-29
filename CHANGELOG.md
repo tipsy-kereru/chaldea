@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Work in short branches: target four hours, limit 24. Promote reviewed nodes one at a time and clean up each worktree before starting the next.
+- Check branch hygiene, path overlap, promotion eligibility and cleanup readiness with the read-only `chaldea-runtime trunk`. It never merges or deletes. A moved trunk still requires a new review.
+
 ## 0.45.0 - 2026-12-29
 
 - Open every brief and handoff with the requester's exact words and the approved reference. Label interpretations and added limits. The original words win over them within the assigned scope and authority, and never widen either. Cut secrets always, and private names and paths for public destinations.

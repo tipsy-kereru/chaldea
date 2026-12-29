@@ -85,6 +85,10 @@ pub fn exit_code(status: ExitStatus) -> i64 {
 }
 
 fn git(root: &Path, args: &[&str]) -> io::Result<Output> {
+    git_at(root, args).output()
+}
+
+pub(crate) fn git_at(root: &Path, args: &[&str]) -> Command {
     let mut command = git_command();
     command.args([
         "-c",
@@ -92,11 +96,15 @@ fn git(root: &Path, args: &[&str]) -> io::Result<Output> {
         "-c",
         "core.hooksPath=/dev/null",
     ]);
-    command.args(args);
-    if args.first() == Some(&"diff") {
-        command.args(["--no-ext-diff", "--no-textconv"]);
+    // Flags follow the subcommand directly so a caller's `--` cannot turn them into paths.
+    if let Some(("diff", rest)) = args.split_first().map(|(first, rest)| (*first, rest)) {
+        command.args(["diff", "--no-ext-diff", "--no-textconv"]);
+        command.args(rest);
+    } else {
+        command.args(args);
     }
-    command.current_dir(root).output()
+    command.current_dir(root);
+    command
 }
 
 fn relative(raw: &str) -> bool {

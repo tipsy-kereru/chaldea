@@ -27,6 +27,7 @@ Preserve project authority and DoD. Portable installation requires checks before
 - Current issue/milestone: `<ID>`; goal: `<observable result>`.
 - Absolute project path: `<path>`; base branch/SHA: `<base>`.
 - Allowed changes: `<paths>`; excluded: `<paths/external repositories>`.
+- Trunk: `<main>`; branch lifetime: target `4h`, limit `24h`, then split or record an exception; integration: `<PR/merge queue where CI or protection is required, else local ff-only>`; node file outside checkouts: `<path>`; review carry-over: `off` (not active). Checks: [`chaldea-runtime trunk`](../docs/workflow.md#trunk-based-integration).
 - Trust stage: `1`; commit authority: `<scope>`; push/PR authority: `<scope>`; merge authority: `<scope or none>`.
 - Execution order: `<prerequisite contract → core implementation → integration → verification → documentation>`.
 - Question channel: `<user-designated tool>`; in a Spokenly environment, use `ask_user_dictation` for questions.
