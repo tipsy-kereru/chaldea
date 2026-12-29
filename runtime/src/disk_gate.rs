@@ -307,6 +307,14 @@ pub fn snapshot_worktree(root: &Path) -> Result<WorktreeSnapshot> {
     })
 }
 
+// Git splits the alternates variable on ':' or ';' unless an entry is C-quoted.
+fn alternate_path(path: &str) -> String {
+    if !path.contains([':', ';', '"', '\\']) {
+        return path.to_owned();
+    }
+    format!("\"{}\"", path.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
 /// Tree that committing everything in `snapshot` produces, with the same untracked and ignore
 /// rules. The index copy and new objects stay in a temporary folder, so neither the checkout's
 /// index nor its object store changes.
@@ -329,27 +337,34 @@ pub fn tree_id(root: &Path, snapshot: &WorktreeSnapshot) -> Result<String> {
     let objects = paths.next().context("missing object path")?;
     let temp = tempfile::tempdir()?;
     let copy = temp.path().join("index");
-    let modified = fs::metadata(index)?.modified()?;
-    fs::copy(index, &copy)?;
-    // Git rereads files at least as new as the index; a newer copy would hide a late edit.
-    File::options()
-        .write(true)
-        .open(&copy)?
-        .set_modified(modified)?;
+    match fs::metadata(index) {
+        Ok(meta) => {
+            fs::copy(index, &copy)?;
+            // Git rereads files at least as new as the index; a newer copy would hide a late edit.
+            File::options()
+                .write(true)
+                .open(&copy)?
+                .set_modified(meta.modified()?)?;
+        }
+        // Nothing was ever staged: Git starts from an empty index.
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
     let store = temp.path().join("objects");
     fs::create_dir(&store)?;
     let run = |args: &[&str]| -> Result<Vec<u8>> {
-        let output = git_at(root, args)
+        // A split index would write its shared part next to the real one.
+        let output = git_at(root, &["-c", "core.splitIndex=false"])
+            .args(args)
             .env("GIT_INDEX_FILE", &copy)
             .env("GIT_OBJECT_DIRECTORY", &store)
-            .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", objects)
+            .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", alternate_path(objects))
             .stdin(Stdio::null())
             .output()?;
         ensure!(output.status.success(), "cannot compute the worktree tree");
         Ok(output.stdout)
     };
-    // A split index would write its shared part next to the real one.
-    run(&["-c", "core.splitIndex=false", "add", "-A"])?;
+    run(&["add", "-A"])?;
     let tree = String::from_utf8(run(&["write-tree"])?)?.trim().to_owned();
     let after = snapshot_worktree(root)?;
     ensure!(

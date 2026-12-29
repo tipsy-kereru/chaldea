@@ -84,6 +84,122 @@ fn tree_follows_the_snapshot_and_never_a_stale_one() -> Result<()> {
     Ok(())
 }
 
+fn files_under(dir: &Path, found: &mut BTreeMap<std::path::PathBuf, Vec<u8>>) -> Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            files_under(&path, found)?;
+        } else {
+            found.insert(path.clone(), fs::read(&path)?);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn split_index_config_leaves_the_real_git_dir_untouched() -> Result<()> {
+    // The checkout's own index may be whole or already split when the setting is on.
+    for already_split in [false, true] {
+        let dir = fixture();
+        let root = dir.path();
+        assert!(git(root, &["config", "core.splitIndex", "true"])?
+            .status
+            .success());
+        if already_split {
+            fs::write(root.join("staged"), "staged\n")?;
+            assert!(git(root, &["add", "staged"])?.status.success());
+        }
+        fs::write(root.join("secret"), "edited\n")?;
+        fs::write(root.join("new"), "untracked\n")?;
+        let snapshot = snapshot_worktree(root)?;
+        let (mut before, mut after) = (BTreeMap::new(), BTreeMap::new());
+        files_under(&root.join(".git"), &mut before)?;
+        let shared = |path: &std::path::PathBuf| path.to_string_lossy().contains("sharedindex.");
+        assert_eq!(before.keys().any(shared), already_split);
+        let tree = tree_id(root, &snapshot)?;
+        files_under(&root.join(".git"), &mut after)?;
+        assert_eq!(
+            before.keys().collect::<Vec<_>>(),
+            after.keys().collect::<Vec<_>>()
+        );
+        assert!(before == after, "a file under .git changed");
+        commit(root);
+        let committed = git(root, &["rev-parse", "HEAD^{tree}"])?;
+        assert_eq!(std::str::from_utf8(&committed.stdout)?.trim(), tree);
+    }
+    Ok(())
+}
+
+#[test]
+fn tree_is_computed_without_an_index_file() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    assert!(git(root, &["init"])?.status.success());
+    let empty = [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.org",
+        "-c",
+        "commit.gpgSign=false",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "empty",
+    ];
+    assert!(git(root, &empty)?.status.success());
+    // Some Git versions write an empty index here; the case under test has none.
+    let index = root.join(".git/index");
+    if index.exists() {
+        fs::remove_file(&index)?;
+    }
+    fs::write(root.join("new"), "untracked\n")?;
+    let tree = tree_id(root, &snapshot_worktree(root)?)?;
+    assert!(!index.exists());
+    commit(root);
+    let committed = git(root, &["rev-parse", "HEAD^{tree}"])?;
+    assert_eq!(std::str::from_utf8(&committed.stdout)?.trim(), tree);
+    Ok(())
+}
+
+#[test]
+fn alternate_paths_are_quoted_only_when_git_would_split_them() {
+    for (path, expected) in [
+        ("/srv/repo/.git/objects", "/srv/repo/.git/objects"),
+        ("/srv/a:b/objects", r#""/srv/a:b/objects""#),
+        ("X:/a;b/objects", r#""X:/a;b/objects""#),
+        (r#"/srv/a"b/objects"#, r#""/srv/a\"b/objects""#),
+        (r"X:\a\objects", r#""X:\\a\\objects""#),
+        (r#"/srv/a\"b"#, r#""/srv/a\\\"b""#),
+    ] {
+        assert_eq!(alternate_path(path), expected);
+    }
+}
+
+#[test]
+fn tree_is_computed_below_a_path_with_list_separators() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir
+        .path()
+        .join(if cfg!(windows) { "a;b" } else { "a:b;\"c\\d" });
+    fs::create_dir(&root)?;
+    assert!(git(&root, &["init"])?.status.success());
+    let kept = root.join("kept");
+    fs::write(&kept, "committed\n")?;
+    // Git stores a file as new as the index again, which would hide an unreachable object store.
+    File::options()
+        .write(true)
+        .open(&kept)?
+        .set_modified(SystemTime::now() - Duration::from_secs(60))?;
+    commit(&root);
+    fs::write(root.join("new"), "untracked\n")?;
+    let tree = tree_id(&root, &snapshot_worktree(&root)?)?;
+    commit(&root);
+    let committed = git(&root, &["rev-parse", "HEAD^{tree}"])?;
+    assert_eq!(std::str::from_utf8(&committed.stdout)?.trim(), tree);
+    Ok(())
+}
+
 #[test]
 fn index_only_changes_and_touches_are_not_content_progress() -> Result<()> {
     let dir = fixture();
