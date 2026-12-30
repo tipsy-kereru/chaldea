@@ -1,7 +1,7 @@
 ---
 name: discover
 description: "Interview the user before planning: challenge the problem, demand, constraints, and completion criteria one question at a time, or grill (stress-test) a plan in decision-tree rounds; produce an approved discovery brief without implementing anything."
-metadata: {"version": "0.46.0"}
+metadata: {"version": "0.47.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 

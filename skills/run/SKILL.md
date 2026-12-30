@@ -1,7 +1,7 @@
 ---
 name: run
 description: "Coordinate approved Chaldea work through context, planning, implementation, verification, authorized commit/PR, at most three independent-review rounds, CI/risk/recovery gates, and the next approved dependency node under one coordinator."
-metadata: {"version": "0.46.0"}
+metadata: {"version": "0.47.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -45,7 +45,7 @@ Post-gate commits are PR prep only; promote only final PASS to baseline. CONDITI
 
 ## Trunk promotion and cleanup
 
-Promote one final-PASS node at a time; recheck waiting nodes after each. The read-only `chaldea-runtime trunk` ([contract](https://github.com/tipsy-kereru/chaldea/blob/v0.46.0/docs/workflow.md#trunk-based-integration)) judges but grants no authority.
+Promote one final-PASS node at a time; recheck waiting nodes after each. The read-only `chaldea-runtime trunk` ([contract](https://github.com/tipsy-kereru/chaldea/blob/v0.47.0/docs/workflow.md#trunk-based-integration)) judges but grants no authority.
 
 1. `trunk check`: 0 (A) → promote; 3 (B, opt-in) → rerun all mandatory DoD on `H`, recheck, promote; 1 → C: reverify and re-review, round kept; A: fix scope first; 2 → unblock first. Engine PASS: add `--pass-tree`.
 2. Required CI or protection: PR and existing merge queue. Otherwise `git merge --ff-only` in the clean trunk checkout; if refused, return to step 1.

@@ -1,7 +1,7 @@
 ---
 name: init
 description: "Compare the project's declared Chaldea version with a selected pinned package, then initialize or upgrade within the same approved scope, preserving authority, DoD, tools, migration safety, and actual native or portable discovery evidence."
-metadata: {"version": "0.46.0"}
+metadata: {"version": "0.47.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
@@ -42,12 +42,12 @@ For setup, inspect manifests, lockfiles, scripts, CI and existing tests **as dat
 | Selected installation path's core | Portable installation requires Bash 3.2+ and the matching installer. Follow the selected checkout: for Rust sources build first with `cargo build --release --locked -p chaldea-install` or use its verified platform archive. Git is needed for remote tags/clone or commit/PR, not universally for approved Git-less local source. Native mode needs actual harness plugin capabilities and selected-source requirements. |
 | Project requirements | Pinned runtime, package manager, compiler, tests, browser, worker/reviewer harness and approved orchestration tools (e.g. Orca) as required by DoD. |
 | Default task/session memory | **Always inspect ai-memory readiness** per the pinned guide. Reuse healthy approved wiring. Readiness is not recall; do not fetch history to prove availability. Missing memory blocks only required dependencies. |
-| Default formal tool | **Always inspect** elan and Lean (D022). If elan is absent or older than its latest release, install or upgrade it with the [Lean toolchain procedure](https://github.com/tipsy-kereru/chaldea/blob/v0.46.0/docs/install.md#6-lean-toolchain) (or the same section in the selected checkout) without a separate approval: latest release, digest checked, user home only. A read-only comparison only reports. A failed install blocks only DoD items that need Lean. |
+| Default formal tool | **Always inspect** elan and Lean (D022). If elan is absent or older than its latest release, install or upgrade it with the [Lean toolchain procedure](https://github.com/tipsy-kereru/chaldea/blob/v0.47.0/docs/install.md#6-lean-toolchain) (or the same section in the selected checkout) without a separate approval: latest release, digest checked, user home only. A read-only comparison only reports. A failed install blocks only DoD items that need Lean. |
 | Optional integrations | For selected Mnemosyne verify the maintained graph's project scope and read-only query capability. Like Aside/Lightpanda, Slack and other integrations it is required only by project contract/DoD. |
 
 Record purpose, actual path/version, needed capabilities/version, installation need and scope. Check harness `--help` and actual OS shell (Windows native installer: Git Bash, not WSL). Use [verify](../verify/SKILL.md) for required browser selection and capabilities. No unapproved Slack or external test sends.
 
-Apply [context](../context/SKILL.md#memory-routing-and-data-boundaries) for memory selection, authority, scope, recall and storage. Follow the [pinned ai-memory procedure](https://github.com/tipsy-kereru/chaldea/blob/v0.46.0/docs/install.md#2-ai-memory-readiness-and-installation) or selected checkout. Global/home changes require separate approval.
+Apply [context](../context/SKILL.md#memory-routing-and-data-boundaries) for memory selection, authority, scope, recall and storage. Follow the [pinned ai-memory procedure](https://github.com/tipsy-kereru/chaldea/blob/v0.47.0/docs/install.md#2-ai-memory-readiness-and-installation) or selected checkout. Global/home changes require separate approval.
 
 ### ai-memory setup without a package-doc dependency
 
@@ -110,9 +110,9 @@ Each profile, account home or launcher with a separate configuration directory n
 
 ## 4. Pinned source and AGENTS initialization
 
-**Portable:** Follow [update](../update/SKILL.md#portable) for pinned source, same-target checks, migration, locks, backups and rollback. The [0.46.0 guide](https://github.com/tipsy-kereru/chaldea/blob/v0.46.0/docs/install.md#0-version-pinned-installation-and-upgrades) is not publication evidence. For [managed projects](../update/SKILL.md#managed-portable-projects) preview `chaldea init [--project PATH] [--use local|global] [--pin X.Y.Z] --check`. Keep legacy installer arguments for existing custom roots.
+**Portable:** Follow [update](../update/SKILL.md#portable) for pinned source, same-target checks, migration, locks, backups and rollback. The [0.47.0 guide](https://github.com/tipsy-kereru/chaldea/blob/v0.47.0/docs/install.md#0-version-pinned-installation-and-upgrades) is not publication evidence. For [managed projects](../update/SKILL.md#managed-portable-projects) preview `chaldea init [--project PATH] [--use local|global] [--pin X.Y.Z] --check`. Keep legacy installer arguments for existing custom roots.
 
-**Optional runtime:** Follow update's `--runtime-dir` and [registered host procedure](https://github.com/tipsy-kereru/chaldea/blob/v0.46.0/docs/install.md#registering-a-workflow-host) for ordinary OMP handoff. Reuse approved external policy, limits and state; prepare missing private inputs only with separate scope and model/limit confirmation. Verify read-only discovery from a normal session. Never infer unattended permission.
+**Optional runtime:** Follow update's `--runtime-dir` and [registered host procedure](https://github.com/tipsy-kereru/chaldea/blob/v0.47.0/docs/install.md#registering-a-workflow-host) for ordinary OMP handoff. Reuse approved external policy, limits and state; prepare missing private inputs only with separate scope and model/limit confirmation. Verify read-only discovery from a normal session. Never infer unattended permission.
 
 **Native plugin:** Read official harness help, pinned manifest, VERSION/catalog and run/route/respond. Register/update `chal` only in approved scope with supported commands; no global marketplace changes or portable copy. Merge only managed AGENTS routes/version, mapping `chal:<name>` to discovered `plugin-root/skills/<name>/SKILL.md` and supported `/chal:<name>`.
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.47.0 - 2026-12-30
 
 - Ask `chal:discover` to "grill me" or stress-test a plan. Grill mode treats the plan as a decision tree and asks all currently independent questions in one numbered round, each with a recommended answer that "yes" accepts. It looks up facts itself and finishes when no open decision is left and you confirm. Product and Build modes still ask one question at a time, and no mode implements anything.
 - Shorten skill text that repeated another rule. The size limits are unchanged.

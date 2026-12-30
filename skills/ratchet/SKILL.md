@@ -1,7 +1,7 @@
 ---
 name: ratchet
 description: "Run verification-first pre-review dossiers (Feature Map, mechanical/UI/VLM gates, session hygiene) and ratchet recurring review defects into executable constraints with defect fixtures and backward prose pruning."
-metadata: {"version": "0.46.0"}
+metadata: {"version": "0.47.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
 
