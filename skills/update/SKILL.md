@@ -63,9 +63,8 @@ For direct installs and existing custom roots keep installer cwd, project, targe
 
 ```bash
 bash install.sh --project <project> --target <agents-or-claude> --skills-dir <actual-skills-root> --check
-# Only with installation/upgrade authority and valid inputs:
+# Only with installation/upgrade authority and valid inputs, then repeat the check above:
 bash install.sh --project <project> --target <agents-or-claude> --skills-dir <actual-skills-root>
-bash install.sh --project <project> --target <agents-or-claude> --skills-dir <actual-skills-root> --check
 ```
 
 | Check exit | Action |
@@ -80,9 +79,9 @@ Only with explicit approval for runtime placement, pass `--runtime-dir ABS` on b
 
 For a [registered host](https://github.com/tipsy-kereru/chaldea/blob/v0.46.0/docs/install.md#registering-a-workflow-host), retain the approved `--workflow-host ABS` with `--runtime-dir` throughout. Reconcile every affected worktree before replacing a shared engine. Confirm changed policy/limits separately. Verify `ENGINE handoff --worktree ROOT` returns the agreed binding; an engine-only check is insufficient.
 
-The Python v0.12.0 installer copied no scripts into portable roots. For an explicitly approved, stopped, separate v0.12.0 package only, include `--legacy-python-root <retired-package>` in all three commands above. Review `LEGACY_MANAGED` paths, require exact ownership hashes and preserve the reported backups. Follow the selected Rust guide's Python retirement procedure; never infer this path or delete Python files by extension.
+The Python v0.12.0 installer copied no scripts into portable roots. For an explicitly approved, stopped, separate v0.12.0 package only, include `--legacy-python-root <retired-package>` in both checks and the apply above. Review `LEGACY_MANAGED` paths, require exact ownership hashes and preserve the reported backups. Follow the selected Rust guide's Python retirement procedure; never infer this path or delete Python files by extension.
 
-Update catalog-owned `chal-<name>/SKILL.md`, bundled respond LICENSE and managed AGENTS markers, version and routes. Apply [init's bounded migration](../init/SKILL.md#bounded-project-state-and-owned-name-migration) only to catalog-listed legacy names and the approved project's single `.caldea` or `.calidea` → `.chaldea`. Preserve original bytes in nonclobbering backups. Reject both legacy roots together, an occupied destination, symlinks or special nodes before writes. No arbitrary rewrites, aliases or shims.
+Update catalog-owned `chal-<name>/SKILL.md`, bundled respond LICENSE and managed AGENTS markers, version and routes. Apply [init's bounded migration](../init/SKILL.md#bounded-project-state-and-owned-name-migration) only to catalog-listed legacy names and the approved project's single legacy state root, with all its backup and refusal rules. No arbitrary rewrites, aliases or shims.
 
 Preserve bytes outside AGENTS markers, other markers, authority/DoD, unmanaged user files, and external integrations. Matching installs preserve bytes and mtimes. Preserve actual backups, rollback on partial failure, shared-root concurrency protection, and interoperable legacy/current locks at the project and selected skill root. Never bypass unowned same-name files/symlinks by deleting, forcing, or inserting owner markers. Path changes require actual discovery and user-approved scope. Record actual backup paths, cwd/exits, recovery results, and remaining differences. Manual restoration covers only the approved change.
 
@@ -94,10 +93,10 @@ Follow [init's native procedure](../init/SKILL.md#4-pinned-source-and-agents-ini
 
 For a global-only change report the package check, not project activation. After project upgrade apply [init's policy offer](../init/SKILL.md#harness-and-model-policy). Checks never prompt.
 
-This skill itself is an upgrade target. After replacement reread the new update body. Files on disk do not imply current-session list/memory reload. Perform supported restart/reload in the approved same-project scope, then inspect actual discovery paths and loaded metadata in a **new session**.
+After replacement reread this skill's new body. Files on disk do not imply current-session list/memory reload. Perform supported restart/reload in the approved same-project scope, then inspect actual discovery paths and loaded metadata in a **new session**.
 
 For native mode confirm pinned tag/commit or approved development identity, manifest/VERSION, all catalog skills and bundled LICENSE at actual plugin paths, loaded metadata, `/chal:<name>` registration/invocation, corresponding native AGENTS paths/version, and actual backups. **Do not require portable check for native-only.** For portable mode confirm every catalog `chal-<name>/SKILL.md` through actual harness discovery, loaded version, LICENSE, logical AGENTS routing, same-argument check exit 0, and actual backups. Opening a desired absolute file alone proves neither automatic discovery nor native namespace registration.
 
-If a new session is unavailable, report "files upgraded and checked; actual harness loading unconfirmed," not full installation completion. For older copies at other paths inspect precedence/user configuration; do not delete them indiscriminately or restart/change other harnesses/projects.
+If a new session is unavailable, report "files installed or upgraded and checked; actual harness loading unconfirmed," not full installation completion. For older copies at other paths inspect precedence/user configuration; do not delete them indiscriminately or restart/change other harnesses/projects.
 
-Append to `context_end`: request/tag/remote, checkout revision/package version, pre-change declarations and metadata/comparison, project/harness/mode/skills-root, migration decisions, every loaded path/metadata, AGENTS changes/check cwd/exits/backups, preserved external settings, unexecuted work/blockers. Record already matching/no newer release/failure too. Upgrade reporting differs from session finalization/handoff; use [respond](../respond/SKILL.md) for user-facing presentation.
+Append to `context_end`: request/tag/remote, checkout revision/package version, pre-change declarations and metadata/comparison, project/harness/mode/skills-root, migration decisions, every loaded path/metadata, AGENTS changes/check cwd/exits/backups, preserved external settings, unexecuted work/blockers. Record already matching/no newer release/failure too. Use [respond](../respond/SKILL.md) for user-facing presentation.

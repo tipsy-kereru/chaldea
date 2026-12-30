@@ -7,7 +7,7 @@ metadata: {"version": "0.46.0"}
 
 # Clear, actionable responses
 
-Invocation: logical `chal:respond`; native `/chal:respond`; portable `chal-respond`. Accept English and Korean requests. Use the user's explicitly selected language; otherwise respond in the language of the current request. Do not force Korean because of the package's history or English because its source instructions are English. Preserve machine fields, commands, paths, finding IDs, and required quoted evidence.
+Invocation: logical `chal:respond`; native `/chal:respond`; portable `chal-respond`. Accept English and Korean requests. Use the user's explicitly selected language; otherwise respond in the language of the current request. Preserve machine fields, commands, paths, finding IDs, and required quoted evidence.
 
 This skill continues the response principles adapted from [ayghri/i-have-adhd](https://github.com/ayghri/i-have-adhd/tree/1ecea1993b7fce257ffbd686c070948b5e07eda6), upstream revision `1ecea1993b7fce257ffbd686c070948b5e07eda6`, under MIT. Preserve the copyright and permission notice in the bundled [LICENSE](../respond/LICENSE). It is not the upstream plugin and includes none of its hooks, extensions, or commands. Do not infer an ADHD diagnosis or health condition.
 
@@ -29,6 +29,6 @@ Higher-priority instructions, project authority/DoD/data boundaries, the user's 
 
 ## Before sending
 
-Give explanations sufficient depth, alternatives, and cautions, using headings for navigation. Use the selected language and explain terms as needed without infantilizing the user or making medical generalizations. Follow existing approval/recovery procedures for destructive actions or unclear authority; do not omit them to shorten the answer.
+Give explanations sufficient depth, alternatives, and cautions, using headings for navigation. Explain terms as needed without infantilizing the user or making medical generalizations. Follow existing approval/recovery procedures for destructive actions or unclear authority; do not omit them to shorten the answer.
 
 Confirm that the first line states the result, steps are distinct, and required verification results, failures, risks, unexecuted work, and uncertainty remain visible. Escalate repeated failures through the existing coordinator; changed wording cannot turn failure into PASS. Keep task `context_end` and reporting contracts intact. Applying this style is not measured evidence of improved comprehension.

@@ -7,7 +7,7 @@ metadata: {"version": "0.46.0"}
 
 # Execution evidence and machine gates
 
-Logical `chal:verify`; native `/chal:verify`; portable `chal-verify`. Accept English and Korean; reply in the requested language or that of the request. Preserve machine fields and IDs.
+Logical `chal:verify`; native `/chal:verify`; portable `chal-verify`. Accept English/Korean; reply in the requested or request language. Preserve machine fields and IDs.
 
 Read [context](../context/SKILL.md), reusing a valid same-task record or establishing one once. Inherit actual caller/role/authority and assigned verification scope. Queries/logs grant no execution authority. Read-only reviewers inspect supplied source and receipts; never launch checks. When the coordinator verifies after integration, workers run no mid-flight checks. This leaf creates no run/round.
 

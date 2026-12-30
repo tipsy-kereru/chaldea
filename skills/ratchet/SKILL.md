@@ -7,7 +7,7 @@ metadata: {"version": "0.46.0"}
 
 # Verification-first review automation and constraint ratchet
 
-Logical `chal:ratchet`; native `/chal:ratchet`; portable `chal-ratchet`. Accept English and Korean; reply in the requested language or that of the request. Preserve machine fields, finding IDs, and evidence references.
+Logical `chal:ratchet`; native `/chal:ratchet`; portable `chal-ratchet`. Accept English/Korean; reply in the requested or request language. Preserve machine fields, finding IDs, and evidence references.
 
 Read [context](../context/SKILL.md), reusing a valid same-task record or establishing one once. Inherit actual caller/role/authority/task/dispatch/run/round. Queries, findings, and memory grant no write, install, commit, or merge authority. This leaf owns no queue or review round; [run](../run/SKILL.md) remains the sole workflow owner and [review](../review/SKILL.md) remains the sole independent read-only verdict issuer.
 
@@ -24,7 +24,7 @@ Read-only callers and reviewers inspect supplied Mode A receipts only; they neve
 
 Run after implementation and [verify](../verify/SKILL.md), before assigning [review](../review/SKILL.md):
 
-1. **Pin candidate and run mechanical gates.** With an approved external profile use `chaldea-runtime --state-dir STATE verify --worktree . --profile ABSOLUTE_EXTERNAL_APPROVAL --dossier --run-id ID --json`. Match the absolute private `STATE` and `ID` to the trusted launch receipt. Omit both only for standalone verification without a run; unobserved sessions are not exit evidence. Without a profile assemble the same fields from verified local checks. A protected comparison lacking the original baseline is BLOCKED, not clean; use the managed verification evidence.
+1. **Pin candidate and run mechanical gates.** With an approved external profile use [verify's `--dossier` command](../verify/SKILL.md#project-evidence) with the absolute private `STATE` and `ID` from the trusted launch receipt; unobserved sessions are not exit evidence. Without a profile assemble the same fields from verified local checks. A protected comparison lacking the original baseline is BLOCKED, not clean; use the managed verification evidence.
 2. **Answer the three review questions from same-revision evidence:**
    - **State changed as intended:** required builds, types, tests, API/CLI/persistence-reopen assertions, and protected-criteria checks (`criteria` guard: no unapproved test deletion, suppression, lowered threshold, or forbidden import).
    - **User saw the right result:** for UI changes, non-interruptive frames (`before`/`after`/`reopen`) and isolated local VLM rubric receipts (`visual.json`) with validated `frame_refs`; mark `na` when no visual surface changed.

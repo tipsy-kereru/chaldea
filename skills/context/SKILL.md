@@ -7,7 +7,7 @@ metadata: {"version": "0.46.0"}
 
 # Task context and evidence
 
-Logical `chal:context`; native `/chal:context`; portable `chal-context`. Accept English and Korean; reply in the requested language or that of the request. Preserve machine fields and IDs.
+Logical `chal:context`; native `/chal:context`; portable `chal-context`. Accept English/Korean; reply in the requested or request language. Preserve machine fields and IDs.
 
 ## Inputs and authority
 

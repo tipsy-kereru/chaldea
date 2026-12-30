@@ -1,6 +1,6 @@
 ---
 name: discover
-description: "Interview the user before planning: challenge the problem, demand, constraints, and completion criteria one question at a time, compare approaches, and produce an approved discovery brief for plan without implementing anything."
+description: "Interview the user before planning: challenge the problem, demand, constraints, and completion criteria one question at a time, or grill (stress-test) a plan in decision-tree rounds; produce an approved discovery brief without implementing anything."
 metadata: {"version": "0.46.0"}
 ---
 <!-- chaldea:managed-skill:v1 -->
@@ -9,7 +9,7 @@ metadata: {"version": "0.46.0"}
 
 Logical `chal:discover`; native `/chal:discover`; portable `chal-discover`. Accept English and Korean requests such as "Help me think this through before we build it" or "만들기 전에 인터뷰부터 해줘." Reply in the requested language or that of the request; preserve machine fields and IDs.
 
-Use this skill when the goal, target user, value, scope, or completion criteria are still unclear. It turns an idea into a decision record that [plan](../plan/SKILL.md) can decompose. When the goal, scope, and DoD are already approved and specific, skip it and go to plan.
+Use this skill when the goal, target user, value, scope, or completion criteria are still unclear. It turns an idea into a decision record that [plan](../plan/SKILL.md) can decompose. When the goal, scope, and DoD are already approved and specific, skip it and go to plan, unless the user asks to be grilled.
 
 ## Entry contract
 
@@ -20,9 +20,9 @@ Read [context](../context/SKILL.md), reusing a valid same-task record or establi
 ## Interview rules
 
 1. **Research before asking.** Read project rules, README, relevant source, recent history, and existing design/discovery documents first. Never ask what tools can observe. If a prior brief covers the same topic, ask whether to build on it or replace it.
-2. **One question at a time, then wait.** Never batch questions. Use the question channel the project or context designates (for example `ask_user_dictation` in a Spokenly environment); otherwise, for discrete choices, use the harness's structured-question tool when available, with 2–4 options and exactly one marked recommended. For open questions, write the question, one line on why it matters, and what a specific answer looks like, then stop and wait.
+2. **One question at a time, then wait.** Never batch questions; only [Grill rounds](#grill-rounds) may. Use the question channel the project or context designates (for example `ask_user_dictation` in a Spokenly environment); otherwise, for discrete choices, use the harness's structured-question tool when available, with 2–4 options and exactly one marked recommended. For open questions, write the question, one line on why it matters, and what a specific answer looks like, then stop and wait.
    When no user can answer (a dispatched worker or non-interactive caller), do not wait indefinitely: complete what source and the brief support, set status NEEDS_CONTEXT, list the unanswered questions, and return to the coordinator.
-3. **Skip what is already answered.** Skip a question when the request or source already answers it. When the user says to proceed, shows impatience, or supplies a complete plan, skip the remaining questions but still run Premises and Approaches.
+3. **Skip what the request or source already answers.** When the user says to proceed, shows impatience, or supplies a complete plan (except in Grill mode), skip the remaining questions but still run Premises and Approaches.
 4. **Push for specificity.** For vague or hypothetical answers, follow up at most twice per question. Ask for a named person or role, an observed behavior, a number, or a current workflow. Turn undefined terms like "better" into a concrete hypothesis and ask whether it fits.
 5. **Take a position.** After each substantive answer, assess the strongest version of the claim, explain why it holds or fails, and name evidence that would change your view. Acknowledge well-supported answers briefly without praise and move to the next harder question.
 6. **Name recognizable failure patterns** when the evidence shows one: a solution looking for a problem, hypothetical users, interest mistaken for demand, a platform that must be complete before anyone gets value, or undefined success.
@@ -36,12 +36,13 @@ Confirm in one sentence who needs what observable outcome. Separate examples fro
 
 - **Product mode:** something intended for users or customers, including internal tools with real users. Diagnose value and demand.
 - **Build mode:** personal projects, learning, prototypes, infrastructure, or a technical change to an existing system. Explore the most useful or delightful version, then constrain it.
+- **Grill mode:** the user has a plan or design and wants it challenged: "grill me", "stress-test this plan", "내 계획 파고들어 봐", "설계 스트레스 테스트", "의사결정 트리 점검". See [Grill rounds](#grill-rounds).
 
 Switch modes, and say so, when the evidence changes (for example, a side project acquires paying users).
 
 ### 2. Interview
 
-Select only the questions the current stage needs. Ask product questions first, then technical ones.
+Ask product questions first, then technical ones.
 
 **Product questions.** Choose by stage: before a product exists, P1–P3; with users, P2, P4, P5; with paying customers, P4–P6. Purely technical work skips to the technical questions.
 
@@ -54,9 +55,9 @@ Select only the questions the current stage needs. Ask product questions first, 
 | P5 Observation | What surprised you while watching someone use it or the workaround? | A first-hand observation, not a demo walkthrough. |
 | P6 Durability | Why does this become more necessary over time, and what would make it obsolete? | A specific thesis, not market growth statistics. For internal work: does it survive losing its sponsor? |
 
-In build mode replace P1–P6: most compelling version, audience, fastest usable path, nearest alternative and difference, then a 10x possibility. Ask one at a time; propose an unexpected direction before narrowing. Exploration is not MVP scope: choose the smallest useful outcome with yes/no checks.
+In build mode replace P1–P6: most compelling version, audience, fastest usable path, nearest alternative and difference, then a 10x possibility. Propose an unexpected direction before narrowing. Exploration is not MVP scope: choose the smallest useful outcome with yes/no checks.
 
-**Technical questions.** Ask these in both modes unless already answered.
+**Technical questions.** Ask these in Product and Build modes unless already answered. In Grill mode add the unanswered ones to the tree.
 
 | ID | Question intent | Feeds |
 |---|---|---|
@@ -68,6 +69,17 @@ In build mode replace P1–P6: most compelling version, audience, fastest usable
 | T6 Risk | What could go wrong after release, and how would it be reverted? | Risk and How to revert |
 
 External web research is optional. Ask before searching, and use generalized category terms, never private product details, names, or code.
+
+#### Grill rounds
+
+Grill mode replaces P1–P6 and one-at-a-time asking with rounds. All other rules and gates apply, including NEEDS_CONTEXT when no user can answer.
+
+1. **Map the tree.** List the plan's decisions, stated or assumed, and which decisions depend on which.
+2. **Look up facts yourself.** Ask the user only for decisions. Where delegation is available and authorized, prefer a read-only subagent with fresh context. Label a fact you cannot confirm as unknown.
+3. **Ask the frontier.** Put every open decision whose prerequisites are settled into one round, numbered `Q1`, `Q2`… Hold a question that depends on any open answer, including one in this round, for a later round. If the question tool cannot fit the round, use plain text.
+4. **Recommend.** Give each question a concrete recommended answer and one line of reasoning, worded so that "yes" or "응" accepts it. A bare yes accepts the whole round's recommendations but grants no authority.
+5. **Wait, then recompute.** Silence is not acceptance: unanswered questions and interview rule 4 follow-ups join the next round. Reopen decisions that a new answer undermines.
+6. **Finish** when the frontier is empty, every branch is checked, no assumption is left unstated and the user confirms the shared understanding. Then continue to Premises. If the user stops early, record unchecked branches under Open questions.
 
 ### 3. Premises
 
@@ -83,12 +95,12 @@ Write a decision record, not a transcript: one bullet per decision with its reas
 
 ```markdown
 # Discovery: <title>
-Date: <date> · Mode: <product|build> · Status: <DONE|DONE_WITH_CONCERNS|DRAFT|NEEDS_CONTEXT>
+Date: <date> · Mode: <product|build|grill> · Status: <DONE|DONE_WITH_CONCERNS|DRAFT|NEEDS_CONTEXT>
 Supersedes: <prior brief path, if any>
 
 ## Original request  <!-- per context -->
 ## Problem
-## Evidence           <!-- demand and status quo in product mode; motivation in build mode -->
+## Evidence           <!-- demand and status quo in product mode; motivation in build mode; the plan examined in grill mode -->
 ## First user and narrowest version
 ## Goal and non-goals
 ## Constraints
@@ -113,4 +125,8 @@ Status meanings: **DONE**, the user approved the brief; **DONE_WITH_CONCERNS**, 
 
 ## Provenance
 
-The interview shape adapts ideas from the `office-hours` skill in [garrytan/gstack](https://github.com/garrytan/gstack/tree/f0cd9f8c4b453c1eadd714e4149174ee01179eae/office-hours), upstream revision `f0cd9f8c4b453c1eadd714e4149174ee01179eae`, MIT: one-question interviewing, specificity pushback, stage-based forcing questions, premise confirmation, and alternative comparison before a design record. The wording here is original. Upstream text, scripts, telemetry, learning and profile stores, second-model review, and design-document helpers are neither copied nor required at runtime.
+The interview shape adapts ideas from the `office-hours` skill in [garrytan/gstack](https://github.com/garrytan/gstack/tree/f0cd9f8c4b453c1eadd714e4149174ee01179eae/office-hours), MIT: one-question interviewing, specificity pushback, stage-based forcing questions, premise confirmation, and alternative comparison before a design record.
+
+Grill mode adapts ideas from the `grilling` skill in [mattpocock/skills](https://github.com/mattpocock/skills/tree/558baad362af1352fb24c7998d758ba15ed8d581/skills/productivity/grilling), upstream revision `558baad362af1352fb24c7998d758ba15ed8d581`, MIT: decision-tree frontier rounds, recommendations that "yes" accepts, fresh-context fact lookup, and completion at an empty frontier.
+
+The wording here is original. No upstream files are copied or required at runtime.

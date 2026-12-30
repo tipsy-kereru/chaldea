@@ -46,6 +46,7 @@ Use English or Korean. Documentation is written in English; agents should answer
 /chal:init Check this project's installed version and perform the necessary setup or upgrade. Preserve existing project rules and the actual skill root.
 /chal:init Compare versions only. Do not install, upgrade, or modify files.
 /chal:discover Interview me about a team-invite feature before we plan anything.
+/chal:discover Grill me on this migration plan.
 /chal:run Implement the approved login-fix milestone, verify the behavior, and complete independent review.
 /chal:route Investigate duplicate payment attempts without modifying files.
 /chal:review Review the current changes against project requirements and execution evidence.
@@ -56,6 +57,7 @@ Korean requests use the same scope and permission rules:
 ```text
 /chal:init 이 프로젝트의 버전을 비교하고 필요한 초기화·갱신을 진행해. 기존 규칙과 스킬 경로는 유지해.
 /chal:discover 만들기 전에 이 아이디어를 인터뷰 방식으로 같이 정리해 줘.
+/chal:discover 내 계획 파고들어 봐.
 /chal:run 승인된 마일스톤을 구현·검증·독립 리뷰까지 진행해.
 /chal:route 이 오류의 원인만 조사해. 파일은 수정하지 마.
 ```
@@ -106,7 +108,7 @@ A local-only task can finish without creating a commit or PR when the project pe
 | [`chal:route`](skills/route/SKILL.md) | Classify a request and execute the appropriate skill. |
 | [`chal:init`](skills/init/SKILL.md) | Compare versions, prepare the project, and perform necessary scoped upgrades. |
 | [`chal:context`](skills/context/SKILL.md) | Establish and reconcile task context against current source and reports. |
-| [`chal:discover`](skills/discover/SKILL.md) | Interview the user one question at a time before planning and record an approved discovery brief. |
+| [`chal:discover`](skills/discover/SKILL.md) | Interview the user one question at a time before planning, or grill an existing plan in rounds of independent questions, and record an approved discovery brief. |
 | [`chal:harness`](skills/harness/SKILL.md) | Discover installed harnesses, real logins, remaining usage and Artificial Analysis model rankings, show the recorded policy read-only, or recommend and with confirmation save coordinator, worker-tier, reviewer, usage-limit fallback and approval rows. |
 | [`chal:optimize`](skills/optimize/SKILL.md) | Improve one approved metric over a bounded series of measured attempts; uses paper-moon when it is installed and existing authority covers its branch and commits, otherwise a small built-in loop. |
 | [`chal:plan`](skills/plan/SKILL.md) | Define scope, dependencies, ownership, and executable completion criteria. |

@@ -7,7 +7,7 @@ metadata: {"version": "0.46.0"}
 
 # Executable work planning
 
-Logical `chal:plan`; native `/chal:plan`; portable `chal-plan`. Accept English and Korean; reply in the requested language or that of the request. Preserve machine fields and IDs.
+Logical `chal:plan`; native `/chal:plan`; portable `chal-plan`. Accept English/Korean; reply in the requested or request language. Preserve machine fields and IDs.
 
 ## Entry contract
 

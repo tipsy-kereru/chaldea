@@ -12,7 +12,7 @@ Read the `Chaldea version: X.Y.Z` line in the managed block of the project's AGE
 
 ## Which skill to enter
 
-Use `chal:route <request>`; it selects and executes the leaf ([route](../skills/route/SKILL.md)). Use `chal:run` for the whole approved loop ([run](../skills/run/SKILL.md)), `chal:init` for setup, `chal:discover` when the goal is unclear. The inventory is the [catalog](../skills/catalog.json). Portable installs expose the same skills as `chal-<name>`.
+Use `chal:route <request>`; it selects and executes the leaf ([route](../skills/route/SKILL.md)). Use `chal:run` for the whole approved loop ([run](../skills/run/SKILL.md)), `chal:init` for setup, `chal:discover` when the goal is unclear or you want a plan stress-tested ("grill me"). The inventory is the [catalog](../skills/catalog.json). Portable installs expose the same skills as `chal-<name>`.
 
 ## Roles
 

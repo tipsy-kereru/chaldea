@@ -7,7 +7,7 @@ metadata: {"version": "0.46.0"}
 
 # Project initialization and required tools
 
-Logical `chal:init`; native `/chal:init`; portable `chal-init`. Accept English and Korean; reply in the requested language or that of the request. Preserve machine fields and IDs.
+Logical `chal:init`; native `/chal:init`; portable `chal-init`. Accept English/Korean; reply in the requested or request language. Preserve machine fields and IDs.
 
 Source work does not authorize setup here or at home. For version lookup, compare read-only and stop: no project profiling, commands from the project, writes, installs or prompts.
 
@@ -47,7 +47,7 @@ For setup, inspect manifests, lockfiles, scripts, CI and existing tests **as dat
 
 Record purpose, actual path/version, needed capabilities/version, installation need and scope. Check harness `--help` and actual OS shell (Windows native installer: Git Bash, not WSL). Use [verify](../verify/SKILL.md) for required browser selection and capabilities. No unapproved Slack or external test sends.
 
-Apply [context](../context/SKILL.md) for selection, recall, scope and storage (`off` skips automatic reads including handoffs). Settings grant no access or installation. Static MCP requires exact workspace and project; only a lifecycle-session bridge may omit both. Follow the [pinned ai-memory procedure](https://github.com/tipsy-kereru/chaldea/blob/v0.46.0/docs/install.md#2-ai-memory-readiness-and-installation) or selected checkout. Global/home changes require separate approval.
+Apply [context](../context/SKILL.md#memory-routing-and-data-boundaries) for memory selection, authority, scope, recall and storage. Follow the [pinned ai-memory procedure](https://github.com/tipsy-kereru/chaldea/blob/v0.46.0/docs/install.md#2-ai-memory-readiness-and-installation) or selected checkout. Global/home changes require separate approval.
 
 ### ai-memory setup without a package-doc dependency
 
@@ -62,15 +62,13 @@ Portable skills omit `docs/install.md`. If the pinned guide is unavailable, appl
 ai-memory install-mcp --client <supported-client> --config-file <approved-mcp-config>
 ai-memory install-hooks --agent <supported-agent> --config-file <approved-hook-config>
 ai-memory install-instructions --target <approved-project-file> --no-skills --print
-# ONLY after authorization for each exact change:
-ai-memory install-mcp --client <supported-client> --config-file <approved-mcp-config> --apply
-ai-memory install-hooks --agent <supported-agent> --config-file <approved-hook-config> --apply
+# ONLY after authorization for each exact change: repeat install-mcp and install-hooks with --apply, and run:
 ai-memory install-instructions --target <approved-project-file> --no-skills
 ```
 
 `install-instructions` has **no `--apply` option**: omitting `--print` already writes the target, and omitting `--no-skills` also installs managed skills. Keep `--target` explicit to avoid auto-detecting/writing multiple files; preserve ai-memory/Chaldea/project blocks and third-party handlers. Separate approval is needed for ai-memory skills and their exact root. Read-only reviewers do not apply any form. Strict no-write inspection must avoid CLI log writes or use an approved isolated data/config directory.
 
-4. Reload only the approved harness; record actual MCP recall separately from loaded hooks and capture. With authorized capture, inspect effective exclusions and `ai-memory doctor --workspace <exact-workspace> --project <exact-project> --json`; compare exact-session observations around permitted nonsecret work, not just aggregate growth. Exclusions are not comprehensive secret removal. At actual session termination only verify that exact session's summary/handoff; do not finalize each task or duplicate native closure. Use [context](../context/SKILL.md#recall-and-storage-points) for storage and handoff authority.
+4. Reload only the approved harness; record actual MCP recall separately from loaded hooks and capture. With authorized capture, inspect effective exclusions and `ai-memory doctor --workspace <exact-workspace> --project <exact-project> --json`; compare exact-session observations around permitted nonsecret work, not just aggregate growth. Exclusions are not comprehensive secret removal. Use [context](../context/SKILL.md#close-and-hand-off) for storage, handoff authority and session closure.
 
 ### Optional pstack companion
 
@@ -97,11 +95,11 @@ The user adds one `deft` entry at user scope for the harness they use. Chaldea g
 | Harness | Add at user scope | Registered check | Caveats |
 |---|---|---|---|
 | Claude Code 2.1.332 | `claude mcp add --transport http --scope user deft https://usedeft.dev/mcp` | `claude mcp get deft` shows `Connected` | Writes `~/.claude.json`. A profile with its own `CLAUDE_CONFIG_DIR` needs the same command run with that variable set. |
-| Codex CLI 0.172.0 | `codex mcp add deft --url https://usedeft.dev/mcp` | `codex mcp get deft` | Writes `[mcp_servers.deft]` to `config.toml` under `CODEX_HOME` (default `~/.codex`); another `CODEX_HOME` is a separate profile. The command re-serializes the file and can drop comments: copy it first. |
+| Codex CLI 0.172.0 | `codex mcp add deft --url https://usedeft.dev/mcp` | `codex mcp get deft` | Writes `[mcp_servers.deft]` to `config.toml` under `CODEX_HOME` (default `~/.codex`). The command re-serializes the file and can drop comments: copy it first. |
 | Antigravity CLI (agy) 1.5.20 | `agy mcp add --type http deft https://usedeft.dev/mcp` | `agy mcp list` | Writes `~/.gemini/config/mcp_config.json`; launches with another Gemini home (`agy acp --gemini-dir`) do not see it. Headless runs auto-deny MCP tools: approve in an interactive session, or allow one run with `--settings '{"permissions":{"allow":["mcp(deft/list_topics)"]}}'`. |
 | OMP 19.4.0 | `/mcp add` in the TUI, or merge `"deft": {"type": "http", "url": "https://usedeft.dev/mcp"}` into `mcpServers` in `~/.omp/agent/mcp.json` | `/mcp list` | Run `/mcp reload` in open sessions. A named profile (`omp --profile <name>`) reads its own `~/.omp/profiles/<name>/agent/mcp.json`. |
 
-Each profile, account home or launcher with a separate configuration directory needs its own entry. Smoke test in a new or reloaded session of that harness: ask the agent to call Deft `list_topics` with no arguments; topic slugs such as `accessibility` and `react` confirm the connection. Remove with `claude mcp remove deft -s user`, `codex mcp remove deft`, `agy mcp remove deft`, or by deleting the OMP entry. Upstream instructions: <https://usedeft.dev/docs/mcp>.
+Each profile, account home or launcher with a separate configuration directory needs its own entry. Smoke test in a new or reloaded session of that harness: ask the agent to call Deft `list_topics` with no arguments; topic slugs such as `accessibility` and `react` confirm the connection. Remove with `claude mcp remove deft -s user`, `codex mcp remove deft`, `agy mcp remove deft`, or by deleting the OMP entry.
 
 ## 3. Prepare missing required tools
 
@@ -122,9 +120,8 @@ For bounded project-state migration in native-only mode, first inspect actual pl
 
 ```bash
 bash install.sh --project <approved-project> --project-state-only --check
-# Only when migration is needed and approved:
+# Only when migration is needed and approved, then repeat the check above:
 bash install.sh --project <approved-project> --project-state-only
-bash install.sh --project <approved-project> --project-state-only --check
 ```
 
 The helper checks managed declarations and migrates only project state with backups, rollback and both project locks. No AGENTS writes or skills/home access; omit `--target` and `--skills-dir`. Its read-only check (0=match, 1=migration, 2=conflict) proves no loading. Merge native AGENTS separately after success.
@@ -133,8 +130,8 @@ Reuse existing project DoD/roles/verification commands/Testing/Risk/How to rever
 
 ## 5. Discovery, loading, and completion
 
-Use [update's completion checks](../update/SKILL.md#4-actual-loading-and-completion) in a **new session of the same project**. Verify the discovered path and loaded version of every skill in the verified selected catalog, not merely file presence. Confirm preserved outside-marker bytes and separately approved policy changes.
+Use [update's completion checks](../update/SKILL.md#4-actual-loading-and-completion) in a **new session of the same project** for every skill in the verified selected catalog. Confirm preserved outside-marker bytes and separately approved policy changes.
 
-If a new session is unavailable, say "files initialized and checked; actual harness loading unconfirmed." A binary alone means "installed; connection/round trip unconfirmed." Missing required tools/DoD/loading/reporting prevents full readiness. Missing ai-memory is a memory limitation rather than a coding blocker unless project DoD requires it; Mnemosyne remains optional. Record capture, recall and closure separately from CLI/server or MCP file presence.
+A binary alone means "installed; connection/round trip unconfirmed." Missing required tools/DoD/loading/reporting prevents full readiness. Record capture, recall and closure separately from CLI/server or MCP file presence.
 
-Append to existing `context_end`: pre-change declaration or legacy/unrecorded status, actual metadata, selected target/comparison, installation/upgrade/skip reasons; source tag/revision/development status; project/harness/mode/skills-root; changes/post-change Chaldea declaration/backups/migration; per-tool necessity/path/version/install commands/cwd/exits/connections; ai-memory canonical scope, MCP recall, hook/capture, doctor and exact-session closure evidence or limits; discovery/loaded metadata; Testing/Risk/How to revert; unexecuted work/blockers/needed decisions. Apply [respond](../respond/SKILL.md). Initialization is not development/review/PR/merge completion.
+Append to existing `context_end` everything update's completion section records, plus installation/upgrade/skip reasons and the post-change Chaldea declaration; per-tool necessity/path/version/install commands/cwd/exits/connections; ai-memory canonical scope, MCP recall, hook/capture, doctor and exact-session closure evidence or limits; Testing/Risk/How to revert; needed decisions. Apply [respond](../respond/SKILL.md). Initialization is not development/review/PR/merge completion.

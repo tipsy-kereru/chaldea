@@ -30,7 +30,7 @@ This declaration identifies the source package, not remote tag publication or a 
 - Chaldea workflow requests (English or Korean) and `chal:run`: read `skills/run/SKILL.md`, the single workflow owner.
 - `chal:persistent` / 지속모드: `skills/persistent/SKILL.md` selects supervised execution or recovery under the same run owner.
 - `chal:route <query>`: read `skills/route/SKILL.md`, select the relevant leaf, execute it.
-- `chal:discover`: `skills/discover/SKILL.md` interviews before planning an unclear goal; discovery brief only.
+- `chal:discover`: `skills/discover/SKILL.md` interviews before planning an unclear goal, or grills (stress-tests) a plan in rounds; discovery brief only.
 - `chal:init`: `skills/init/SKILL.md` compares declared and installed versions with the selected source VERSION (absent declaration = unversioned legacy) and performs approved setup/upgrade in the same task; never downgrade newer declarations or metadata.
 - `chal:harness`: `skills/harness/SKILL.md` shows or, with confirmation, sets the project's coordinator/worker/reviewer harness and model policy.
 - `chal:update`: `skills/update/SKILL.md` for version checks and explicit upgrades. Queries are read-only; source development is not installation approval.

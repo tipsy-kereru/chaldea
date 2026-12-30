@@ -7,7 +7,7 @@ metadata: {"version": "0.46.0"}
 
 # Implementation within approved scope
 
-Logical `chal:implement`; native `/chal:implement`; portable `chal-implement`. Accept English and Korean; reply in the requested language or that of the request. Preserve machine fields and IDs.
+Logical `chal:implement`; native `/chal:implement`; portable `chal-implement`. Accept English/Korean; reply in the requested or request language. Preserve machine fields and IDs.
 
 ## Entry contract
 

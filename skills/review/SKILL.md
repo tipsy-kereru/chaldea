@@ -7,7 +7,7 @@ metadata: {"version": "0.46.0"}
 
 # Evidence-first independent review
 
-Logical `chal:review`; native `/chal:review`; portable `chal-review`. Accept English and Korean; reply in the requested language or that of the request. Preserve machine fields and IDs.
+Logical `chal:review`; native `/chal:review`; portable `chal-review`. Accept English/Korean; reply in the requested or request language. Preserve machine fields and IDs.
 
 ## Entry and read-only role
 
