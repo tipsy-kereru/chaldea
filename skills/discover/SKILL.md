@@ -7,7 +7,7 @@ metadata: {"version": "0.46.0"}
 
 # Early-stage discovery interview
 
-Logical `chal:discover`; native `/chal:discover`; portable `chal-discover`. Accept English and Korean requests such as "Help me think this through before we build it" or "만들기 전에 인터뷰부터 해줘." Reply in the requested language or that of the request; preserve machine fields and IDs.
+Logical `chal:discover`; native `/chal:discover`; portable `chal-discover`. Accept English and Korean requests such as "Help me think this through before we build it" or "만들기 전에 인터뷰부터 해줘." Reply in the requested or request language; preserve machine fields and IDs.
 
 Use this skill when the goal, target user, value, scope, or completion criteria are still unclear. It turns an idea into a decision record that [plan](../plan/SKILL.md) can decompose. When the goal, scope, and DoD are already approved and specific, skip it and go to plan, unless the user asks to be grilled.
 
@@ -38,7 +38,7 @@ Confirm in one sentence who needs what observable outcome. Separate examples fro
 - **Build mode:** personal projects, learning, prototypes, infrastructure, or a technical change to an existing system. Explore the most useful or delightful version, then constrain it.
 - **Grill mode:** the user has a plan or design and wants it challenged: "grill me", "stress-test this plan", "내 계획 파고들어 봐", "설계 스트레스 테스트", "의사결정 트리 점검". See [Grill rounds](#grill-rounds).
 
-Switch modes, and say so, when the evidence changes (for example, a side project acquires paying users).
+Switch modes, and say so, when the evidence changes.
 
 ### 2. Interview
 

@@ -7,7 +7,7 @@ metadata: {"version": "0.46.0"}
 
 # Request routing and execution
 
-Logical `chal:route`; native `/chal:route`; portable `chal-route`. Accept English and Korean. Reply in the requested language or that of the request; preserve machine fields and IDs.
+Logical `chal:route`; native `/chal:route`; portable `chal-route`. Accept English/Korean. Reply in the requested or request language; preserve machine fields and IDs.
 
 Execute the selected skill; do not just recommend it. Routing draws on pstack recipes and syntax, not its prompts, model assignments or automation settings.
 

@@ -7,7 +7,7 @@ metadata: {"version": "0.46.0"}
 
 # Installed-version lookup and upgrade
 
-Logical `chal:update`; native `/chal:update`; portable `chal-update`. Reply in the requested language or that of the request (English/Korean); preserve machine fields and IDs. Neither installed metadata nor the [0.46.0 guide](https://github.com/tipsy-kereru/chaldea/blob/v0.46.0/docs/install.md#0-version-pinned-installation-and-upgrades) proves publication.
+Logical `chal:update`; native `/chal:update`; portable `chal-update`. Reply in the requested or request language (English/Korean); preserve machine fields and IDs. Neither installed metadata nor the [0.46.0 guide](https://github.com/tipsy-kereru/chaldea/blob/v0.46.0/docs/install.md#0-version-pinned-installation-and-upgrades) proves publication.
 
 ## Request and authority
 
@@ -81,7 +81,7 @@ For a [registered host](https://github.com/tipsy-kereru/chaldea/blob/v0.46.0/doc
 
 The Python v0.12.0 installer copied no scripts into portable roots. For an explicitly approved, stopped, separate v0.12.0 package only, include `--legacy-python-root <retired-package>` in both checks and the apply above. Review `LEGACY_MANAGED` paths, require exact ownership hashes and preserve the reported backups. Follow the selected Rust guide's Python retirement procedure; never infer this path or delete Python files by extension.
 
-Update catalog-owned `chal-<name>/SKILL.md`, bundled respond LICENSE and managed AGENTS markers, version and routes. Apply [init's bounded migration](../init/SKILL.md#bounded-project-state-and-owned-name-migration) only to catalog-listed legacy names and the approved project's single legacy state root, with all its backup and refusal rules. No arbitrary rewrites, aliases or shims.
+Update catalog-owned `chal-<name>/SKILL.md`, bundled respond LICENSE and managed AGENTS markers, version and routes. Apply [init's bounded migration](../init/SKILL.md#bounded-project-state-and-owned-name-migration) only to catalog-listed legacy names and the approved project's single `.caldea` or `.calidea` → `.chaldea`. Keep original bytes in non-clobbering backups. Before any write, reject both legacy roots together, an occupied `.chaldea`, symlinks and special nodes. No arbitrary rewrites, aliases or shims.
 
 Preserve bytes outside AGENTS markers, other markers, authority/DoD, unmanaged user files, and external integrations. Matching installs preserve bytes and mtimes. Preserve actual backups, rollback on partial failure, shared-root concurrency protection, and interoperable legacy/current locks at the project and selected skill root. Never bypass unowned same-name files/symlinks by deleting, forcing, or inserting owner markers. Path changes require actual discovery and user-approved scope. Record actual backup paths, cwd/exits, recovery results, and remaining differences. Manual restoration covers only the approved change.
 

@@ -30,7 +30,7 @@ Read [context](../context/SKILL.md), reuse the same task's record or establish i
 
 First compare approver, target, and trigger. Read current state and recovery-input ownership, actual paths, symlinks, and backup integrity; restore only required scope. Record actual installer/deployment-tool results and remaining differences after partial failure; do not bypass with a broader destructive operation. Moving to a lower version requires explicit downgrade approval and the target's compatibility/recovery instructions.
 
-Reverify mandatory DoD and affected behavior at the new identity through [verify](../verify/SKILL.md). For installations apply [update's completion checks](../update/SKILL.md#4-actual-loading-and-completion). Unavailable observation/verification/loading leaves that scope BLOCKED/unconfirmed.
+Reverify mandatory DoD and affected behavior at the new identity through [verify](../verify/SKILL.md). For installations apply [update's completion checks](../update/SKILL.md#4-actual-loading-and-completion). Portable: same-argument `--check` plus new-session discovery and loading. Native-only: native discovery and loading; never require or create a portable installation. Unavailable observation/verification/loading leaves that scope BLOCKED/unconfirmed.
 
 ## Session recovery and return
 

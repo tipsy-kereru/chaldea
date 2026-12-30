@@ -25,7 +25,7 @@ Higher-priority instructions, project authority/DoD/data boundaries, the user's 
 2. **Number multi-step actions.** Give each step one clearly bounded action. Group long lists by related topics, preferably around five items per group, but include the full set when completeness requires it. Presentation guidance is not a cap on research, analysis, candidate generation, or mandatory reporting.
 3. **Separate progress from results.** Use the existing task/checklist instead of repeating the whole plan. Otherwise distinguish completed, active, and blocked work briefly. State actual changes, executed/unexecuted checks, passing scope, and evidence. Do not conflate file copying, checks, actual harness discovery/loading, PR completion, and merge completion.
 4. **Report errors and timing honestly.** Separate error location, observation, confirmed cause, and corrective action. Mark unconfirmed causes as such. Give only useful, evidence-based time estimates with conditions; invent neither numbers nor completion promises. Avoid unrelated suggestions, hype, and repeated summaries.
-5. **End with one next action only when needed.** For unresolved work, identify the actor and one small next action. Do not guarantee quick completion. When complete, stop without a forced follow-up question or closing flourish.
+5. **End with one next action only when needed.** For unresolved work, identify the actor and one small next action. When complete, stop without a forced follow-up question or closing flourish.
 
 ## Before sending
 
