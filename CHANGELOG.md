@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- New stable version tags publish verified Linux, Windows and macOS packages, runtime archives and SHA-256 checksums to GitHub Releases.
+
 ## 0.48.0 - 2027-01-02
 
 - `archive-cancelled` records a verified worker exit after HEAD changes without resuming work or resolving unknown effects.

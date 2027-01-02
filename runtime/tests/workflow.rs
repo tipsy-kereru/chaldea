@@ -1113,7 +1113,7 @@ fn archive_only_a_cancelled_exited_bound_worker() -> Result<()> {
     drop(lock);
     assert_eq!(store.get_run(id)?, cancelled);
     let held = store.list_outbox(id)?;
-    let backup = f.root.path().join("original");
+    let backup = f.root.path().canonicalize()?.join("original");
     fs::create_dir(&backup)?;
     let registration = binding_path(bin, tree)?;
     for path in [&exe, &registration, &receipt] {

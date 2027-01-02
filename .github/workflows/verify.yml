@@ -12,6 +12,8 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    outputs:
+      release_tag: ${{ steps.release.outputs.tag }}
     steps:
       # Disable checkout conversion before materializing seeded bytes; never normalize seeds.
       - name: Preserve repository line endings
@@ -21,6 +23,15 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Identify new stable release tags
+        id: release
+        if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.created && !github.event.deleted
+        shell: bash
+        run: |
+          number='(0|[1-9][0-9]*)'
+          [[ $GITHUB_REF_NAME =~ ^v$number\.$number\.$number$ ]] || exit 0
+          [[ $GITHUB_REF_NAME == "v$(<VERSION)" ]] || { echo 'Tag must match VERSION' >&2; exit 1; }
+          echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
       - name: Check Bash syntax
         run: bash -n install.sh
       - name: Verify package contracts and seeded hashes
@@ -107,3 +118,51 @@ jobs:
             target/dist/*.tar.gz
             target/dist/*.sha256
           if-no-files-found: error
+
+  release:
+    needs: [verify, formal, runtime, portable]
+    if: needs.verify.outputs.release_tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # Never check out or execute tagged source in the write-enabled job.
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: chaldea-*
+          path: dist
+          merge-multiple: true
+      - name: Verify all platform archives and publish the existing tag
+        working-directory: dist
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          assets=()
+          for platform in unknown-linux-gnu pc-windows-msvc apple-darwin; do
+            packages=(chaldea-"${TAG#v}"-*-"$platform".tar.gz)
+            [[ ${#packages[@]} == 1 ]] || { echo "Expected one package for $platform" >&2; exit 1; }
+            for file in "${packages[0]}" "runtime-${packages[0]#chaldea-}"; do
+              [[ $file =~ ^[a-zA-Z0-9_.-]+$ && -s $file && -f $file.sha256 ]]
+              # Git Bash marks binary files with '*'; Unix tools normally use a space.
+              digest=$(sha256sum "$file")
+              digest=${digest%% *}
+              receipt=$(<"$file.sha256")
+              [[ $receipt == "$digest  $file" || $receipt == "$digest *$file" ]] || {
+                echo "Invalid checksum for $file" >&2
+                exit 1
+              }
+              assets+=("$file" "$file.sha256")
+            done
+          done
+          repo="repos/$GITHUB_REPOSITORY"
+          sha=$(gh api "$repo/git/ref/tags/$TAG" --jq '.object | [.type,.sha] | join(":")')
+          if [[ $sha == tag:* ]]; then
+            sha=$(gh api "$repo/git/tags/${sha#tag:}" --jq '.object | [.type,.sha] | join(":")')
+          fi
+          [[ $sha == "commit:$GITHUB_SHA" ]] || { echo 'Tag target changed' >&2; exit 1; }
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Chaldea ${TAG#v}" --generate-notes "${assets[@]}"
