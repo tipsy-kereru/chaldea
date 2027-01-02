@@ -6,7 +6,7 @@ Chaldea is a workflow skill package for coding agents. It connects an approved g
 
 The goal is fewer repeated instructions such as “continue,” not fewer quality checks. **Hands-off means working autonomously within an agreed scope:** the agent proceeds through ready work, while new permissions, unresolved risks, and decisions outside that scope remain explicit gates.
 
-**Source package: 0.47.0.** [VERSION](VERSION) is authoritative. Confirm the remote tag before installing and the loaded version after restarting your harness. See the [changelog](CHANGELOG.md) and [installation guide](docs/install.md#0-version-pinned-installation-and-upgrades).
+**Source package: 0.48.0.** [VERSION](VERSION) is authoritative. Confirm the remote tag before installing and the loaded version after restarting your harness. See the [changelog](CHANGELOG.md) and [installation guide](docs/install.md#0-version-pinned-installation-and-upgrades).
 
 **Upgrading from Python?** The installer, package verifier and optional unattended runner now use Rust. The portable skills keep their names. Use `bash install.sh` from the new package; for unattended runs, [stop the old supervisor and back up its SQLite database](docs/unattended.md#cli-quick-reference) before switching to `chaldea-runtime`.
 
@@ -47,6 +47,7 @@ Use English or Korean. Documentation is written in English; agents should answer
 /chal:init Compare versions only. Do not install, upgrade, or modify files.
 /chal:discover Interview me about a team-invite feature before we plan anything.
 /chal:discover Grill me on this migration plan.
+/chal:discover Reframe this idea: users edit offline and reconcile changes when they reconnect.
 /chal:run Implement the approved login-fix milestone, verify the behavior, and complete independent review.
 /chal:route Investigate duplicate payment attempts without modifying files.
 /chal:review Review the current changes against project requirements and execution evidence.
@@ -58,6 +59,8 @@ Korean requests use the same scope and permission rules:
 /chal:init 이 프로젝트의 버전을 비교하고 필요한 초기화·갱신을 진행해. 기존 규칙과 스킬 경로는 유지해.
 /chal:discover 만들기 전에 이 아이디어를 인터뷰 방식으로 같이 정리해 줘.
 /chal:discover 내 계획 파고들어 봐.
+/chal:route 오프라인에서 편집하고 재접속하면 변경 사항을 합치는 기능을 전문 용어로 재정의해 줘.
+/chal:route 작업자가 중단돼도 다른 작업자가 이어서 처리하고 결제는 두 번 되지 않도록 계획만 세워 줘.
 /chal:run 승인된 마일스톤을 구현·검증·독립 리뷰까지 진행해.
 /chal:route 이 오류의 원인만 조사해. 파일은 수정하지 마.
 ```
@@ -108,7 +111,7 @@ A local-only task can finish without creating a commit or PR when the project pe
 | [`chal:route`](skills/route/SKILL.md) | Classify a request and execute the appropriate skill. |
 | [`chal:init`](skills/init/SKILL.md) | Compare versions, prepare the project, and perform necessary scoped upgrades. |
 | [`chal:context`](skills/context/SKILL.md) | Establish and reconcile task context against current source and reports. |
-| [`chal:discover`](skills/discover/SKILL.md) | Interview the user one question at a time before planning, or grill an existing plan in rounds of independent questions, and record an approved discovery brief. |
+| [`chal:discover`](skills/discover/SKILL.md) | Reframe an idea in expert terms, interview one question at a time or stress-test a plan in rounds. A rewrite alone is not an approved brief. |
 | [`chal:harness`](skills/harness/SKILL.md) | Discover installed harnesses, real logins, remaining usage and Artificial Analysis model rankings, show the recorded policy read-only, or recommend and with confirmation save coordinator, worker-tier, reviewer, usage-limit fallback and approval rows. |
 | [`chal:optimize`](skills/optimize/SKILL.md) | Improve one approved metric over a bounded series of measured attempts; uses paper-moon when it is installed and existing authority covers its branch and commits, otherwise a small built-in loop. |
 | [`chal:plan`](skills/plan/SKILL.md) | Define scope, dependencies, ownership, and executable completion criteria. |
@@ -118,6 +121,8 @@ A local-only task can finish without creating a commit or PR when the project pe
 | [`chal:refactor`](skills/refactor/SKILL.md) | Improve structure while preserving observable behavior. |
 | [`chal:verify`](skills/verify/SKILL.md) | Exercise real behavior, non-interruptive UI checks, and required checks against an identified revision. |
 | [`chal:ratchet`](skills/ratchet/SKILL.md) | Build verification-first pre-review dossiers (read-only) and, with write approval, promote recurring review defects into executable constraints with defect fixtures. |
+| [`chal:ruminate`](skills/ruminate/SKILL.md) | Find repeated corrections, failures and successful strategies across independent project tasks. Read-only. |
+| [`chal:meditate`](skills/meditate/SKILL.md) | Reconcile conflicting lessons and propose improvements with controls and approval requirements. Read-only. |
 | [`chal:review`](skills/review/SKILL.md) | Perform independent, read-only review against project defect criteria. |
 | [`chal:security-review`](skills/security-review/SKILL.md) | Review changes to trust boundaries, installation, permissions, and CI. |
 | [`chal:review-triage`](skills/review-triage/SKILL.md) | Record the evidence-based disposition of each finding. |
@@ -145,7 +150,7 @@ bash install.sh --project /absolute/project --target agents --skills-dir /absolu
 bash install.sh --project /absolute/project --target agents --skills-dir /absolute/approved/skills --check
 ```
 
-For this direct installer, `--skills-dir` overrides `~/.agents/skills/` or, with `--target claude`, `~/.claude/skills/`. These shared directories are not versioned global packages. Installation manages the twenty-four `chal-<name>/SKILL.md` files, `chal-run/LICENSE` (Chaldea), `chal-respond/LICENSE` (upstream MIT), and the project's managed routing block. It preserves other rules and does not configure MCP, hooks, global plugins, branch protection or automatic merging.
+For this direct installer, `--skills-dir` overrides `~/.agents/skills/` or, with `--target claude`, `~/.claude/skills/`. These shared directories are not versioned global packages. Installation manages the twenty-six `chal-<name>/SKILL.md` files, `chal-run/LICENSE` (Chaldea), `chal-respond/LICENSE` (upstream MIT), and the project's managed routing block. It preserves other rules and does not configure MCP, hooks, global plugins, branch protection or automatic merging.
 
 To install or upgrade the Rust engine in the same transaction, use the verified platform package and add `--runtime-dir /absolute/trusted/bin` to both checks and the install. See [runtime installation](docs/install.md#installing-the-runtime-with-portable-skills). This never starts the manager.
 
@@ -153,7 +158,7 @@ For automatic handoff in **ordinary OMP** as well as standalone sessions, [regis
 
 `--check` is read-only: **0** means a match, **1** means missing content or migration/drift, and **2** means invalid input or an unsafe conflict. Reinstalling an identical package preserves bytes and modification times. Actual harness discovery, loaded version, and supported command invocation must be checked separately.
 
-`chal:init` offers [pstack](docs/install.md#pstack-companion-check) separately and remembers a decline. With a full install, route and run leaves can [look up a helper](skills/route/SKILL.md#optional-pstack-helper-lookup) for one step. Without it, all twenty-four Chaldea skills work unchanged. Likewise, `chal:plan` can search the optional [Deft MCP](docs/install.md#deft-mcp-companion) skill directory when you ask for external skill research; init only mentions how to set it up.
+`chal:init` offers [pstack](docs/install.md#pstack-companion-check) separately and remembers a decline. With a full install, route and run leaves can [look up a helper](skills/route/SKILL.md#optional-pstack-helper-lookup) for one step. Without it, all twenty-six Chaldea skills work unchanged. Likewise, `chal:plan` can search the optional [Deft MCP](docs/install.md#deft-mcp-companion) skill directory when you ask for external skill research; init only mentions how to set it up.
 
 ### Memory setup and lifecycle
 
@@ -170,7 +175,7 @@ The v0.12.0 installer did not put Python scripts in the portable skill root. A n
 `chal:init` compares the selected source VERSION with both the managed project declaration and actual installed metadata. Successful setup records one line:
 
 ```text
-Chaldea version: 0.47.0
+Chaldea version: 0.48.0
 ```
 
 | Existing declaration | Init behavior |

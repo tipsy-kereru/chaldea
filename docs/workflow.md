@@ -1,12 +1,12 @@
 # Chaldea milestone-loop operating manual
 
-**An execution contract for the harness.** [`chal:run`](../skills/run/SKILL.md) owns the milestone loop; [`chal:route`](../skills/route/SKILL.md) classifies a request and executes the appropriate skill. The [catalog](../skills/catalog.json) lists all 24 skills. Actual CI, PR and Slack operations require project authority, tools and environment. Never exceed the approved [trust-curve stage](ROADMAP.md).
+**An execution contract for the harness.** [`chal:run`](../skills/run/SKILL.md) owns the milestone loop; [`chal:route`](../skills/route/SKILL.md) classifies a request and executes the appropriate skill. The [catalog](../skills/catalog.json) lists all 26 skills. Actual CI, PR and Slack operations require project authority, tools and environment. Never exceed the approved [trust-curve stage](ROADMAP.md).
 
 Chaldea means **Continuous Hands-off Agentic Loop for Development, Evaluation & Assurance**. The workflow delegates authorized execution to the Rust supervisor. Package files, actual native registration/loading, external integrations and remotely enforced CI are separate claims. No hooks, MCP servers, services, providers or merge authority are automatically added.
 
 ## Project selection and updates
 
-[`chal:init`](../skills/init/SKILL.md) compares the managed `Chaldea version: X.Y.Z` (missing means unversioned legacy), discovered metadata, verified packages and any project pin. [`chal:update`](../skills/update/SKILL.md) handles an approved change in the same task. Source 0.47.0 proves neither tag `v0.47.0` publication nor installation authority.
+[`chal:init`](../skills/init/SKILL.md) compares the managed `Chaldea version: X.Y.Z` (missing means unversioned legacy), discovered metadata, verified packages and any project pin. [`chal:update`](../skills/update/SKILL.md) handles an approved change in the same task. Source 0.48.0 proves neither tag `v0.48.0` publication nor installation authority.
 
 - **Inspect:** `chal:doctor` routes to the [read-only local CLI](install.md#private-global-installation-and-project-selection), not a new skill or slash command. A supporting host can check local state on first entry. For `chal:status` use the trusted settings control below; distinguish configured selection from loaded paths. No per-turn polling or background remote checks.
 - **Decide:** Ask in the user's language only when a decision is needed, never on lookup. First choose where skills come from, then the version. Prefer verified global reuse for new projects with reliable discovery; keep existing local, custom or native installations by default. Respect pin, skip once, skip a release or revisit at next init. Explain the impact before each change.
@@ -77,6 +77,18 @@ For example, if the project switches from `auto` to `off` while OMP has a `super
 - Resolve preferences again on each request. Use `invoke` for controls and `refresh` for a short named section or an append-only notice. A lifetime is monotonic and advances only when context is lost. A repeated callback uses the same lifetime. Return success from delivery only after host acknowledgment. Append replacements as a single superseding notice. Surface `fresh_session_required` after append-only replacement or retirement until context loss. A checkpoint is not an enforcement receipt.
 - Save the checkpoint after each event, including refusals that consumed an event ID. Without reliable native history use `load_private` and `save_private` with a stable, user-private directory outside all checkouts and confirmed write access. A conflict, missing expected record or uncertain delivery requires reconciliation, not blind replay. Never let a reviewer write. Keep state, backups and Windows lock files private. No automatic installation, account checks, leases, task handoffs or launches occur here.
 
+## Composing skills
+
+**Implicit Reframe** helps route an ordinary task when informal wording hides a technical distinction. Keep the original request first. Append only a labelled interpretation grounded in local evidence. For example, “if the worker dies, let another continue without charging twice” describes failover and an idempotent billing outcome. Leases and fencing tokens are possible designs, not requirements. Pass the interpretation with the original to planning or the requested leaf, without starting another run.
+
+If “don't do it twice” might mean either preventing concurrent execution or avoiding duplicate side effects, check local contracts first. If still unresolved, ask which result matters before acting. A request to explain remains read-only. Clear tasks skip this step. No external research, terminology report or extra approval is needed for an unambiguous translation.
+
+For “what is this idea called?” or `chal:discover Reframe`, [Reframe](../skills/discover/SKILL.md#reframe) contrasts possible meanings, maps expert terms to the user's description and sources, and rewrites the request. Web searches require permission. A rewrite does not approve planning or implementation. When an interview is also requested, confirm the rewrite first.
+
+`chal:route` selects steps, not a new executor. For a code investigation, investigate and stop. For a local fix, use debug and verify; investigate first if the cause is unknown. For a coordinated feature, `chal:run` plans, develops, verifies and obtains independent review. Add discovery for unresolved goals or on request. Project gates always apply.
+
+After each result update remaining steps, not the original scope. A newly discovered credential boundary adds security review alongside general review on the same revision. Independent read-only checks may run together within the approved budget; join their evidence before triage. A failed check goes back to diagnosis and verification, not straight to review. Missing permission or evidence blocks the dependent step. Reuse the same coordinator, round and escalation limits. For recurring problems propose a check, not an automatic rule edit.
+
 ## Standalone OMP and Pi
 
 This optional source integration is for a **trusted standalone TUI**, not a managed run, shared agent session, reviewer or unattended launch. Build `cargo build --release --locked -p chaldea-settings --bin chaldea-interactive` from reviewed source. Keep the binary, extension, launcher, private profile and native session history under your control outside the target checkout. Do not enable discovery of project extensions, import untrusted sessions, share a writable session file across processes or take paths from project environment files. Use an existing private global directory for `config.json`, a separate machine directory for `host.json` and the exact trusted worktree for `.chaldea-settings.json`.
@@ -103,6 +115,7 @@ node --test adapters/interactive.test.mjs
 ```
 
 - `/chal-settings`, `/chal-status` and `/chal-mode` take the logical arguments above. Only a confirmed session change appends a private native entry. `/chal-mode project auto` and other file changes are previews only: the extension cannot exclude external writers. A native entry is resumable only once the harness saves the session. No provider delivery or enforcement receipt is inferred from preparation.
+- OMP's `status` segment shows the loaded mode, memory preference and bridge version. For example, `Chaldea: review R2 3/4 · AUTO · ai-memory · v0.48.0` means the third of four native todo phases is active, labelled `chal:review R2`. Use `chal:<skill>` as the phase name, optionally ` R1` through ` R3` for review or security-review. The stage follows successful `todo` results, not prompt text. It clears at turn end or branch change. This is a planning indicator, not runtime telemetry, delivery or PASS. No phase is inferred for unlabelled tasks. Custom OMP status lines must include `status`.
 - Every request reads the selected native path again, including after compaction and tree navigation. A new session ID starts clean even on a copied fork. OMP takes a fresh prompt base; Pi uses the `chaldea_interactive` section. A forced prompt or another extension overriding the result can prevent delivery. Manual guidance recognizes explicit `chal:` and `chal-` invocations, not natural-language assignments. No role restoration or automatic execution.
 - Verify on a trusted isolated profile before relying on a host version. Missing or incompatible APIs, corrupt state or a different worktree mean the adapter is unavailable, not that a gate passed. Existing portable skills do not need this integration.
 
@@ -588,6 +601,15 @@ For operating Chaldea in another project, use these repository knowledge records
 - [Bot-mention dispatch and recovery, 2026-09-28](knowledge/KN-2026-09-28-bot-mention-dispatch-and-recovery.md): formal bot mentions, Hermes delivery evidence, identity mistakes, monitoring with from_handle/timeout boundaries, worker death, misdirected dispatch and rebase-race recovery; based on three consecutive degaza-v2 milestone merges.
 
 ## Memory and the next task
+
+`chal:route` distinguishes “reflect on this task” (the current report), “find recurring mistakes across tasks” (`chal:ruminate`) and “propose skill improvements from these lessons” (`chal:meditate`). None authorizes an edit to a skill or durable memory.
+
+At task close the coordinator [reflects](../skills/context/SKILL.md#reflect-at-task-close) in the existing report only when something worth reusing changed. For example, if a user corrects a mistaken API migration, cite the missed caller and the check that confirmed the fix. A routine pass adds nothing. A report is not a durable memory write or a new instruction.
+
+- Ask `chal:ruminate` to compare a project topic across tasks. Three retries of one migration count as one affected task. Two independent tasks with the same verified cause justify a proposal, not automatic adoption. A single blocking defect also qualifies. A matching failure category alone is insufficient.
+- Ask `chal:meditate` to compare the evidence with current rules. For the migration example, propose a check rejecting a stale caller while accepting an unrelated API with the same name. With separate write approval, use `chal:ratchet` for executable checks and `chal:review-eval` for matched comparisons of instruction changes. Compare like exposures, repeat corrections, first-pass outcomes, false alarms and prompt size or cost where measured. Report unknowns rather than claiming a gain.
+
+Neither analysis runs automatically, reads raw conversation archives, changes preferences, installs hooks or edits skills. Use available project reports when memory is off or unavailable. Without independent evidence, leave recurrence unresolved. Keep lessons out of independent review briefs.
 
 Use [trusted settings controls](#settings-controls) to choose **where** and **when** to look. Resolve each key independently: explicit trusted project value, then global value, then default. Reset a key to inherit again. `helpers` does not select memory sources.
 

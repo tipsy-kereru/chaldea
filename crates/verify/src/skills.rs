@@ -7,7 +7,15 @@ use std::path::Path;
 
 const OWNER: &str = "<!-- chaldea:managed-skill:v1 -->";
 // Added after 0.4.0: these have no caldea-<name> equivalent.
-const POST_LEGACY: [&str; 5] = ["discover", "harness", "optimize", "persistent", "ratchet"];
+const POST_LEGACY: [&str; 7] = [
+    "discover",
+    "harness",
+    "optimize",
+    "persistent",
+    "ratchet",
+    "ruminate",
+    "meditate",
+];
 
 pub(crate) fn catalog(root: &Path) -> Result<Vec<String>> {
     let mut data: Value = read_json(&root.join("skills/catalog.json"))?;
@@ -17,9 +25,9 @@ pub(crate) fn catalog(root: &Path) -> Result<Vec<String>> {
     {
         return Err("Catalog must contain only the unversioned skills and legacy mappings.".into());
     }
-    let invalid = "Catalog must contain twenty-four unique, safe canonical skill names.";
+    let invalid = "Catalog must contain twenty-six unique, safe canonical skill names.";
     let names: Vec<String> = serde_json::from_value(data["skills"].take()).map_err(|_| invalid)?;
-    if names.len() != 24
+    if names.len() != 26
         || names
             .iter()
             .any(|s| !regex!(r"^[a-z][a-z0-9-]*$").is_match(s))
@@ -34,8 +42,9 @@ pub(crate) fn catalog(root: &Path) -> Result<Vec<String>> {
         }
     }
     if data["legacy"] != legacy
-        || ["run", "route", "init", "respond", "update", "persistent"]
+        || ["run", "route", "init", "respond", "update"]
             .iter()
+            .chain(&POST_LEGACY)
             .any(|entry| !names.iter().any(|n| n == entry))
     {
         return Err("Catalog legacy mappings or required entry points do not match.".into());

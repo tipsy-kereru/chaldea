@@ -2,6 +2,7 @@
 //! allocating an ID, and persist the event and all its effects in the same commit.
 use crate::models::*;
 use crate::rework::Finding;
+mod archive;
 mod decision_controls;
 mod evidence;
 mod failure_history;

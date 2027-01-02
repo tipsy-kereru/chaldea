@@ -51,6 +51,57 @@ function fixture(t) {
   } };
 }
 
+test('OMP footer follows the selected branch, active todo phase and main view only', async t => {
+  const { open, file } = fixture(t);
+  const omp = open('omp');
+  const statuses = new Map([['another', 'keep']]);
+  omp.ctx.ui.setStatus = (key, text) => statuses.set(key, text);
+  const status = () => statuses.get('chaldea');
+  const todo = name => omp.call('tool_result', { toolName: 'todo', details: { phases: [
+    { name: 'chal:plan', tasks: [{ status: 'completed' }] },
+    { name, tasks: [{ status: 'in_progress', content: 'private task' }] },
+  ] } });
+  omp.call('session_start');
+  const base = status();
+  assert.match(base, /^Chaldea: AUTO · ai-memory · v\d+\.\d+\.\d+$/);
+  todo('chal:review R2');
+  assert.match(status(), /^Chaldea: review R2 2\/2 · AUTO/);
+  omp.call('agent_view_changed', { agentId: 'child' });
+  assert.equal(status(), undefined);
+  todo('chal:debug');
+  assert.equal(status(), undefined);
+  omp.call('agent_view_changed', {});
+  assert.match(status(), /debug 2\/2/);
+  for (const invalid of ['chal:review R4', 'chal:fake', 'chal:run R1', 'chal:review\nprivate']) {
+    todo(invalid);
+    assert.equal(status(), base);
+  }
+  todo('chal:verify');
+  omp.call('agent_end');
+  assert.equal(status(), base);
+  await omp.call('chal-mode', 'supervised');
+  assert.match(status(), /SUPERVISED/);
+  todo('chal:implement');
+  omp.switchTo('fork');
+  assert.equal(status(), base);
+  writeFileSync(file, '{"version":1,"mode":"manual","memory_sources":"off"}');
+  assert.equal(omp.prepare({ prompt: 'hello' }), undefined);
+  assert.match(status(), /MANUAL · off/);
+  writeFileSync(file, '{"version":1,"mode":"auto","memory_sources":"both"}');
+  await omp.call('chal-settings', '');
+  assert.match(status(), /AUTO · both/);
+  writeFileSync(file, '{');
+  await omp.call('chal-settings', '');
+  assert.equal(status(), undefined);
+  writeFileSync(file, '{"version":1,"mode":"auto"}');
+  await omp.call('chal-status', '');
+  assert.equal(status(), base);
+  writeFileSync(file, '{');
+  await omp.call('chal-status', '');
+  assert.equal(status(), undefined);
+  assert.equal(statuses.get('another'), 'keep');
+});
+
 test('OMP, Claude Code and Codex share policy, not overrides or hook receipts', async t => {
   const { file, open, dir, options } = fixture(t);
   const state = dir('journals');

@@ -217,11 +217,11 @@ impl Fixture {
 
     // Park an admitted workflow at its first adapter decision, without a paid turn.
     fn interrupted(&self) -> Result<RunRecord> {
-        let mut manager = self
-            .workflow()
-            .arg("--foreground")
-            .stdout(Stdio::piped())
-            .spawn()?;
+        self.interrupt(self.workflow())
+    }
+
+    fn interrupt(&self, mut cmd: Command) -> Result<RunRecord> {
+        let mut manager = cmd.arg("--foreground").stdout(Stdio::piped()).spawn()?;
         let mut line = String::new();
         use std::io::{BufRead, BufReader};
         BufReader::new(manager.stdout.take().unwrap()).read_line(&mut line)?;
@@ -1006,6 +1006,153 @@ fn reconciled_helper_blocks_managed_review_across_restart_without_spending() -> 
     assert_eq!(store.list_outbox(id)?.len(), 1);
     assert_eq!(store.list_attempts(id)?.len(), 1);
     assert!(store.list_decisions(id, true)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn archive_only_a_cancelled_exited_bound_worker() -> Result<()> {
+    let mut f = Fixture::new(POLICY)?;
+    let (exe, binding) = f.install_handoff()?;
+    let tree = &binding.config.worktree;
+    let bin = exe.parent().unwrap();
+    let mut request = f.handoff(&exe, tree);
+    request.args(["--key", "issue-42"]);
+    let run = f.interrupt(request)?;
+    let store = f.store()?;
+    let id = &run.run_id;
+    let ep = run.owner_epoch;
+    let action = store
+        .schedule_action(id, ep, 1, ActionKind::WorkerTurn, None, None)?
+        .unwrap();
+    let (_, a) = store.dispatch_action(
+        id,
+        ep,
+        action.action_id,
+        "worker",
+        "offline",
+        "model",
+        "medium",
+        None,
+    )?;
+    store.reconcile_action(id, ep, action.action_id, None, 0.0)?;
+    let archive = || {
+        let mut c = f.runtime(Path::new(env!("CARGO_BIN_EXE_chaldea-runtime")));
+        c.arg("archive-cancelled")
+            .arg("--runtime-dir")
+            .arg(bin)
+            .arg("--worktree")
+            .arg(tree)
+            .args(["--key", "issue-42", "--accept-unknown-for", id]);
+        c
+    };
+    refused(&mut archive())?;
+    let mut child = git_command()
+        .args(["hash-object", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .current_dir(tree)
+        .spawn()?;
+    let marker = get_process_start_marker(child.id()).context("Missing process marker")?;
+    store.record_attempt_process(id, ep, a.attempt_id, Some(child.id()), Some(&marker), None)?;
+    let cancelled = store.cancel_run(id)?;
+    refused(&mut archive())?;
+    assert!(child.wait()?.success());
+    let db = rusqlite::Connection::open(&store.db_path)?;
+    db.execute(
+        "UPDATE attempts SET pid=NULL,pid_start_time=NULL WHERE run_id=?",
+        [id],
+    )?;
+    refused(&mut archive())?;
+    db.execute("UPDATE attempts SET pid=? WHERE run_id=?", (child.id(), id))?;
+    refused(&mut archive())?;
+    db.execute(
+        "UPDATE attempts SET pid_start_time=? WHERE run_id=?",
+        (&marker, id),
+    )?;
+    assert!(git_command()
+        .current_dir(tree)
+        .args([
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "later"
+        ])
+        .status()?
+        .success());
+    fs::write(tree.join("later.txt"), "independent change")?;
+    refused(
+        f.handoff(&exe, tree)
+            .args(["--key", "issue-42", "--resume-only", "--foreground"]),
+    )?;
+    let plan = binding.host.join("plans/issue-42.json");
+    let original = fs::read(&plan)?;
+    fs::write(&plan, [original.as_slice(), b"\n"].concat())?;
+    refused(&mut archive())?;
+    fs::write(&plan, original)?;
+    fs::write(binding.host.join("AGENTS.md"), format!("{POLICY}\n"))?;
+    refused(&mut archive())?;
+    fs::write(binding.host.join("AGENTS.md"), POLICY)?;
+    let receipt = bin.join("chaldea-runtime.sha256");
+    let original = fs::read(&receipt)?;
+    fs::write(&receipt, "wrong")?;
+    refused(&mut archive())?;
+    fs::write(&receipt, original)?;
+    for name in [".caldea-install.lock", ".chaldea-install.lock"] {
+        let busy = bin.join(name);
+        fs::create_dir(&busy)?;
+        refused(&mut archive())?;
+        fs::remove_dir(busy)?;
+        assert!(!bin.join(".caldea-install.lock").exists());
+    }
+    let lock = store.manager_lock(id)?;
+    refused(&mut archive())?;
+    drop(lock);
+    assert_eq!(store.get_run(id)?, cancelled);
+    let held = store.list_outbox(id)?;
+    let backup = f.root.path().join("original");
+    fs::create_dir(&backup)?;
+    let registration = binding_path(bin, tree)?;
+    for path in [&exe, &registration, &receipt] {
+        fs::copy(path, backup.join(path.file_name().unwrap()))?;
+    }
+    let mut replacement = binding.clone();
+    replacement.version = "1.0.0".into();
+    fs::write(&registration, encode(&replacement)?)?;
+    fs::write(&receipt, format!("1.0.0 {}\n", replacement.runtime_sha256))?;
+    refused(&mut archive())?;
+    let historical = || {
+        let mut c = archive();
+        c.arg("--original-runtime-dir").arg(&backup);
+        c
+    };
+    let original_receipt = backup.join("chaldea-runtime.sha256");
+    let saved = fs::read(&original_receipt)?;
+    fs::write(&original_receipt, "invalid")?;
+    refused(&mut historical())?;
+    fs::write(&original_receipt, saved)?;
+    assert_eq!(store.get_run(id)?, cancelled);
+    let result = success(&mut historical())?;
+    assert_eq!(result["effects"], "unknown");
+    assert!(result["outside_scope_unattributed"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("later.txt")));
+    let archived = store.get_run(id)?;
+    assert_eq!(archived.status, RunStatus::Cancelled);
+    assert_eq!(archived.active_writer_attempt_id, None);
+    assert_eq!(archived.turns_used, cancelled.turns_used);
+    assert_eq!(archived.cost_usd, cancelled.cost_usd);
+    assert_eq!(
+        store.list_attempts(id)?[0].outcome.as_deref(),
+        Some("exited_no_report")
+    );
+    assert_eq!(store.list_outbox(id)?, held);
+    assert_eq!(success(&mut historical())?, result);
+    assert_eq!(store.get_run(id)?, archived);
     Ok(())
 }
 

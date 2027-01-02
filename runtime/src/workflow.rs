@@ -278,6 +278,176 @@ fn acknowledge(store: &StateStore, run: &RunRecord, action: &str) -> Result<()> 
     Ok(())
 }
 
+#[derive(clap::Args)]
+pub(super) struct Archive {
+    #[arg(long)]
+    runtime_dir: PathBuf,
+    /// Verified original engine backup if the registration already changed versions
+    #[arg(long)]
+    original_runtime_dir: Option<PathBuf>,
+    #[arg(long)]
+    worktree: PathBuf,
+    #[arg(long)]
+    key: String,
+    /// Exact run whose descendants have stopped and unknown effects the operator accepts
+    #[arg(long)]
+    accept_unknown_for: String,
+}
+
+fn read_plan(file: fs::File) -> Result<(Vec<u8>, plan::Plan)> {
+    const MAX_PLAN: u64 = 1024 * 1024;
+    let mut bytes = Vec::new();
+    file.take(MAX_PLAN + 1).read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() <= MAX_PLAN as usize,
+        "Workflow plan exceeds 1 MiB"
+    );
+    let plan = plan::parse(&bytes)?;
+    Ok((bytes, plan))
+}
+
+fn identity(
+    tree: &Path,
+    key: &str,
+    bytes: &[u8],
+    binding: Option<&Binding>,
+    policy: &super::RuntimePolicy,
+    settings: Option<(&Path, &Path)>,
+    check_auth: bool,
+) -> Result<(String, String)> {
+    let id = format!("wf-{:x}", Sha256::digest(serde_json::to_vec(&(tree, key))?));
+    let mut hash = Sha256::new();
+    if let Some(binding) = binding {
+        hash.update(b"chaldea-handoff-v1");
+        hash.update(serde_json::to_vec(binding)?);
+    }
+    hash.update(Sha256::digest(bytes));
+    hash.update(serde_json::to_vec(&(policy, settings, check_auth))?);
+    Ok((id, format!("{:x}", hash.finalize())))
+}
+
+// Match the installer's exclusive directory protocol, including legacy installers.
+struct InstallLock(PathBuf);
+
+impl Drop for InstallLock {
+    fn drop(&mut self) {
+        if let Err(error) = fs::remove_dir(&self.0) {
+            eprintln!("Inspect installer lock {}: {error}", self.0.display());
+        }
+    }
+}
+
+fn lock_registration(bin: &Path) -> Result<Vec<InstallLock>> {
+    let mut held = Vec::new();
+    for root in std::iter::once(bin).chain(chaldea_settings::handoff::versioned_home(bin)?) {
+        for name in [".caldea-install.lock", ".chaldea-install.lock"] {
+            let path = root.join(name);
+            fs::create_dir(&path).context("Cannot lock workflow installation")?;
+            held.push(InstallLock(path));
+        }
+    }
+    Ok(held)
+}
+
+pub(super) fn archive(options: Archive) -> Result<ExitCode> {
+    use chaldea_settings::handoff::load_for_archive;
+    let bin = &options.runtime_dir;
+    ensure!(
+        bin.is_absolute() && options.worktree.is_absolute(),
+        "Expected absolute roots"
+    );
+    plan::validate_key(&options.key)?;
+    check_install_locks(bin)?;
+    let binding = load_for_archive(bin, &options.worktree)?;
+    let config = &binding.config;
+    let tree = validate_state_dir(&config.worktree, &[])?;
+    let repo = resolve_git_common_root(&tree).context("Expected a Git worktree")?;
+    check_common_root(bin, &binding, &repo)?;
+    let original = options
+        .original_runtime_dir
+        .as_deref()
+        .map(|dir| -> Result<Binding> {
+            ensure!(
+                dir.is_absolute(),
+                "Expected absolute original engine directory"
+            );
+            let previous = load_for_archive(dir, &tree)?;
+            check_common_root(dir, &previous, &repo)?;
+            ensure!(
+                previous.host == binding.host
+                    && previous.config == binding.config
+                    && previous.policy_sha256 == binding.policy_sha256,
+                "Original workflow authority differs from the current registration"
+            );
+            Ok(previous)
+        })
+        .transpose()?;
+    let path = binding
+        .host
+        .join("plans")
+        .join(format!("{}.json", options.key));
+    let (bytes, plan) = read_plan(open_regular(&path)?)?;
+    plan.validate_handoff(&options.key, config)?;
+    let policy = approved_policy(&binding, &plan.worker_tier)?;
+    let settings = config
+        .settings_global
+        .as_deref()
+        .zip(config.settings_host.as_deref());
+    let (id, fingerprint) = identity(
+        &tree,
+        &plan.key,
+        &bytes,
+        Some(original.as_ref().unwrap_or(&binding)),
+        &policy,
+        settings,
+        false,
+    )?;
+    ensure!(
+        id == options.accept_unknown_for,
+        "Wrong cancellation target"
+    );
+    let (store, _wal) =
+        StateStore::open_workflow(&binding.host.join("state"), &[&tree, &repo], true)?;
+    let _entry = store.entry_lock(&id)?;
+    let _installation = lock_registration(bin)?;
+    let (run, _) = store.admit_run(
+        &id,
+        &repo,
+        &tree,
+        "",
+        &plan.tasks,
+        plan.budget_turns,
+        plan.budget_usd,
+        &owner_id(None),
+        settings,
+        plan.limits,
+        Some(WorkflowApproval {
+            sha256: &fingerprint,
+            resume_only: true,
+            clean_baseline: false,
+        }),
+    )?;
+    ensure!(
+        run.base_rev.split_once(':').map(|v| v.0) == Some(plan.head.as_str()),
+        "Wrong approved baseline"
+    );
+    let receipt = store.archive_cancelled(&run, &fingerprint, || {
+        ensure!(
+            load_for_archive(bin, &tree)? == binding && read_plan(open_regular(&path)?)?.0 == bytes,
+            "Registration or plan changed during recovery"
+        );
+        if let (Some(dir), Some(previous)) = (&options.original_runtime_dir, &original) {
+            ensure!(
+                load_for_archive(dir, &tree)? == *previous,
+                "Original engine backup changed"
+            );
+        }
+        Ok(())
+    })?;
+    println!("{receipt}");
+    Ok(ExitCode::SUCCESS)
+}
+
 fn supervise(
     state_dir: &Path,
     worktree: &Path,
@@ -303,14 +473,7 @@ fn supervise(
             open_regular(plan_path)?
         }
     };
-    const MAX_PLAN: u64 = 1024 * 1024;
-    let mut bytes = Vec::new();
-    file.take(MAX_PLAN + 1).read_to_end(&mut bytes)?;
-    ensure!(
-        bytes.len() <= MAX_PLAN as usize,
-        "Workflow plan exceeds 1 MiB"
-    );
-    let plan = plan::parse(&bytes)?;
+    let (bytes, plan) = read_plan(file)?;
     if let Source::Bound { binding, key, .. } = &source {
         plan.validate_handoff(key, &binding.config)?;
     }
@@ -349,19 +512,13 @@ fn supervise(
         policy.approval == "auto",
         "Workflow requires explicit unattended approval: auto"
     );
-    let id = format!(
-        "wf-{:x}",
-        Sha256::digest(serde_json::to_vec(&(&tree, &plan.key))?)
-    );
-    let mut hash = Sha256::new();
-    if let Source::Bound { binding, .. } = source {
-        // Preserve legacy fingerprints, but never adopt a bound run via direct workflow.
-        hash.update(b"chaldea-handoff-v1");
-        hash.update(serde_json::to_vec(binding)?);
-    }
-    hash.update(Sha256::digest(&bytes));
-    hash.update(serde_json::to_vec(&(&policy, settings, check_auth))?);
-    let fingerprint = format!("{:x}", hash.finalize());
+    let binding = match source {
+        Source::Bound { binding, .. } => Some(binding),
+        Source::Workflow { .. } => None,
+    };
+    let (id, fingerprint) = identity(
+        &tree, &plan.key, &bytes, binding, &policy, settings, check_auth,
+    )?;
     let (store, _wal) = StateStore::open_workflow(state_dir, &[&tree, &repo], resume_only)
         .context("Cannot open workflow state")?;
     let owner = owner_id(None);

@@ -3,7 +3,7 @@
 ## Install or upgrade Chaldea
 
 - For project onboarding, read [skills/init/SKILL.md](skills/init/SKILL.md). For explicit installation upgrades or version checks, read [skills/update/SKILL.md](skills/update/SKILL.md), then [docs/install.md](docs/install.md), starting with **0. Version-pinned installation and upgrades**. Resolve the selected stable remote tag and read that checkout's instructions before writes. Source development/version bumps do not authorize home or other-project installation updates.
-- [VERSION](VERSION) is the package version source. The release tag is `v<VERSION>`; use a pinned tag checkout rather than an unreviewed `main` update. Current source version 0.47.0 does not establish that a matching remote tag exists.
+- [VERSION](VERSION) is the package version source. The release tag is `v<VERSION>`; use a pinned tag checkout rather than an unreviewed `main` update. Current source version 0.48.0 does not establish that a matching remote tag exists.
 - Inspect the target project's existing rules, selected harness, actual skill root, declared version, and installed metadata. Preserve project authority and DoD. Update only the approved installer-managed skills, bundled license, routing block, and explicitly supported project-state migration paths.
 - Portable mode: run the installer and its read-only `--check` against the same target/skill root. Native-plugin-only mode: verify pinned plugin identity, registration/invocation, and native AGENTS routing without requiring portable installation. In both modes, restart/reload the selected harness within approval and verify every packaged skill's discovered path and loaded version; file presence alone is not completion.
 - Version comparison precedes migration. Never downgrade newer declarations or installed metadata. Preserve original project-local state in non-clobbering backups, reject unsafe/conflicting destinations before writes, and do not rewrite arbitrary user files. Comparison-only requests remain entirely read-only.
@@ -21,7 +21,7 @@
 
 <!-- chaldea:start -->
 ## Chaldea workflow routing
-Chaldea version: 0.47.0
+Chaldea version: 0.48.0
 
 This declaration identifies the source package, not remote tag publication or a home-installation update. For source work, resolve catalog names to `skills/<name>/SKILL.md`. Portable installs expose `chal-<name>/SKILL.md`; the native plugin `chal` provides `/chal:<name>`. Reading a source file is not proof of native discovery or invocation.
 
@@ -30,14 +30,15 @@ This declaration identifies the source package, not remote tag publication or a 
 - Chaldea workflow requests (English or Korean) and `chal:run`: read `skills/run/SKILL.md`, the single workflow owner.
 - `chal:persistent` / 지속모드: `skills/persistent/SKILL.md` selects supervised execution or recovery under the same run owner.
 - `chal:route <query>`: read `skills/route/SKILL.md`, select the relevant leaf, execute it.
-- `chal:discover`: `skills/discover/SKILL.md` interviews before planning an unclear goal, or grills (stress-tests) a plan in rounds; discovery brief only.
+- `chal:discover`: `skills/discover/SKILL.md` reframes ideas in expert terms, interviews for unclear goals or grills plans in rounds. No implementation.
 - `chal:init`: `skills/init/SKILL.md` compares declared and installed versions with the selected source VERSION (absent declaration = unversioned legacy) and performs approved setup/upgrade in the same task; never downgrade newer declarations or metadata.
 - `chal:harness`: `skills/harness/SKILL.md` shows or, with confirmation, sets the project's coordinator/worker/reviewer harness and model policy.
 - `chal:update`: `skills/update/SKILL.md` for version checks and explicit upgrades. Queries are read-only; source development is not installation approval.
 - `chal:ratchet`: `skills/ratchet/SKILL.md` builds pre-review verification dossiers (read-only) and, with write approval, promotes recurring defects into executable constraints with defect fixtures.
+- On request only: `chal:ruminate` compares project tasks; `chal:meditate` proposes improvements. Both read-only.
 - `chal:respond`: `skills/respond/SKILL.md` for presentation in the user's language. Explicit format, requested detail, normal-mode opt-out and harness rules win.
 - UI/browser choice (Flashwright/cua-driver bg; Aside/Lightpanda interactive): `skills/verify/SKILL.md`. Quality checks & Close-on-Reconcile sessions: `skills/run/SKILL.md`. Recall/storage schedule: [context](skills/context/SKILL.md#recall-and-storage-points). ai-memory readiness: [install guide](docs/install.md#2-ai-memory-readiness-and-installation).
-- Pinned guide: https://github.com/tipsy-kereru/chaldea/blob/v0.47.0/docs/install.md; check the selected checkout and do not assume publication from the URL.
+- Pinned guide: https://github.com/tipsy-kereru/chaldea/blob/v0.48.0/docs/install.md; check the selected checkout and do not assume publication from the URL.
 
 ### Non-negotiables
 

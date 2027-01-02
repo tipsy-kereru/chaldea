@@ -17,11 +17,13 @@ pub const OLD_END: &str = "<!-- caldea-workflow:end -->";
 pub const OWNER: &str = "<!-- chaldea:managed-skill:v1 -->";
 pub const OLD_OWNER: &str = "<!-- caldea-workflow:managed-skill:v1 -->";
 pub const MARKERS: [&str; 4] = [START, END, OLD_START, OLD_END];
-pub const COUNT: usize = 24;
+pub const COUNT: usize = 26;
 pub(crate) static CATALOG: LazyLock<Value> =
     LazyLock::new(|| serde_json::from_str(include_str!("../../../skills/catalog.json")).unwrap());
 static STABLE_041: LazyLock<Value> =
     LazyLock::new(|| serde_json::from_str(include_str!("tests/catalog-0.41.0.json")).unwrap());
+static STABLE_047: LazyLock<Value> =
+    LazyLock::new(|| serde_json::from_str(include_str!("tests/catalog-0.47.0.json")).unwrap());
 
 pub(crate) fn compare_versions(left: &str, right: &str) -> std::cmp::Ordering {
     // Validated decimal components have no leading zeros; no integer overflow limit.
@@ -200,19 +202,23 @@ fn plan_notice(
     Ok(())
 }
 
-// Only immutable reconstruction and managed selection may use the pre-ratchet
-// inventory. Source publication and direct installation require the current one.
+// Only immutable reconstruction and managed selection may use historical
+// inventories. Source publication and direct installation require the current one.
 pub(crate) fn catalog(bytes: &[u8], installed: Option<&str>) -> Result<Value> {
     let data: Value = serde_json::from_slice(bytes)?;
-    let historical = installed == Some("0.41.0") && data == *STABLE_041;
+    let (expected_catalog, count) = match installed {
+        Some("0.41.0") => (&*STABLE_041, 23),
+        Some("0.42.0" | "0.43.0" | "0.44.0" | "0.45.0" | "0.46.0" | "0.47.0") => (&*STABLE_047, 24),
+        _ => (&*CATALOG, COUNT),
+    };
     ensure!(
-        historical || data == *CATALOG,
+        data == *expected_catalog,
         "Incomplete or incompatible skills/catalog.json; use the matching verified package"
     );
     let names = data["skills"].as_array().context("Invalid skill list")?;
     let mut unique = HashSet::new();
     ensure!(
-        names.len() == (if historical { 23 } else { COUNT })
+        names.len() == count
             && names.iter().all(|value| value.as_str().is_some_and(|name| {
                 name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
                     && name
@@ -226,7 +232,7 @@ pub(crate) fn catalog(bytes: &[u8], installed: Option<&str>) -> Result<Value> {
     for &name in &unique {
         if !matches!(
             name,
-            "discover" | "harness" | "optimize" | "persistent" | "ratchet"
+            "discover" | "harness" | "optimize" | "persistent" | "ratchet" | "ruminate" | "meditate"
         ) {
             expected[format!("caldea-{name}")] = Value::from(name);
         }
@@ -260,6 +266,20 @@ fn only_the_exact_installed_stable_inventory_is_historical() {
             _ => data["legacy"]["caldea-ratchet"] = Value::from("ratchet"),
         }
         assert!(catalog(&serde_json::to_vec(&data).unwrap(), Some("0.41.0")).is_err());
+    }
+}
+
+#[test]
+fn ratchet_inventory_is_only_valid_for_its_installed_releases() {
+    let bytes = include_bytes!("tests/catalog-0.47.0.json");
+    let current = include_bytes!("../../../skills/catalog.json");
+    for version in ["0.42.0", "0.43.0", "0.44.0", "0.45.0", "0.46.0", "0.47.0"] {
+        assert!(catalog(bytes, Some(version)).is_ok());
+        assert!(catalog(current, Some(version)).is_err());
+    }
+    assert!(catalog(bytes, None).is_err());
+    for version in ["0.41.0", "0.42.1", "0.47.1", "0.48.0"] {
+        assert!(catalog(bytes, Some(version)).is_err());
     }
 }
 
@@ -621,13 +641,18 @@ pub(crate) fn plan_catalog(options: &Options, data: &Value) -> Result<Vec<Change
         .iter()
         .map(|n| n.as_str().unwrap())
         .collect();
-    let name_set = names.iter().copied().collect();
+    let name_set: HashSet<_> = names.iter().copied().collect();
     let sources = package.join("skills");
     if names.len() != COUNT {
-        ensure!(
-            crate::fsops::inspect(&root.join("chal-ratchet/SKILL.md"))?.is_none(),
-            "Mixed inventories: chal-ratchet is not part of the selected stable 0.41.0 release"
-        );
+        for entry in CATALOG["skills"].as_array().unwrap() {
+            let name = entry.as_str().unwrap();
+            if !name_set.contains(name) {
+                ensure!(
+                    crate::fsops::inspect(&root.join(format!("chal-{name}/SKILL.md")))?.is_none(),
+                    "Mixed inventories: chal-{name} is not part of the selected {version} release"
+                );
+            }
+        }
     }
     let mut files = Vec::with_capacity(names.len());
     let mut source_paths = Vec::with_capacity(names.len() + 2);

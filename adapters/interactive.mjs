@@ -5,6 +5,19 @@ import { isAbsolute } from 'node:path';
 
 const entryType = 'org.chaldea.interactive.v1';
 const section = 'chaldea_interactive';
+const skills = new Set(`run route init context discover plan investigate implement debug refactor
+  verify review security-review review-triage ci-gate risk recovery review-eval respond update
+  harness optimize persistent ratchet ruminate meditate`.split(/\s+/));
+
+function progress(phases) {
+  if (!Array.isArray(phases)) return;
+  const index = phases.findIndex(p => Array.isArray(p?.tasks) && p.tasks.some(t => t?.status === 'in_progress'));
+  const name = phases[index]?.name;
+  if (typeof name !== 'string') return;
+  const match = /^chal:([a-z-]+)( R[1-3])?$/.exec(name);
+  if (!match || !skills.has(match[1]) || (match[2] && !['review', 'security-review'].includes(match[1]))) return;
+  return `${match[1]}${match[2] ?? ''} ${index + 1}/${phases.length}`;
+}
 const canonical = path => {
   if (!isAbsolute(path)) throw Error('Expected a trusted absolute path');
   return realpathSync(path);
@@ -53,6 +66,45 @@ export default function interactive(pi, options) {
     return data;
   }
 
+  let footer;
+  let stage;
+  let focused = true;
+
+  function render(ctx) {
+    if (harness !== 'omp' || !active(ctx)) return;
+    const text = focused && footer ? `Chaldea: ${stage ? `${stage} · ` : ''}${footer}` : undefined;
+    ctx.ui.setStatus?.('chaldea', text);
+  }
+
+  function display(ctx, mode, memory, version) {
+    if (harness !== 'omp') return;
+    footer = mode && `${mode.toUpperCase()} · ${memory} · v${version}`;
+    if (!footer) stage = undefined;
+    render(ctx);
+  }
+
+  function prepare(ctx, data) {
+    const reply = request(binary, data);
+    display(ctx, reply.mode, reply.memory, reply.version);
+    return reply.section;
+  }
+
+  if (harness === 'omp') {
+    pi.on('agent_view_changed', ({ agentId }, ctx) => {
+      focused = agentId === undefined;
+      render(ctx);
+    });
+    pi.on('tool_result', (event, ctx) => {
+      if (!active(ctx) || event.toolName !== 'todo' || event.isError || !footer) return;
+      stage = progress(event.details?.phases);
+      render(ctx);
+    });
+    pi.on('agent_end', (_, ctx) => {
+      stage = undefined;
+      render(ctx);
+    });
+  }
+
   function warn(ctx, error) {
     ctx.ui.notify(`Chaldea unavailable: ${JSON.stringify(error.message)}`, 'warning');
   }
@@ -63,17 +115,22 @@ export default function interactive(pi, options) {
     pi.on(name, (_, ctx) => {
       generation++;
       if (!active(ctx)) return;
-      try { request(binary, view(ctx)); } catch (error) { warn(ctx, error); }
+      stage = footer = undefined;
+      try { prepare(ctx, view(ctx)); } catch (error) { render(ctx); warn(ctx, error); }
     });
   }
-  pi.on('session_shutdown', () => { generation++; });
+  pi.on('session_shutdown', (_, ctx) => {
+    generation++;
+    stage = footer = undefined;
+    render(ctx);
+  });
 
   pi.on('before_agent_start', (event, ctx) => {
     if (!active(ctx) || event.reason === 'revive') return;
     try {
       const data = view(ctx);
       data.explicit = /^\s*\/?chal[:-][a-z-]+(?:\s|$)/i.test(event.prompt);
-      const { section: text } = request(binary, data);
+      const text = prepare(ctx, data);
       if (harness === 'pi') {
         const opts = event.systemPromptOptions;
         if (!opts?.sections || opts.forceSystemPrompt) throw Error('Cannot compose Pi prompt');
@@ -85,13 +142,18 @@ export default function interactive(pi, options) {
         if (typeof base === 'string') return { systemPrompt: `${base}\n\n${text}` };
         throw Error('Unknown OMP prompt shape');
       }
-    } catch (error) { warn(ctx, error); }
+    } catch (error) {
+      stage = footer = undefined;
+      render(ctx);
+      warn(ctx, error);
+    }
   });
 
   async function control(line, ctx) {
     if (!active(ctx)) return;
     if (pending) return warn(ctx, Error('A confirmation is pending'));
     const opened = generation;
+    const query = line.trim();
     try {
       const data = view(ctx);
       const input = { ...data, command: line, editable: sessionControls === true };
@@ -116,9 +178,16 @@ export default function interactive(pi, options) {
           if (view(ctx).checkpoint !== reply.checkpoint) throw Error('Session entry not accepted');
         }
       }
+      const loaded = query === 'chal:status' ? reply.result.loaded
+        : query === 'chal:settings' ? reply.result : reply.result.effective;
+      if (loaded !== undefined) {
+        display(ctx, loaded?.mode.value, loaded?.memory_sources.value, reply.version);
+      }
       ctx.ui.notify(JSON.stringify(reply.result), 'info');
-    } catch (error) { warn(ctx, error); }
-    finally { pending = false; }
+    } catch (error) {
+      if (generation === opened && (query === 'chal:status' || query === 'chal:settings')) display(ctx);
+      warn(ctx, error);
+    } finally { pending = false; }
   }
 
   for (const name of ['mode', 'settings', 'status']) {

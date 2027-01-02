@@ -150,7 +150,7 @@ fn skills(root: &Path) -> Vec<PathBuf> {
             p.is_dir() && name.starts_with("chal-")
         })
         .collect();
-    assert_eq!(dirs.len(), 24);
+    assert_eq!(dirs.len(), 26);
     for name in ["chal-run", "chal-respond"] {
         assert!(root.join(name).join("LICENSE").is_file());
     }
@@ -217,7 +217,7 @@ fn global_install_and_pinned_init_require_approval_and_are_idempotent() {
     assert_eq!(report["global_versions"], json!([version()]));
     assert_eq!(report["cli_version"], version());
     assert_eq!(report["root_version"], version());
-    assert_eq!(report["skill_count"], 24);
+    assert_eq!(report["skill_count"], 26);
     assert_eq!(report["compatibility"], "pinned");
     assert_eq!(report["content_verified"], true);
     for args in [
@@ -787,7 +787,7 @@ fn batch_update_repairs_only_explicitly_selected_projects() {
     };
     let before = snapshot(&f.root);
     let incomplete = f.doctor(&first, 1);
-    assert_eq!(incomplete["skill_count"], 23);
+    assert_eq!(incomplete["skill_count"], 25);
     assert_eq!(incomplete["compatibility"], "incomplete");
     assert_eq!(incomplete["missing"], json!([first.join(missing)]));
     assert_eq!(incomplete["content_verified"], false);

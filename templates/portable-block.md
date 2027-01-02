@@ -7,11 +7,12 @@ chal:<name> resolves here to chal-<name>/SKILL.md. Native plugin `chal`: /chal:<
 - Workflow requests (“칼데아로 진행”, “이 작업 실행”, milestone implementation) and chal:run: read chal-run, sole owner. OMP and standalone share its registered Rust handoff after planning. Verify private installation before using hints; never launch for questions, reviews or child turns.
 - chal:persistent / 지속모드: explicit supervised execution or recovery under chal-run.
 - chal:route <query>: read chal-route and execute its selected leaf.
-- chal:discover: unclear goal → one question at a time; “grill me” / plan stress test → decision-tree rounds; brief only, no implementation or authority.
+- chal:discover: Reframe → expert terms and rewrite; unclear goal → one question at a time; Grill → plan stress-test rounds. No implementation or authority.
 - chal:init: compare declaration (absent = unversioned legacy) and installed metadata with selected VERSION; approved setup/upgrade in this task, never downgrade either.
 - chal:harness: show or, with confirmation, set the project's coordinator/worker/reviewer harness and model policy.
 - chal:update: installation updates and version queries. chal:doctor: local installation diagnostic only. chal:status: trusted host control. Queries are read-only; source or release work does not authorize target installation changes.
 - chal:ratchet: pre-review verification dossiers (read-only) and, with write approval, ratcheting recurring defects into executable checks.
+- On request only: chal:ruminate finds patterns across tasks; chal:meditate proposes improvements. Both read-only.
 - chal:respond: presentation in the user's language (English or Korean). Explicit format, requested detail, normal-mode opt-out and harness rules win.
 - UI/browsers (Flashwright/cua-driver bg; Aside/Lightpanda interactive) and evidence: chal-verify. Gates & Close-on-Reconcile sessions: chal-run. Memory: chal-context.
 - Pinned install guide: https://github.com/tipsy-kereru/chaldea/blob/v{version}/docs/install.md . It proves neither tag publication nor the latest version.

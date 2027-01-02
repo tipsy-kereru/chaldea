@@ -330,6 +330,16 @@ pub fn decode(bytes: &[u8]) -> Result<Binding> {
 }
 
 pub fn load(bin: &Path, worktree: &Path) -> Result<Binding> {
+    let binding = load_for_archive(bin, worktree)?;
+    ensure!(
+        binding.version == env!("CARGO_PKG_VERSION"),
+        "Stale workflow binding; reconcile the approved installation"
+    );
+    Ok(binding)
+}
+
+/// Authenticate a previous engine for cancellation accounting, never for launch.
+pub fn load_for_archive(bin: &Path, worktree: &Path) -> Result<Binding> {
     disjoint(bin, worktree)?;
     let binding = scoped_binding(bin, worktree)?.context("Missing workflow registration")?;
     ensure!(
@@ -346,13 +356,16 @@ pub fn load(bin: &Path, worktree: &Path) -> Result<Binding> {
     let mut hasher = Sha256::new();
     std::io::copy(&mut storage::open_regular(&runtime)?, &mut hasher)?;
     let hash = format!("{:x}", hasher.finalize());
-    let expected = format!("{} {hash}\n", env!("CARGO_PKG_VERSION"));
+    ensure!(valid_version(&binding.version), "Invalid engine version");
+    let expected = format!("{} {hash}\n", binding.version);
     ensure!(
         required(&bin.join("chaldea-runtime.sha256"))? == expected.as_bytes(),
         "Installed runtime changed"
     );
+    let mut current = prepare(&binding.host, &hash)?;
+    current.version.clone_from(&binding.version);
     ensure!(
-        binding == prepare(&binding.host, &hash)?,
+        binding == current,
         "Stale workflow binding; reconcile the approved installation"
     );
     Ok(binding)

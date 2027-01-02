@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.48.0 - 2027-01-02
+
+- `archive-cancelled` records a verified worker exit after HEAD changes without resuming work or resolving unknown effects.
+
+- Implicit Reframe translates informal requirements into technical terms when useful for routing or planning. It preserves the original request, asks about material ambiguities and never selects an architecture by implication.
+
+- Ask `chal:discover` or `chal:route` to reframe an idea in expert terms. Reframe works without pstack and stops at a rewritten request unless further discovery is requested.
+
+- `chal:route` combines skills as needed. `chal:run` revises remaining steps as evidence changes without skipping gates. The optional standalone OMP footer shows mode, memory preference, bridge version and active Chaldea todo phase.
+
+- Capture significant lessons in existing task reports. Ask `chal:ruminate` to identify recurring patterns across project tasks and `chal:meditate` to propose knowledge or skill improvements. Neither command edits skills or saves memories.
+
 ## 0.47.0 - 2026-12-30
 
 - Ask `chal:discover` to "grill me" or stress-test a plan. Grill mode treats the plan as a decision tree and asks all currently independent questions in one numbered round, each with a recommended answer that "yes" accepts. It looks up facts itself and finishes when no open decision is left and you confirm. Product and Build modes still ask one question at a time, and no mode implements anything.

@@ -326,6 +326,14 @@ impl Session {
     ) -> Result<Option<Guidance>> {
         self.check_project(roots)?;
         let view = Snapshot::load(roots)?.effective(self.controls.session())?;
+        self.guidance_for(&view, explicit_or_assigned)
+    }
+
+    fn guidance_for(
+        &self,
+        view: &crate::Resolved,
+        explicit_or_assigned: bool,
+    ) -> Result<Option<Guidance>> {
         let mode = view["mode"].value.as_str().context("missing mode")?;
         let mode = match mode {
             "manual" if explicit_or_assigned => Mode::Manual,
@@ -340,6 +348,18 @@ impl Session {
         let sources = Memory::deserialize(&view["memory_sources"].value)?;
         let focused = sources != Memory::Off && view["recall"].value == "focused";
         Ok(Some(Guidance::Recall(mode, sources, focused)))
+    }
+
+    /// Keep the standalone footer and prompt on the same settings snapshot.
+    pub fn interactive_view(&self, roots: Roots<'_>, explicit: bool) -> Result<Value> {
+        self.check_project(roots)?;
+        let view = Snapshot::load(roots)?.effective(self.controls.session())?;
+        Ok(serde_json::json!({
+            "section": self.guidance_for(&view, explicit)?.map(Guidance::text),
+            "mode": view["mode"].value,
+            "memory": view["memory_sources"].value,
+            "version": env!("CARGO_PKG_VERSION"),
+        }))
     }
 
     /// Render against a fresh host prompt. Preparation can be retried or

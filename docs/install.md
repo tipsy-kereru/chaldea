@@ -1,14 +1,14 @@
 # Installation instructions for the harness
 
-Use [`chal:init`](../skills/init/SKILL.md) for project setup, version comparison and any needed upgrade in the same task. [`chal:update`](../skills/update/SKILL.md) performs the upgrade step or a standalone version lookup. **Current source version is 0.47.0; this does not establish that remote tag `v0.47.0` is published or that a target installation has been loaded.** Preserve project authority, DoD, user files and external integrations. Chaldea expands to **Continuous Hands-off Agentic Loop for Development, Evaluation & Assurance**.
+Use [`chal:init`](../skills/init/SKILL.md) for project setup, version comparison and any needed upgrade in the same task. [`chal:update`](../skills/update/SKILL.md) performs the upgrade step or a standalone version lookup. **Current source version is 0.48.0; this does not establish that remote tag `v0.48.0` is published or that a target installation has been loaded.** Preserve project authority, DoD, user files and external integrations. Chaldea expands to **Continuous Hands-off Agentic Loop for Development, Evaluation & Assurance**.
 
 ## 0. Version-pinned installation and upgrades
 
 [VERSION](../VERSION) is canonical. The release-tag convention is `v<VERSION>`; read [CHANGELOG](../CHANGELOG.md) too. Compare installer output, all skill metadata, plugin metadata and target AGENTS declaration. Instructions in the selected checkout take precedence. Never substitute `main` for a stable release.
 
-The version-pinned repository documentation address is `https://github.com/tipsy-kereru/chaldea/blob/v0.47.0/docs/install.md`. It identifies the intended source version, **not a claim that the tag is already available**. Confirm publication before selecting a remote tag; use an explicitly approved local checkout for unpublished source.
+The version-pinned repository documentation address is `https://github.com/tipsy-kereru/chaldea/blob/v0.48.0/docs/install.md`. It identifies the intended source version, **not a claim that the tag is already available**. Confirm publication before selecting a remote tag; use an explicitly approved local checkout for unpublished source.
 
-Inside the **Chaldea-managed block** of AGENTS, put exactly one standalone `Chaldea version: X.Y.Z` line. This source declares `Chaldea version: 0.47.0`; future installs use the selected source's actual VERSION. The delimiters are `<!-- chaldea:start -->` and `<!-- chaldea:end -->`. Old `caldea-workflow` delimiters/ownership and `Caldea 버전:`, `패키지 버전:` or `패키지 소스 버전:` declarations are migration inputs only. Do not interpret unrelated application versions or numbers in URLs/examples as package versions. A missing declaration means **old installation, version unrecorded**; malformed markers and invalid/duplicate declarations are conflicts, not ordinary absence.
+Inside the **Chaldea-managed block** of AGENTS, put exactly one standalone `Chaldea version: X.Y.Z` line. This source declares `Chaldea version: 0.48.0`; future installs use the selected source's actual VERSION. The delimiters are `<!-- chaldea:start -->` and `<!-- chaldea:end -->`. Old `caldea-workflow` delimiters/ownership and `Caldea 버전:`, `패키지 버전:` or `패키지 소스 버전:` declarations are migration inputs only. Do not interpret unrelated application versions or numbers in URLs/examples as package versions. A missing declaration means **old installation, version unrecorded**; malformed markers and invalid/duplicate declarations are conflicts, not ordinary absence.
 
 `chal:init` respects pins and compares verified local choices first. Use the explicit tag or approved source; for latest stable, follow the approved remote procedure below. Without remote evidence report latest **unknown**. Perform approved updates in the same task, without requiring a second invocation.
 
@@ -81,11 +81,11 @@ When a local copy and a user-wide skill of the same name are both discovered, do
 - `incomplete` or `pending` (exit 1): inspect `missing`, `changes` and `status`. Supply the exact verified version if unavailable. Preview any local repair separately.
 - `hold` (exit 2): inspect `error` or `status`. Reconcile mixed metadata, registry or pin conflicts, incompatible harnesses and damaged packages before use. For ambiguous project roots, verify the actual location and repeat with `--target agents`, `--target claude` or the approved `--skills-dir`. Do not remove a competing copy or edit a pin to make a check pass.
 
-**Older project.** Suppose `/work/app` uses local 0.38.0 and a verified 0.47.0 is available. Ask only about unresolved choices in the user's language: “Keep the local copy and update just this project to 0.47.0 (recommended), use the shared 0.47.0 package, or stay on 0.38.0?” Show changed paths, compatibility, shared impact, restart and recovery before approval. A version lookup asks nothing. Keep custom `--skills-dir` installs on the [direct procedure](#direct-portable-installation) unless separately migrated.
+**Older project.** Suppose `/work/app` uses local 0.38.0 and a verified 0.48.0 is available. Ask only about unresolved choices in the user's language: “Keep the local copy and update just this project to 0.48.0 (recommended), use the shared 0.48.0 package, or stay on 0.38.0?” Show changed paths, compatibility, shared impact, restart and recovery before approval. A version lookup asks nothing. Keep custom `--skills-dir` installs on the [direct procedure](#direct-portable-installation) unless separately migrated.
 
 | Decision | Action |
 |---|---|
-| Keep location and upgrade | Preview `chaldea update --project /work/app --to 0.47.0 --check`. `--to X.Y.Z` names an explicit upgrade, not a standing pin. |
+| Keep location and upgrade | Preview `chaldea update --project /work/app --to 0.48.0 --check`. `--to X.Y.Z` names an explicit upgrade, not a standing pin. |
 | Change location | Preview `init --use global` or `init --use local` for that project. Check the exact target version separately. Never remove a shadowing copy without authority. |
 | Stay put | Skip once without writing, or approve a persistent `--pin X.Y.Z`, `--skip-version X.Y.Z` for one release, or `--until-init` to defer until next explicit init. Honor prior choices; never infer a saved preference from silence. |
 
@@ -114,7 +114,7 @@ bash install.sh --project /absolute/project --target agents --skills-dir /absolu
 
 Do not write when selected tag and VERSION disagree. `--check` exits **0** for matching content (no forced reinstallation needed), **1** for missing/drifted files or remaining managed legacy state, and **2** for input/path/ownership conflicts. Check mode does not repair drift. Do not override conflict. Unpublished development source can be exercised in isolation from an approved local checkout, but must not be reported as an installed published tag.
 
-The installer copies the [24 canonical sources](../skills/catalog.json), `skills/<name>/SKILL.md`, into portable `chal-<name>/SKILL.md` directories. It adjusts portable frontmatter names and relative skill links, includes `chal-run/LICENSE` (Chaldea) and `chal-respond/LICENSE` (upstream MIT), and marks managed skills with `<!-- chaldea:managed-skill:v1 -->`. AGENTS changes are restricted to the managed block; preserve bytes outside it, other managed blocks, project authority and DoD. Changed existing managed files receive `.bak-<UTC-time>-<unique-value>` backups. Identical reinstallation preserves bytes and mtimes.
+The installer copies the [26 canonical sources](../skills/catalog.json), `skills/<name>/SKILL.md`, into portable `chal-<name>/SKILL.md` directories. It adjusts portable frontmatter names and relative skill links, includes `chal-run/LICENSE` (Chaldea) and `chal-respond/LICENSE` (upstream MIT), and marks managed skills with `<!-- chaldea:managed-skill:v1 -->`. AGENTS changes are restricted to the managed block; preserve bytes outside it, other managed blocks, project authority and DoD. Changed existing managed files receive `.bak-<UTC-time>-<unique-value>` backups. Identical reinstallation preserves bytes and mtimes.
 
 ### Installing the runtime with portable skills
 
@@ -246,7 +246,7 @@ Optional and used only by [`chal:plan`](../skills/plan/SKILL.md#optional-deft-sk
 
 | Mode | Files and invocation |
 |---|---|
-| Managed portable | Select the [project-local or exact versioned global root](#private-global-installation-and-project-selection). Confirm AGENTS and actual discovery agree with the selected `chal-*` inventory: 23 for verified stable `v0.41.0`, 24 for this tree. |
+| Managed portable | Select the [project-local or exact versioned global root](#private-global-installation-and-project-selection). Confirm AGENTS and actual discovery agree with the selected `chal-*` inventory: 23 for verified stable `v0.41.0`, 26 for this tree. |
 | Direct portable | `--target agents` defaults to `~/.agents/skills/`; `--target claude` to `~/.claude/skills/`. Explicit `--skills-dir` wins. These shared defaults do not isolate versions. |
 | Claude Code plugin | Manifest `.claude-plugin/plugin.json` has plugin name `chal`, product Chaldea. Canonical `skills/run/SKILL.md` provides `/chal:run`; others use `/chal:<name>` |
 | Cursor plugin | `.cursor-plugin/plugin.json` exposes the same canonical `skills/` sources. Verify the installed CLI/UI's local-plugin loading, command and mode support |
@@ -265,7 +265,7 @@ Inspect the actual installed `--help` and discovery results. Do not implicitly r
 
 ### Harness recognition and completion evidence
 
-Restart/reload by a supported method and open a new session in the same project. Confirm actual discovered paths and loaded `metadata.version` for **every skill in the verified selected catalog**. A verified stable `v0.41.0` pin requires all 23 skills without `ratchet`; this tree requires all 24 including `ratchet`. Reading names directly from package files is different from native discovery or command invocation. Portable evidence includes project AGENTS version, same-target/root `--check` exit, LICENSE and backups. Native-only evidence includes pinned source/manifest identity, actual plugin path, command registration/invocation, bundled LICENSE and AGENTS routing to native paths; it does not require portable `--check` or a duplicate installation.
+Restart/reload by a supported method and open a new session in the same project. Confirm actual discovered paths and loaded `metadata.version` for **every skill in the verified selected catalog**. A verified stable `v0.41.0` pin requires all 23 skills without `ratchet`; this tree requires all 26 including `ratchet`, `ruminate` and `meditate`. Reading names directly from package files is different from native discovery or command invocation. Portable evidence includes project AGENTS version, same-target/root `--check` exit, LICENSE and backups. Native-only evidence includes pinned source/manifest identity, actual plugin path, command registration/invocation, bundled LICENSE and AGENTS routing to native paths; it does not require portable `--check` or a duplicate installation.
 
 ```text
 project / harness / plugin-or-portable / actual skill root
@@ -289,7 +289,7 @@ chal:route Prepare this project for first use of Chaldea.
 chal:init 버전 비교만 해줘. 설치·갱신·AGENTS 수정은 하지 마.
 ```
 
-`init` first reads project rules, actual harness and DoD; compares AGENTS declaration (missing means unversioned old installation), discovered metadata and selected source VERSION; then decides initialization/upgrade within the same task. Do not pin future targets permanently to 0.47.0 or automatically downgrade newer installations. Distinguish missing declaration from actual file age/drift in the report.
+`init` first reads project rules, actual harness and DoD; compares AGENTS declaration (missing means unversioned old installation), discovered metadata and selected source VERSION; then decides initialization/upgrade within the same task. Do not pin future targets permanently to 0.48.0 or automatically downgrade newer installations. Distinguish missing declaration from actual file age/drift in the report.
 
 1. **Observe environment and memory readiness:** OS, package manager, Bash 3.2+ and the matching installer binary (Rust/Cargo for source builds), relevant Git and harness executable/version/features. Always inspect ai-memory as the default task/session memory; its absence does not block unrelated work. Always inspect elan and Lean, the default formal tool ([6. Lean toolchain](#6-lean-toolchain)). Mnemosyne is optional for deliberate graph work, not a coding prerequisite. Inspect Orca/browser only when required.
 2. **Fix approved installation scope:** Reuse configuration; install only missing required tools using official instructions and a reviewed fixed version for the platform; elan and Lean instead follow the latest release under [6. Lean toolchain](#6-lean-toolchain). Do not ask for observable facts. Batch real authority/cost decisions such as user/system paths, new MCP/hooks, provider transmission, accounts or global settings. Silence is not consent.
@@ -440,7 +440,7 @@ Historical field evidence: an Orca-managed codex-accounts home produced a first-
 
 Apply only the selected integration's checks; optional tools are not universal package requirements:
 
-- **Portable:** repeat the same managed selection or direct installer command with `--check` instead of applying changes. Confirm every selected skill file (23 for verified stable `v0.41.0`, 24 for this tree), both license notices, the AGENTS block and managed legacy migration. Separately confirm actual discovered paths/versions after reload. **Native-only:** pinned plugin identity, registration/invocation, native routing and bundled license; no portable install/check requirement.
+- **Portable:** repeat the same managed selection or direct installer command with `--check` instead of applying changes. Confirm every selected skill file (23 for verified stable `v0.41.0`, 26 for this tree), both license notices, the AGENTS block and managed legacy migration. Separately confirm actual discovered paths/versions after reload. **Native-only:** pinned plugin identity, registration/invocation, native routing and bundled license; no portable install/check requirement.
 - **Default ai-memory readiness:** record binary/version, existing server or disconnection, exact canonical scope, selected harness MCP listing and actual permitted coordinator recall or a separately approved scoped probe (otherwise record not run). When capture is separately approved, inspect hook support/policy, `ai-memory doctor --workspace <exact-workspace> --project <exact-project> --json` coverage and nonsecret exact-session observation evidence. At actual session end only, inspect finalization/summary/handoff and next-harness receipt where applicable. Static MCP calls specify both workspace and project. Missing binary is not a blocker to unrelated work; no bootstrap/backfill/provider is implied.
 - **Approved Mnemosyne:** selected hook status, a permitted test-source edit followed by CLI/MCP entity/source queries and recorded wiki-doctor warnings.
 - **Approved Orca:** actual cwd, harness and input-readiness evidence, then the [operating manual](workflow.md)'s dispatch receipt/completion contract using current version-matched syntax.

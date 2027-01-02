@@ -862,31 +862,38 @@ mod tests {
     }
 
     #[test]
-    fn stable_041_pin_survives_publication_of_the_ratchet_inventory() -> Result<()> {
-        const OLD: &str = "0.41.0";
-        const NEXT: &str = "0.42.0";
+    fn stable_041_pin_survives_publication_of_the_current_inventory() -> Result<()> {
+        historical_pin("0.41.0", include_bytes!("tests/catalog-0.41.0.json"), 23)
+    }
+
+    #[test]
+    fn stable_047_pin_survives_publication_of_the_current_inventory() -> Result<()> {
+        historical_pin("0.47.0", include_bytes!("tests/catalog-0.47.0.json"), 24)
+    }
+
+    fn historical_pin(old: &str, catalog: &[u8], count: usize) -> Result<()> {
+        const NEXT: &str = "0.48.0";
         let (_temp, source, home) = fixture()?;
-        let root = home.join("packages").join(OLD);
-        let bin = home.join("engines").join(OLD);
+        let root = home.join("packages").join(old);
+        let bin = home.join("engines").join(old);
         fs::create_dir_all(home.join("bin"))?;
         fs::create_dir_all(&bin)?;
-        let prior = b"stable 0.41.0 launcher";
+        let prior = b"prior stable launcher";
         create(
             &launcher(&home),
             prior,
             true,
             &PinnedDir::pin(&home.join("bin"))?,
         )?;
-        let runtime = b"stable 0.41.0 engine";
+        let runtime = b"prior stable engine";
         create(&bin.join(RUNTIME), runtime, true, &PinnedDir::pin(&bin)?)?;
-        let receipt = format!("{OLD} {:x}\n", Sha256::digest(runtime));
+        let receipt = format!("{old} {:x}\n", Sha256::digest(runtime));
         fs::write(bin.join(RECEIPT), &receipt)?;
         fs::write(bin.join(NOTICE), b"prior notice")?;
 
         // Build the old v1 layout independently of today's catalog and renderer.
-        let catalog = include_bytes!("tests/catalog-0.41.0.json");
         let mut files = Files::from([
-            ("VERSION".into(), b"0.41.0\n".to_vec()),
+            ("VERSION".into(), format!("{old}\n").into_bytes()),
             ("LICENSE".into(), b"prior notice".to_vec()),
             ("skills/catalog.json".into(), catalog.to_vec()),
             ("skills/respond/LICENSE".into(), b"respond notice".to_vec()),
@@ -911,7 +918,7 @@ mod tests {
             let name = name.as_str().unwrap();
             for (dir, prefix) in [("skills", ""), ("portable", "chal-")] {
                 let text = format!(
-                    "---\nname: {prefix}{name}\ndescription: \"Stable\"\nmetadata: {{\"version\": \"{OLD}\"}}\n---\n{}\n[run](../{prefix}run/SKILL.md)\n",
+                    "---\nname: {prefix}{name}\ndescription: \"Stable\"\nmetadata: {{\"version\": \"{old}\"}}\n---\n{}\n[run](../{prefix}run/SKILL.md)\n",
                     package::OWNER
                 );
                 files.insert(format!("{dir}/{prefix}{name}/SKILL.md"), text.into_bytes());
@@ -928,7 +935,7 @@ mod tests {
             fs::create_dir_all(path.parent().unwrap())?;
             fs::write(path, bytes)?;
         }
-        assert_eq!(verify(&home, OLD)?, 23);
+        assert_eq!(verify(&home, old)?, count);
         let project = source.with_file_name("stable project");
         fs::create_dir(&project)?;
         let invoke = |project: &Path,
@@ -959,15 +966,15 @@ mod tests {
             let report: serde_json::Value = serde_json::from_slice(&output)?;
             assert_eq!(code, 0, "{report}");
             assert_eq!(report["compatibility"], "pinned");
-            assert_eq!(report["skill_count"], 23);
-            assert_eq!(report["installed_version"], OLD);
+            assert_eq!(report["skill_count"], count);
+            assert_eq!(report["installed_version"], old);
             Ok(report)
         };
         assert_eq!(
-            manage("init", &["--use", "global", "--pin", OLD, "--yes"])?.0,
+            manage("init", &["--use", "global", "--pin", old, "--yes"])?.0,
             0
         );
-        assert_eq!(inspect_pin()?["root_version"], OLD);
+        assert_eq!(inspect_pin()?["root_version"], old);
         let agents = project.join("AGENTS.md");
         let before = fs::read(&agents)?;
         let registry = fs::read(home.join("projects.json"))?;
@@ -984,7 +991,7 @@ mod tests {
         };
         let publish_as =
             |version| publish_version(&home, &source, version, &mut io::sink(), |_, _| Ok(true));
-        set_version(OLD)?;
+        set_version(old)?;
         let from = source.to_str().unwrap();
         for flag in ["--check", "--yes"] {
             let args = ["--use", "local", "--from", from, flag];
@@ -1000,7 +1007,7 @@ mod tests {
         assert_eq!(fs::read(&agents)?, before);
         assert_eq!(fs::read(home.join("projects.json"))?, registry);
         assert_eq!(inspect_pin()?["mode"], "global");
-        let conflict = publish_as(OLD).unwrap_err();
+        let conflict = publish_as(old).unwrap_err();
         assert!(conflict.to_string().contains("Conflicting immutable"));
         assert_eq!(read(&launcher(&home))?, prior);
         set_version(NEXT)?;
@@ -1014,8 +1021,8 @@ mod tests {
         assert!(publish_as(NEXT).is_err());
         fs::write(launcher(&home), prior)?;
         assert_eq!(publish_as(NEXT)?, 0);
-        assert_eq!(versions(&home)?, [OLD, NEXT]);
-        assert_eq!(verify(&home, NEXT)?, 24);
+        assert_eq!(versions(&home)?, [old, NEXT]);
+        assert_eq!(verify(&home, NEXT)?, 26);
         let modified = fs::metadata(launcher(&home))?.modified()?;
         assert_eq!(publish_as(NEXT)?, 0);
         assert_eq!(fs::metadata(launcher(&home))?.modified()?, modified);
@@ -1039,19 +1046,36 @@ mod tests {
         assert_eq!(manage("init", &local)?.0, 0);
         let check = ["--use", "local", "--check"];
         assert_eq!(invoke(&project, "init", &check, Some(&source))?.0, 0);
-        let ratchet = "chal-ratchet/SKILL.md";
         let portable = home.join("packages").join(NEXT).join("portable");
-        assert_eq!(
-            read(&project.join(".agents/skills").join(ratchet))?,
-            read(&portable.join(ratchet))?
-        );
-
         let pinned = source.with_file_name("historical local project");
         fs::create_dir(&pinned)?;
-        let select = ["--use", "local", "--pin", OLD, "--yes"];
+        let select = ["--use", "local", "--pin", old, "--yes"];
         assert_eq!(invoke(&pinned, "init", &select, None)?.0, 0);
-        assert!(!pinned.join(".agents/skills").join(ratchet).exists());
-        set_version(OLD)?;
+        for name in ["ratchet", "ruminate", "meditate"] {
+            let file = format!("chal-{name}/SKILL.md");
+            assert_eq!(
+                read(&project.join(".agents/skills").join(&file))?,
+                read(&portable.join(&file))?
+            );
+            let path = pinned.join(".agents/skills").join(&file);
+            if name == "ratchet" && old == "0.47.0" {
+                assert_eq!(read(&path)?, files[&format!("portable/{file}")]);
+                continue;
+            }
+            assert!(!path.exists());
+            fs::create_dir(path.parent().unwrap())?;
+            let text = fs::read_to_string(portable.join(&file))?.replace(NEXT, old);
+            fs::write(&path, &text)?;
+            let error = invoke(&pinned, "init", &select, None).unwrap_err();
+            let message = format!("{error:#}");
+            assert!(
+                message.contains("Mixed inventories") && message.contains(name),
+                "{message}"
+            );
+            assert_eq!(fs::read_to_string(&path)?, text);
+            fs::remove_file(path)?;
+        }
+        set_version(old)?;
         let (code, output) = invoke(
             &pinned,
             "init",
@@ -1066,9 +1090,9 @@ mod tests {
         assert_eq!(code, 0, "{report}");
         assert_eq!(report["mode"], "local");
         assert_eq!(report["compatibility"], "pinned");
-        assert_eq!(report["skill_count"], 23);
+        assert_eq!(report["skill_count"], count);
         assert_eq!(report["content_verified"], true);
-        assert_eq!(verify(&home, OLD)?, 23);
+        assert_eq!(verify(&home, old)?, count);
         Ok(())
     }
 

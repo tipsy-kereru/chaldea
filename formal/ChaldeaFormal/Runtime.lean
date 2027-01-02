@@ -1512,4 +1512,28 @@ example :
         (.manager, .completeRun 1) ]
     s.completions = 1 ∧ s.runStatus = .completed := by decide
 
+/-- Archive only an authenticated, audited, exited writer. The held send is not settled. -/
+def archiveExit (s : St) (a t r : Nat) (bound audited exited : Bool) : St :=
+  if s.runStatus = .cancelled ∧ s.activeWriter = some (a, t) ∧
+      bound = true ∧ audited = true ∧ exited = true then
+    applyPayload s t (.workerExited a r false)
+  else s
+
+theorem archive_preserves_hold (s : St) (a t r : Nat) (b d e : Bool) :
+    let next := archiveExit s a t r b d e
+    next.runStatus = s.runStatus ∧ next.turnsUsed = s.turnsUsed ∧
+    next.budgetMax = s.budgetMax ∧ next.outbox = s.outbox ∧
+    (next.activeWriter ≠ s.activeWriter →
+      s.runStatus = .cancelled ∧ b = true ∧ d = true ∧ e = true ∧ next.activeWriter = none) := by
+  simp only [archiveExit]
+  split
+  · rename_i h
+    simp [applyPayload, h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2]
+  · simp
+
+example : (archiveExit (run (St.init [1] 2)
+    [(.manager, .scheduleAction 1 10 1 .workerTurn), (.manager, .dispatchAction 1 10 100),
+     (.manager, .reconcileAction 1 10 none false), (.human, .cancelRun)])
+    100 1 42 true true true).activeWriter = none := by decide
+
 end Chaldea.Runtime

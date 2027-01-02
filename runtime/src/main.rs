@@ -86,6 +86,8 @@ fn duration_seconds(value: &str) -> Result<i64, &'static str> {
 enum Command {
     /// Discover the installed private workflow binding, or run its approved plan by key
     Handoff(workflow::Handoff),
+    /// Record a cancelled worker's exit without starting a manager or settling the held send
+    ArchiveCancelled(workflow::Archive),
     /// Hand off a top-level execution plan to a detached supervisor, or rejoin it
     Workflow(workflow::Options),
     /// Persist an approved run and optionally watch it
@@ -596,7 +598,11 @@ fn print_status(store: &StateStore, run_id: &str, snap: &Value) -> Result<()> {
 fn main() -> Result<ExitCode> {
     let cli = Cli::parse();
     ensure!(
-        cli.state_dir.is_none() || !matches!(cli.command, Command::Handoff(_)),
+        cli.state_dir.is_none()
+            || !matches!(
+                cli.command,
+                Command::Handoff(_) | Command::ArchiveCancelled(_)
+            ),
         "Handoff uses the bound host state; --state-dir is not allowed"
     );
     if matches!(
@@ -615,7 +621,11 @@ fn main() -> Result<ExitCode> {
     let state_dir = std::cell::LazyCell::new(|| cli.state_dir.unwrap_or_else(default_state_dir));
     if matches!(
         &cli.command,
-        Command::Start { .. } | Command::Resume { .. } | Command::Workflow(_) | Command::Handoff(_)
+        Command::Start { .. }
+            | Command::Resume { .. }
+            | Command::Workflow(_)
+            | Command::Handoff(_)
+            | Command::ArchiveCancelled(_)
     ) {
         ensure!(
             std::env::var_os("CHALDEA_MANAGED_TURN").is_none(),
@@ -632,6 +642,7 @@ fn main() -> Result<ExitCode> {
     let _manager_lock;
     let output = match cli.command {
         Command::Handoff(options) => return workflow::handoff(options),
+        Command::ArchiveCancelled(options) => return workflow::archive(options),
         Command::Workflow(options) => return workflow::launch(options, &state_dir),
         Command::Trunk { action } => return Ok(ExitCode::from(action.run())),
         Command::Verify {

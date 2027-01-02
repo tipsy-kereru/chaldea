@@ -73,7 +73,7 @@ fn handle(req: Request) -> Result<Value> {
         None => (Session::start(identity)?, 0),
     };
     let Some(line) = req.command else {
-        return Ok(json!({"section": session.prompt_section(roots, req.explicit)?}));
+        return session.interactive_view(roots, req.explicit);
     };
     let host = Host {
         harness: &req.harness,
@@ -98,7 +98,7 @@ fn handle(req: Request) -> Result<Value> {
             coordinated_writers: false,
         }))
     })?;
-    let mut response = json!({"result": result});
+    let mut response = json!({"result": result, "version": env!("CARGO_PKG_VERSION")});
     if response["result"]["applied"] == true {
         if req.branch != req.leaf {
             session = session.fork(req.session, req.leaf)?;
